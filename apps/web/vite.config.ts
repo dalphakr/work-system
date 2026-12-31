@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { releaseIdentity } from "@work-system/protocol/account";
 import { defineConfig, loadEnv } from "vite";
 import { bundleReport } from "../../ops/compliance/modules.mjs";
+import { speechAssets } from "../../ops/speech-assets.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 function git(...args: string[]) {
@@ -32,7 +33,8 @@ export default defineConfig(({ mode }) => {
         },
   );
   return {
-    plugins: [tailwindcss(), bundleReport("web")],
+    worker: { format: "es" },
+    plugins: [speechAssets(), tailwindcss(), bundleReport("web")],
     define: {
       "import.meta.env.VITE_WORK_SYSTEM_RELEASE_VERSION": JSON.stringify(
         release.version,

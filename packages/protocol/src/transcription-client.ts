@@ -1,0 +1,1264 @@
+import type { z } from "zod";
+import type { CommandDefinition } from "./command.ts";
+import type {
+  TranscriptionSource,
+  TranscriptionSpeaker,
+} from "./transcriptions.ts";
+
+export type TranscriptionCommand = <I extends z.ZodType, O extends z.ZodType>(
+  definition: CommandDefinition<I, O>,
+  input: z.input<I>,
+  signal?: AbortSignal,
+) => Promise<z.output<O>>;
+export type LiveTurn = {
+  id: string;
+  startMs: number;
+  endMs: number;
+  speaker: TranscriptionSpeaker;
+  text: string;
+  uncertain?: boolean;
+  interim?: boolean;
+};
+export type CaptureDevices = {
+  microphones: { id: string; name: string }[];
+  apps: { id: string; name: string }[];
+  permission: "unknown" | "granted" | "denied";
+  macName?: string;
+};
+export type CaptureRequest = {
+  id: string;
+  channelId: string;
+  channelName: string;
+  isPrivate: boolean;
+};
+export type TranscriptionState = {
+  phase:
+    | "idle"
+    | "starting"
+    | "requesting"
+    | "recording"
+    | "paused"
+    | "stopping"
+    | "pending"
+    | "error";
+  rootId?: string;
+  channelId?: string;
+  source: TranscriptionSource;
+  isPrivate: boolean;
+  elapsedMs: number;
+  turns: LiveTurn[];
+  error?: string;
+  macName?: string;
+  request?: CaptureRequest;
+  incomplete?: boolean;
+  level?: number;
+  cannotResume?: boolean;
+};
+export type StartTranscription = {
+  channelId: string;
+  isPrivate: boolean;
+  source: TranscriptionSource;
+  microphoneId?: string;
+  appId?: string;
+  file?: File;
+};
+export type TranscriptionOptions = {
+  workspaceId: string;
+  memberId: string;
+  command: TranscriptionCommand;
+  registrationId?: string;
+  displayName?: string;
+  platform: "mac" | "web" | "ipad" | "ios" | "android";
+};
+export interface TranscriptionClient {
+  subscribe(listener: () => void): () => void;
+  snapshot(): TranscriptionState;
+  subscribePosted(
+    listener: (rootId: string, channelId: string) => void,
+  ): () => void;
+  devices(): Promise<CaptureDevices>;
+  settings(): Promise<void>;
+  start(options: StartTranscription): Promise<void>;
+  pause(): Promise<void>;
+  resume(): Promise<void>;
+  discard(): Promise<void>;
+  stop(): Promise<void>;
+  retry(rootId?: string): Promise<void>;
+  setPrivate(value: boolean): Promise<void>;
+  resetError(): void;
+  dispose(): void;
+  host(name: string): () => void;
+  accept(options: {
+    id: string;
+    microphoneId?: string;
+    appId: string;
+    isPrivate: boolean;
+  }): Promise<void>;
+  decline(id: string): Promise<void>;
+  recordVoice(
+    onStop: (file: File) => void,
+  ): Promise<{ finish: () => Promise<void>; cancel: () => Promise<void> }>;
+}
+
+import {
+  type Chunk,
+  capture,
+  discover,
+  importAudio,
+  nativeRecorder,
+  type Recorder,
+  voiceFile,
+} from "./transcription-media.ts";
+import {
+  caption,
+  LiveSpeech,
+  localEngine,
+} from "./transcription-processing.ts";
+import {
+  DevicePublisher,
+  failureStatus,
+  identity,
+  networkFailure,
+  storageScope,
+} from "./transcription-publisher.ts";
+import {
+  appendPart,
+  endRecording,
+  forgetMeeting,
+  type LocalMeeting,
+  openMeeting,
+  saveMeeting,
+} from "./transcription-vault.ts";
+import { transcriptionCommands as commands } from "./transcriptions.ts";
+
+const idle = (): TranscriptionState => ({
+  phase: "idle",
+  source: "room",
+  isPrivate: false,
+  elapsedMs: 0,
+  turns: [],
+  level: 0,
+  cannotResume: false,
+});
+type Action = z.input<typeof commands.sync.input>["action"];
+type Session = {
+  id: string;
+  channelId: string;
+  role: "owner" | "host" | "remote";
+  abort: AbortController;
+  row?: LocalMeeting;
+  recorder?: Recorder;
+  live?: LiveSpeech;
+  writes: Promise<void>;
+  closed: boolean;
+  stopping?: Promise<void>;
+  sync?: ReturnType<typeof setInterval>;
+  syncing: boolean;
+  lastSync: number;
+  sent?: LiveTurn[];
+  revision: number;
+  inputFailed?: boolean;
+  startFailure?: string;
+
+  opening?: Promise<void>;
+  closedInput?: Promise<void>;
+  discardPending?: boolean;
+  recovered?: boolean;
+  heard?: Set<"mic" | "app">;
+
+  pausedAt?: number;
+};
+function activity(pcm: Int16Array) {
+  let energy = 0;
+  for (let i = 0; i < pcm.length; i += 8) {
+    const sample = pcm[i] ?? 0;
+    energy += sample * sample;
+  }
+  return Math.min(1, Math.sqrt(energy / Math.max(1, pcm.length / 8)) / 4000);
+}
+export function liveTurns(
+  segments: LiveTurn[],
+  options: Pick<TranscriptionOptions, "memberId" | "displayName">,
+) {
+  const turns: LiveTurn[] = [];
+  for (const part of segments) {
+    const last = turns.at(-1);
+    if (
+      last &&
+      last.speaker.id === part.speaker.id &&
+      part.startMs - last.endMs < 4500 &&
+      last.text.length + part.text.length < 2400
+    ) {
+      last.text = `${last.text.trimEnd()} ${part.text.trimStart()}`;
+      last.endMs = Math.max(last.endMs, part.endMs);
+      last.uncertain ||= part.uncertain;
+    } else {
+      const speaker =
+        part.speaker.id === "me"
+          ? {
+              ...part.speaker,
+              name: options.displayName ?? "You",
+              memberId: options.memberId,
+            }
+          : part.speaker;
+      turns.push({ ...part, speaker, interim: false });
+    }
+  }
+  const last = turns.at(-1);
+  if (last && segments.at(-1)?.interim) last.interim = true;
+  return turns;
+}
+const clientKey = (options: TranscriptionOptions) =>
+  JSON.stringify([
+    options.workspaceId,
+    options.memberId,
+    options.registrationId ?? "",
+    options.platform,
+  ]);
+const clients = new Map<string, Controller>();
+const message = (e: unknown) =>
+  e instanceof Error && e.message
+    ? e.message
+    : "Couldn't start transcription on this device.";
+function pairExpired(e: unknown) {
+  return (
+    failureStatus(e) === 409 && (e as { code?: string }).code === "unavailable"
+  );
+}
+function detach(row: LocalMeeting) {
+  row.incomplete = true;
+  row.isPrivate = true;
+  row.privateRootId ??= crypto.randomUUID();
+  row.stopPermit = undefined;
+}
+const lostPair =
+  "The Mac connection ended. Choose Stop to post a private copy, or discard the recording.";
+function safeDeviceError(e: unknown) {
+  if (e instanceof DOMException) {
+    if (e.name === "NotAllowedError")
+      return "Allow microphone access in Settings to start recording.";
+    if (e.name === "QuotaExceededError")
+      return "Free up space on this device and try again.";
+  }
+  return message(e);
+}
+export function transcriptionClient(
+  options: TranscriptionOptions,
+): TranscriptionClient {
+  const key = clientKey(options);
+  const existing = clients.get(key);
+  if (existing) {
+    existing.options.command = options.command;
+    existing.options.displayName = options.displayName;
+    return existing;
+  }
+  const created = new Controller({ ...options });
+  clients.set(key, created);
+  return created;
+}
+
+class Controller implements TranscriptionClient {
+  private state = idle();
+  private listeners = new Set<() => void>();
+  private arrivals = new Set<(id: string, channelId: string) => void>();
+  private session?: Session;
+  private voice?: () => Promise<void>;
+  private disposed = false;
+  private publisher: DevicePublisher;
+  private hostId?: string;
+  private macId?: string;
+  private stopHost?: () => void;
+
+  constructor(public options: TranscriptionOptions) {
+    this.publisher = new DevicePublisher(
+      options,
+      (row, error) => {
+        if (this.disposed) return;
+        if (
+          error &&
+          row.state === "pending" &&
+          this.state.phase === "idle" &&
+          !this.session
+        ) {
+          this.set({
+            phase: "pending",
+            channelId: row.channelId,
+            rootId: row.privateRootId ?? row.id,
+            isPrivate: row.isPrivate,
+            elapsedMs: row.durationMs,
+            source: row.source,
+            error: error.message,
+          });
+        }
+        if (
+          this.state.rootId === (row.privateRootId ?? row.id) &&
+          !this.session
+        ) {
+          if (error)
+            this.set({
+              phase: row.state === "failed" ? "error" : "pending",
+              error: error.message,
+            });
+          else
+            this.set({
+              ...idle(),
+              rootId: undefined,
+              channelId: undefined,
+              error: undefined,
+              incomplete: undefined,
+            });
+        }
+        if (!error) {
+          this.changed(row);
+          if (row.source === "mac" && !row.privateRootId)
+            void this.options
+              .command(commands.sync, {
+                ...identity(this.options),
+                rootId: row.id,
+                action: "posted",
+              })
+              .catch(() => {});
+        }
+      },
+      (row) => this.changed(row),
+      (row) => {
+        void this.recoverInterrupted(row).catch(() => {});
+      },
+    );
+  }
+  private async recoverInterrupted(row: LocalMeeting) {
+    if (
+      this.disposed ||
+      this.session ||
+      this.voice ||
+      this.state.phase !== "idle"
+    )
+      return;
+    try {
+      await this.options.command(commands.check, {
+        ...identity(this.options),
+        channelId: row.channelId,
+      });
+    } catch (e) {
+      if ([401, 403, 404, 410].includes(failureStatus(e)))
+        await forgetMeeting(row.id, row.scope);
+      return;
+    }
+    if (
+      this.disposed ||
+      this.session ||
+      this.voice ||
+      this.state.phase !== "idle"
+    )
+      return;
+    row.incomplete = true;
+    const s: Session = {
+      id: row.id,
+      row,
+      channelId: row.channelId,
+      role: "owner",
+      abort: new AbortController(),
+      closed: false,
+      writes: Promise.resolve(),
+      syncing: false,
+      lastSync: Date.now(),
+      revision: 0,
+      recovered: true,
+    };
+    this.session = s;
+    if (row.source === "mac" && !row.privateRootId) {
+      // Rejoin a live link without reopening either input. A discard that
+      // won while this Mac was down must take precedence over recovery.
+      s.role = "host";
+      row.isPrivate = true;
+      try {
+        const reply = await this.options.command(
+          commands.sync,
+          {
+            ...identity(this.options),
+            rootId: s.id,
+            action: "pause",
+            recovering: true,
+            isPrivate: true,
+            cannotResume: true,
+          },
+          AbortSignal.any([s.abort.signal, AbortSignal.timeout(5500)]),
+        );
+        if (s.closed) return;
+        if (reply.phase === "discarding") return this.discardHost(s);
+        if (["declined", "discarded", "posted"].includes(reply.phase))
+          return this.drop(s);
+      } catch (e) {
+        if (s.closed) return;
+        if (pairExpired(e)) {
+          detach(row);
+          s.role = "owner";
+        } else if ([401, 403, 404, 410].includes(failureStatus(e))) {
+          return this.drop(s);
+        }
+      }
+    }
+    if (s.closed || this.disposed) return;
+    this.set({
+      phase: "paused",
+      rootId: row.privateRootId ?? row.id,
+      channelId: row.channelId,
+      source: row.privateRootId ? "call" : row.source,
+      isPrivate: row.isPrivate,
+      elapsedMs: row.durationMs,
+      cannotResume: true,
+      incomplete: true,
+      error: row.privateRootId
+        ? lostPair
+        : "Recording was interrupted. Post the captured part or discard it.",
+    });
+    if (s.role === "host") this.monitor(s);
+  }
+  private changed(
+    row: Pick<LocalMeeting, "id" | "channelId" | "privateRootId">,
+  ) {
+    if (!this.disposed)
+      for (const listener of this.arrivals)
+        listener(row.privateRootId ?? row.id, row.channelId);
+  }
+  subscribe = (fn: () => void) => {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  };
+  subscribePosted = (fn: (id: string, channelId: string) => void) => {
+    this.arrivals.add(fn);
+    return () => {
+      this.arrivals.delete(fn);
+    };
+  };
+  snapshot = () => this.state;
+  private set(part: Partial<TranscriptionState>) {
+    if (this.disposed) return;
+    this.state = { ...this.state, ...part };
+    for (const listener of this.listeners) listener();
+  }
+  private reset() {
+    this.set({
+      ...idle(),
+      rootId: undefined,
+      channelId: undefined,
+      error: undefined,
+      incomplete: undefined,
+      request: undefined,
+    });
+  }
+  resetError() {
+    if (this.state.phase === "error") this.reset();
+    else this.set({ error: undefined });
+  }
+  async devices() {
+    const local = await discover();
+    if (["mac", "web"].includes(this.options.platform)) return local;
+    try {
+      const remote = await this.options.command(
+        commands.available,
+        identity(this.options),
+      );
+      this.macId = remote.hostId;
+      this.set({ macName: remote.macName });
+      return { ...local, macName: remote.macName };
+    } catch {
+      return local;
+    }
+  }
+  async settings() {
+    const native = nativeRecorder();
+    if (native) return native.settings();
+    throw new Error("Use the microphone permission in your browser settings.");
+  }
+  private available() {
+    if (this.disposed) throw new Error("Reopen this workspace.");
+    if (
+      this.voice ||
+      this.session ||
+      this.state.phase === "pending" ||
+      this.state.phase === "stopping"
+    )
+      throw new Error("Finish the current recording first.");
+  }
+  private begin(input: StartTranscription, hostId?: string) {
+    this.available();
+    const session: Session = {
+      id: hostId ?? crypto.randomUUID(),
+      channelId: input.channelId,
+      role: hostId ? "host" : input.source === "mac" ? "remote" : "owner",
+      abort: new AbortController(),
+      closed: false,
+      writes: Promise.resolve(),
+      syncing: false,
+      lastSync: Date.now(),
+      revision: 0,
+    };
+    this.session = session;
+    this.set({
+      phase: "starting",
+      source: input.source,
+      channelId: input.channelId,
+      rootId: session.id,
+      isPrivate: input.isPrivate,
+      elapsedMs: 0,
+      turns: [],
+      error: undefined,
+      incomplete: undefined,
+      request: undefined,
+    });
+    return session;
+  }
+  async start(input: StartTranscription) {
+    const s = this.begin(input);
+    await this.startSession(s, input);
+  }
+  private async check(s: Session) {
+    try {
+      await this.options.command(
+        commands.check,
+        { ...identity(this.options), channelId: s.channelId },
+        AbortSignal.any([s.abort.signal, AbortSignal.timeout(3500)]),
+      );
+    } catch (e) {
+      if (!networkFailure(e) || s.role !== "owner") throw e;
+    }
+  }
+  private async startSession(s: Session, input: StartTranscription) {
+    const { signal } = s.abort;
+    try {
+      if (s.role === "remote") {
+        if (!this.macId)
+          throw new Error("Open Work System on your Mac and try again.");
+        await this.options.command(
+          commands.request,
+          {
+            ...identity(this.options),
+            hostId: this.macId,
+            rootId: s.id,
+            channelId: s.channelId,
+            isPrivate: input.isPrivate,
+          },
+          signal,
+        );
+        signal.throwIfAborted();
+        this.set({ phase: "requesting" });
+        this.monitor(s);
+        return;
+      }
+      // A browser tab picker requires the original activation. Do not await
+      // model loading, a server round trip or even a permission lookup first.
+      const webCall = input.source === "call" && !nativeRecorder();
+      const buffered: Chunk[] = [];
+      const startCapture = async () => {
+        const recorder = await capture(
+          {
+            source: input.source === "room" ? "room" : "call",
+            microphoneId: input.microphoneId,
+            appId: input.appId,
+          },
+          (chunk) => {
+            if (s.row) this.append(s, chunk);
+            else buffered.push(chunk);
+          },
+          (error, ended) => this.interrupt(s, error, ended),
+        );
+        if (s.closed) {
+          await recorder.stop();
+          signal.throwIfAborted();
+        }
+        s.recorder = recorder;
+        if (s.row) s.row.recordedAt = new Date().toISOString();
+      };
+      if (s.role === "host" && (await this.exchange(s)).phase !== "requesting")
+        throw new Error("The meeting request expired.");
+      if (webCall) {
+        s.opening = startCapture();
+        await s.opening;
+      }
+      await this.check(s);
+      signal.throwIfAborted();
+      const row = await openMeeting({
+        id: s.id,
+        scope: storageScope(this.options),
+        channelId: s.channelId,
+        isPrivate: input.isPrivate,
+        source: input.source,
+        language: navigator.language || "en-US",
+      });
+      s.row = row;
+      if (webCall) row.recordedAt = new Date().toISOString();
+      signal.throwIfAborted();
+      if (input.source === "file") {
+        if (!input.file) throw new Error("Choose an audio file.");
+        await importAudio(input.file, signal, (chunk) =>
+          appendPart(row, chunk),
+        );
+        signal.throwIfAborted();
+        return await this.finish(s);
+      }
+      const engine = await localEngine(row, signal);
+      signal.throwIfAborted();
+      s.live = new LiveSpeech(
+        row,
+        engine,
+        (turns) => {
+          if (this.session === s && !s.closed)
+            this.set({ turns: liveTurns(turns, this.options) });
+        },
+        () => {
+          s.live?.stop();
+          if (this.session === s && !s.closed)
+            this.set({
+              error:
+                "Live transcription paused. Stop to process the recording on this device.",
+            });
+        },
+      );
+      // Atomically reserve the inputs before opening them. From this point
+      // the phone cannot consider a cancellation complete until the Mac acks.
+      if (s.role === "host") {
+        const result = await this.exchange(s, "accept");
+        if (result.phase !== "recording")
+          throw new Error("This request was canceled.");
+        if (result.isPrivate) row.isPrivate = true;
+      }
+      signal.throwIfAborted();
+      if (!webCall) {
+        s.opening = startCapture();
+        await s.opening;
+      }
+      signal.throwIfAborted();
+      for (const part of buffered) this.append(s, part);
+      if (s.startFailure) throw new Error(s.startFailure);
+      this.set({
+        phase: "recording",
+        isPrivate: row.isPrivate,
+        cannotResume: false,
+        level: 0,
+      });
+      this.monitor(s);
+    } catch (e) {
+      if (s.closed || this.session !== s) return;
+      if (s.role === "host") {
+        const link = await this.exchange(s, "decline").catch(() => undefined);
+        if (link?.phase === "discarding") return this.discardHost(s);
+      }
+      await this.drop(s);
+      const explanation = safeDeviceError(e);
+      this.set({ phase: "error", channelId: s.channelId, error: explanation });
+      throw new Error(explanation);
+    }
+  }
+  private append(s: Session, chunk: Chunk) {
+    const row = s.row;
+    if (!row || s.closed || s.inputFailed) return;
+    s.writes = s.writes
+      .then(async () => {
+        if (s.inputFailed || s.abort.signal.aborted) return;
+        if (chunk.startMs + chunk.pcm.length / 16 > 86_400_000)
+          throw new Error("Recording reached the 24-hour limit.");
+        await appendPart(row, chunk);
+        if (this.session === s && !s.closed) {
+          const level = activity(chunk.pcm);
+          s.heard ??= new Set();
+          if (level > 0) s.heard.add(chunk.track);
+          const silent =
+            row.durationMs >= 10000 &&
+            (row.source === "mac" || row.source === "call") &&
+            !s.heard.has("app");
+          const warning =
+            "No meeting sound yet. Check that your meeting app is sharing audio.";
+          this.set({
+            elapsedMs: row.durationMs,
+            level,
+            ...(this.state.phase === "recording" &&
+              (!this.state.error || this.state.error === warning) && {
+                error: silent ? warning : undefined,
+              }),
+          });
+          s.live?.tick();
+        }
+      })
+      .catch((e) => {
+        s.inputFailed = true;
+        queueMicrotask(() => this.interrupt(s, safeDeviceError(e), true));
+      });
+  }
+  private stopInput(s: Session) {
+    s.closedInput ??=
+      s.recorder?.stop().catch(() => {
+        if (s.row) s.row.incomplete = true;
+      }) ?? Promise.resolve();
+    return s.closedInput;
+  }
+  private interrupt(s: Session, error: string, ended: boolean) {
+    if (s.closed || s.stopping || this.session !== s) return;
+    if (this.state.phase === "starting") {
+      s.startFailure = error;
+      return;
+    }
+    if (s.row) s.row.incomplete = true;
+    s.pausedAt = Date.now();
+    this.set({
+      phase: "paused",
+      error,
+      incomplete: true,
+      cannotResume: ended,
+      level: 0,
+    });
+    // A device error must never be treated as permission to post.
+    if (ended) void this.stopInput(s);
+    if (s.role === "host") void this.exchange(s, "pause").catch(() => {});
+  }
+  async pause() {
+    const s = this.session;
+    if (!s || this.state.phase !== "recording" || s.stopping) return;
+    if (s.role !== "remote") {
+      try {
+        await s.recorder?.pause();
+      } catch (e) {
+        this.interrupt(s, safeDeviceError(e), true);
+        return;
+      }
+      if (s.closed) return;
+      s.pausedAt = Date.now();
+      this.set({ phase: "paused", level: 0 });
+    }
+    if (s.role !== "owner")
+      await this.apply(s, await this.exchange(s, "pause"));
+  }
+  async resume() {
+    const s = this.session;
+    if (
+      !s ||
+      this.state.phase !== "paused" ||
+      s.stopping ||
+      this.state.cannotResume
+    )
+      return;
+    if (s.role === "remote")
+      return this.apply(s, await this.exchange(s, "resume"));
+    if (s.role === "host") {
+      const result = await this.exchange(s, "resume");
+      if (result.phase !== "recording") return this.apply(s, result);
+    }
+    try {
+      await s.recorder?.resume();
+    } catch (e) {
+      if (s.role === "host") await this.exchange(s, "pause").catch(() => {});
+      throw e;
+    }
+    if (s.closed) return;
+    // Pauses are not in the media clock. Keep elapsed offsets whenever a
+    // wall-clock time would be misleading after resuming.
+    if (s.row && s.pausedAt) s.row.recordedAt = undefined;
+    this.set({ phase: "recording", error: undefined });
+  }
+  async setPrivate(value: boolean) {
+    const s = this.session;
+    if (!s || s.closed || s.stopping) return;
+    if (!value && (s.role !== "owner" || s.recovered) && this.state.isPrivate)
+      throw new Error("A linked private recording stays private.");
+    if (s.role !== "owner") {
+      const result = await this.exchange(s, undefined, value);
+      if (result.isPrivate !== value)
+        throw new Error("The audience was already confirmed.");
+      await this.apply(s, result);
+    }
+    if (s.closed || s.stopping) return;
+    if (s.row) {
+      s.row.isPrivate = value;
+      await saveMeeting(s.row);
+    }
+    this.set({ isPrivate: value });
+  }
+  async discard() {
+    const s = this.session;
+    if (!s) return;
+    if (s.discardPending && s.closed)
+      return s.role === "host" ? this.discardHost(s) : this.drop(s);
+    if (s.stopping) throw new Error("This transcription is already posting.");
+    if (s.role === "owner") return this.drop(s);
+    if (s.role === "host") await this.stopInput(s);
+    s.discardPending = true;
+    try {
+      const response = await this.exchange(s, "discard");
+      if (response.phase === "discarding" && s.role === "remote") {
+        this.set({
+          error: "Waiting for your Mac to confirm that recording stopped.",
+        });
+        for (let i = 0; i < 7 && !s.closed; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 450));
+          if (s.closed) return;
+          const current = await this.exchange(s);
+          if (current.phase === "discarded") return this.drop(s);
+        }
+        if (!s.closed)
+          throw new Error("Waiting for your Mac to confirm discard.");
+        return;
+      }
+      if (response.phase === "discarding" && s.role === "host")
+        return this.discardHost(s);
+      if (response.phase !== "discarded" && response.phase !== "declined")
+        throw new Error("This transcription is already posting.");
+      return this.drop(s);
+    } catch (e) {
+      if (s.role === "host") {
+        // Hardware is already off. Never queue a failed cancellation for posting.
+        await this.drop(s);
+        return;
+      }
+      if (!s.closed)
+        this.set({
+          error:
+            "Discard hasn’t been confirmed. Check the connection to your Mac.",
+        });
+      throw e;
+    }
+  }
+  private async discardHost(s: Session) {
+    await this.drop(s);
+    await this.options
+      .command(commands.sync, {
+        ...identity(this.options),
+        rootId: s.id,
+        action: "discarded",
+      })
+      .catch(() => {});
+  }
+  private async drop(s: Session) {
+    s.closed = true;
+    s.discardPending = true;
+    clearInterval(s.sync);
+    s.abort.abort();
+    s.live?.stop();
+    await s.opening?.catch(() => {});
+    await this.stopInput(s);
+    await s.writes;
+    if (s.row) {
+      // Persist deletion intent across restarts. Still attempt erasure when a
+      // full disk prevents writing the marker. Never acknowledge a failed erase.
+      s.row.state = "discarding";
+      await saveMeeting(s.row).catch(() => {});
+      try {
+        await forgetMeeting(s.id, s.row.scope);
+      } catch {
+        const error =
+          "Recording stopped. Couldn’t delete the local copy. Try discarding again.";
+        if (this.session === s)
+          this.set({
+            phase: "paused",
+            error,
+            cannotResume: true,
+            level: 0,
+            turns: [],
+            channelId: s.channelId,
+            rootId: s.id,
+            isPrivate: s.row.isPrivate,
+          });
+        throw new Error(error);
+      }
+    }
+    if (s === this.session) {
+      this.session = undefined;
+      this.reset();
+    }
+  }
+  async stop() {
+    const s = this.session;
+    if (!s || s.closed) return;
+    if (s.discardPending)
+      throw new Error("Wait for the Mac to confirm discard.");
+    if (s.role === "remote") {
+      this.set({ phase: "stopping", turns: [] });
+      try {
+        await this.apply(s, await this.exchange(s, "stop"));
+      } catch (e) {
+        if (this.session === s)
+          this.set({ phase: "pending", error: message(e) });
+        throw e;
+      }
+      return;
+    }
+    await this.finish(s);
+  }
+  private finish(s: Session) {
+    s.stopping ??= this.finalize(s);
+    return s.stopping;
+  }
+  private async finalize(s: Session) {
+    clearInterval(s.sync);
+    const row = s.row;
+    if (!row) return this.drop(s);
+    this.set({ phase: "stopping", turns: [] });
+    s.live?.stop();
+    await this.stopInput(s);
+    await s.writes;
+    if (s.closed || this.disposed) return;
+    if ((row.source === "call" || row.source === "mac") && !s.heard?.has("app"))
+      row.incomplete = true;
+    if (s.role === "host") {
+      try {
+        const state = await this.exchange(s, "stop");
+        if (state.phase === "discarding") return this.discardHost(s);
+        if (state.phase === "discarded" || state.phase === "declined")
+          return this.drop(s);
+        if (!state.stopPermit) throw new Error("Confirm Stop on the Mac.");
+        row.isPrivate = state.isPrivate;
+        row.stopPermit = state.stopPermit;
+      } catch (e) {
+        s.stopping = undefined;
+        if (pairExpired(e)) {
+          // Expiration is final. A later Stop is a separate, explicit
+          // private post and cannot reuse the old pair's publication grant.
+          detach(row);
+          s.role = "owner";
+          s.recovered = true;
+          this.set({
+            phase: "paused",
+            source: "call",
+            rootId: row.privateRootId,
+            cannotResume: true,
+            incomplete: true,
+            isPrivate: true,
+            error: lostPair,
+          });
+          await saveMeeting(row);
+          return;
+        }
+        this.set({
+          phase: "paused",
+          cannotResume: true,
+          error:
+            "Reconnect to confirm Stop or discard this recording. Nothing has been posted.",
+        });
+        throw e;
+      }
+    }
+    s.closed = true;
+    s.abort.abort();
+    this.session = undefined;
+    if (!row.durationMs) {
+      await forgetMeeting(row.id, row.scope);
+      this.set({
+        phase: "error",
+        error: "No audio was recorded. Check the microphone and try again.",
+      });
+      return;
+    }
+    try {
+      await endRecording(row);
+    } catch (e) {
+      this.set({ phase: "error", error: safeDeviceError(e) });
+      throw e;
+    }
+    void this.publisher.publish(row).catch(() => {});
+  }
+  async retry(rootId?: string) {
+    if (this.session?.role === "remote") return this.stop();
+    const id = rootId ?? this.state.rootId;
+    if (!id) throw new Error("No recording is waiting to post.");
+    await this.publisher.retry(id);
+  }
+
+  host(name: string) {
+    this.stopHost?.();
+    this.hostId ??= crypto.randomUUID();
+    const hostId = this.hostId;
+    const signal = new AbortController();
+    let polling = false;
+    const poll = async () => {
+      if (
+        polling ||
+        signal.signal.aborted ||
+        this.session ||
+        this.disposed ||
+        this.voice
+      )
+        return;
+      polling = true;
+      try {
+        const { request } = await this.options.command(
+          commands.host,
+          { ...identity(this.options), name, hostId },
+          signal.signal,
+        );
+        if (
+          !signal.signal.aborted &&
+          !this.session &&
+          this.state.request?.id !== request?.id
+        )
+          this.set({ request });
+      } catch {
+        if (!this.session && this.state.request)
+          this.set({ request: undefined });
+      } finally {
+        polling = false;
+      }
+    };
+    void poll();
+    const timer = setInterval(() => void poll(), 5500);
+    const close = () => {
+      clearInterval(timer);
+      signal.abort();
+    };
+    this.stopHost = close;
+    return close;
+  }
+  async accept(options: {
+    id: string;
+    microphoneId?: string;
+    appId: string;
+    isPrivate: boolean;
+  }) {
+    const request = this.state.request;
+    if (!request || request.id !== options.id)
+      throw new Error("This request expired.");
+    const input: StartTranscription = {
+      source: "mac",
+      channelId: request.channelId,
+      isPrivate: options.isPrivate || request.isPrivate,
+      microphoneId: options.microphoneId,
+      appId: options.appId,
+    };
+    const s = this.begin(input, request.id);
+    await this.startSession(s, input);
+  }
+  async decline(id: string) {
+    if (this.state.request?.id !== id) return;
+    await this.options.command(commands.sync, {
+      ...identity(this.options),
+      rootId: id,
+      action: "decline",
+    });
+    this.set({ request: undefined });
+  }
+  private async exchange(s: Session, action?: Action, privacy?: boolean) {
+    const turns = this.state.turns;
+    const changed = s.role === "host" && s.sent !== turns;
+    const response = await this.options.command(
+      commands.sync,
+      {
+        ...identity(this.options),
+        rootId: s.id,
+        action,
+        since: s.revision,
+        isPrivate: privacy ?? this.state.isPrivate,
+        ...(s.role === "host" && {
+          elapsedMs: s.row?.durationMs,
+          cannotResume: this.state.cannotResume,
+          ...(s.recovered && { recovering: true as const }),
+        }),
+        ...(changed && {
+          captions: turns.slice(-60).map(({ speaker, ...value }) => ({
+            ...value,
+            speaker: speaker.id,
+          })),
+        }),
+      },
+      AbortSignal.any([s.abort.signal, AbortSignal.timeout(5500)]),
+    );
+    if (changed) s.sent = turns;
+    s.lastSync = Date.now();
+    return response;
+  }
+  private monitor(s: Session) {
+    const linked = s.role !== "owner";
+    s.sync = setInterval(
+      () => {
+        if (s.closed || s.stopping || s.syncing) return;
+        s.syncing = true;
+        const sync = async () => {
+          try {
+            if (linked)
+              await this.apply(
+                s,
+                await this.exchange(
+                  s,
+                  s.discardPending ? "discard" : undefined,
+                ),
+              );
+            else await this.check(s);
+          } catch (e) {
+            if (s.closed || s.stopping) return;
+            if (pairExpired(e) && s.role === "remote") {
+              await this.drop(s);
+              this.set({
+                phase: "error",
+                error:
+                  "The Mac connection ended. Check the recording on your Mac.",
+              });
+            } else if (
+              !networkFailure(e) &&
+              (!linked ||
+                [401, 403, 404].includes((e as { status: number }).status))
+            ) {
+              await this.drop(s);
+              this.set({
+                phase: "error",
+                error: "Access changed. Recording has stopped.",
+              });
+            } else if (linked && Date.now() - s.lastSync > 15_000) {
+              if (s.role === "remote") {
+                this.set({ error: "Waiting for your Mac to reconnect." });
+                if (Date.now() - s.lastSync > 90_000) {
+                  await this.drop(s);
+                  this.set({
+                    phase: "error",
+                    error:
+                      "The Mac connection ended. Check the recording on your Mac.",
+                  });
+                }
+              } else {
+                if (this.state.phase === "recording") {
+                  try {
+                    await s.recorder?.pause();
+                    s.pausedAt = Date.now();
+                    this.set({
+                      phase: "paused",
+                      level: 0,
+                      error: "Connection lost. Confirm Resume on this Mac.",
+                    });
+                  } catch (e) {
+                    this.interrupt(s, safeDeviceError(e), true);
+                  }
+                }
+              }
+            }
+          } finally {
+            s.syncing = false;
+          }
+        };
+        void sync().catch(() => {});
+      },
+      linked ? 1000 : 20_000,
+    );
+  }
+  private async apply(
+    s: Session,
+    response: z.infer<typeof commands.sync.output>,
+  ) {
+    if (this.session !== s || s.closed || s.stopping) return;
+    if (response.phase === "posted") {
+      clearInterval(s.sync);
+      this.session = undefined;
+      s.closed = true;
+      this.reset();
+      this.changed(s);
+      return;
+    }
+    if (response.phase === "declined" || response.phase === "discarded") {
+      await this.drop(s);
+      if (response.phase === "declined")
+        this.set({
+          phase: "error",
+          error: "The meeting request was declined on your Mac.",
+        });
+      return;
+    }
+    if (response.phase === "discarding") {
+      if (s.role === "host") return this.discardHost(s);
+      this.set({ error: "Waiting for your Mac to confirm discard." });
+      return;
+    }
+    if (response.phase === "requesting") return;
+    if (s.role === "remote") {
+      let turns = this.state.turns;
+      if (response.captions && response.revision > s.revision) {
+        const items = response.captions.map(({ id, interim, ...turn }) =>
+          caption(turn, id, !!interim),
+        );
+        const start = items[0]?.startMs ?? 0;
+        turns = [...turns.filter((t) => t.endMs <= start), ...items];
+        s.revision = response.revision;
+      }
+      this.set({
+        phase: response.phase,
+        elapsedMs: response.elapsedMs,
+        turns: liveTurns(turns, this.options),
+        isPrivate: response.isPrivate,
+        cannotResume: response.cannotResume,
+        error: response.resumeRequested
+          ? "Confirm Resume on your Mac."
+          : response.cannotResume
+            ? "Audio stopped on the Mac. Post what was captured or discard it."
+            : undefined,
+      });
+      return;
+    }
+    if (s.role !== "host" || !s.row) return;
+    if (response.isPrivate && !s.row.isPrivate) {
+      s.row.isPrivate = true;
+      this.set({ isPrivate: true });
+    }
+    if (response.phase === "stopping") {
+      // A restarted app must wait for the recorder to confirm again.
+      if (s.recovered) return;
+      return this.finish(s);
+    }
+    if (response.phase === "paused" && this.state.phase === "recording") {
+      try {
+        await s.recorder?.pause();
+        s.pausedAt = Date.now();
+        this.set({ phase: "paused", level: 0 });
+      } catch (e) {
+        this.interrupt(s, safeDeviceError(e), true);
+      }
+    }
+    if (response.resumeRequested && this.state.phase === "paused")
+      this.set({ error: "Choose Resume to continue recording on this Mac." });
+  }
+  async recordVoice(onStop: (file: File) => void) {
+    this.available();
+    const pcm: Int16Array[] = [];
+    let recorder: Recorder | undefined;
+    let ended = false;
+    let bytes = 0;
+    const end = async (save: boolean) => {
+      if (ended) return;
+      ended = true;
+      try {
+        await recorder?.stop();
+        if (save && !this.disposed) onStop(voiceFile(pcm));
+      } finally {
+        pcm.length = 0;
+        this.voice = undefined;
+      }
+    };
+    const cancel = () => end(false);
+    const finish = () => end(true);
+    this.voice = cancel;
+    try {
+      recorder = await capture(
+        { source: "room" },
+        (part) => {
+          pcm.push(part.pcm);
+          bytes += part.pcm.byteLength;
+          if (bytes >= 32 * 1024 * 1024) void finish().catch(() => {});
+        },
+        () => {
+          void finish().catch(() => {});
+        },
+      );
+      if (ended) await recorder.stop();
+      return { finish, cancel };
+    } catch (e) {
+      this.voice = undefined;
+      throw new Error(safeDeviceError(e));
+    }
+  }
+  dispose() {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.stopHost?.();
+    this.publisher.dispose();
+    this.listeners.clear();
+    this.arrivals.clear();
+    clients.delete(clientKey(this.options));
+    if (this.session) void this.drop(this.session).catch(() => {});
+    void this.voice?.().catch(() => {});
+  }
+}

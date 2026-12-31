@@ -102,6 +102,9 @@ import {
 import { SentFileLink } from "./sent-chips";
 import { sentPreview } from "./sent-files";
 import { tabOffset } from "./timeline-state";
+import { spokenTime } from "./transcription";
+import { SpeakerFace } from "./transcription-dialog";
+import { TranscriptBadge } from "./transcription-status";
 import {
   Avatar,
   Confirm,
@@ -593,11 +596,17 @@ function FeedRow({
     post.id,
     feed === "Threads" ? null : post.parentThreadId,
   );
+  const speaker = post.transcription?.turn?.speaker;
   const member = post.authorId ? people.get(post.authorId) : null;
   const name = post.authorAgent
     ? `@${post.authorAgent}`
-    : post.githubAuthor?.login || member?.name || "Former member";
-  const time = postDate(post.publishedAt ?? post.createdAt);
+    : speaker?.name ||
+      post.githubAuthor?.login ||
+      member?.name ||
+      "Former member";
+  const time = post.transcription?.turn
+    ? spokenTime(post.transcription, post.transcription.turn.startMs)
+    : postDate(post.publishedAt ?? post.createdAt);
   const threadId = post.id;
   const saved = useMemo(
     () =>
@@ -789,6 +798,15 @@ function FeedRow({
             <>
               <span className="stack">
                 {post.replyAuthors?.slice(0, 3).map((author) => {
+                  if (author.speaker)
+                    return (
+                      <SpeakerFace
+                        key={author.speaker.id}
+                        speaker={author.speaker}
+                        url={people.get(author.speaker.memberId ?? "")?.avatar}
+                        size={20}
+                      />
+                    );
                   const person = author.authorId
                     ? people.get(author.authorId)
                     : undefined;
@@ -909,7 +927,13 @@ function FeedRow({
           item
         ) : (
           <div className="grid">
-            {post.authorAgent ? (
+            {speaker ? (
+              <SpeakerFace
+                speaker={speaker}
+                url={people.get(speaker.memberId ?? "")?.avatar}
+                size={40}
+              />
+            ) : post.authorAgent ? (
               <span className="f-avatar agent">
                 <BotIcon size={20} aria-hidden />
               </span>
@@ -920,6 +944,7 @@ function FeedRow({
               <span className="nameline">
                 <b>{name}</b>
                 <time>{time}</time>
+                {post.transcription && <TranscriptBadge />}
                 {post.isPrivate && <PrivateBadge />}
               </span>
               {item}
@@ -2380,9 +2405,10 @@ export function Search({
           {section === "threads" && (
             <>
               {rows.map((v) => {
+                const speaker = v.transcription?.turn?.speaker;
                 const author = v.authorAgent
                   ? `@${v.authorAgent}`
-                  : v.githubAuthor?.login || v.authorName;
+                  : speaker?.name || v.githubAuthor?.login || v.authorName;
                 const person = v.authorId
                   ? directory.people.get(v.authorId)
                   : undefined;
@@ -2398,11 +2424,26 @@ export function Search({
                   >
                     <span className="where">
                       <span>{locationLabel(v.location)}</span>
-                      <time>{postDate(v.publishedAt ?? v.createdAt)}</time>
+                      <time>
+                        {v.transcription?.turn
+                          ? spokenTime(
+                              v.transcription,
+                              v.transcription.turn.startMs,
+                            )
+                          : postDate(v.publishedAt ?? v.createdAt)}
+                      </time>
                       {v.isPrivate && <PrivateBadge />}
                     </span>
                     <span className="who">
-                      {v.authorCloudAgent ? (
+                      {speaker ? (
+                        <SpeakerFace
+                          size={24}
+                          speaker={speaker}
+                          url={
+                            directory.people.get(speaker.memberId ?? "")?.avatar
+                          }
+                        />
+                      ) : v.authorCloudAgent ? (
                         <span className="f-avatar agent s24">
                           <BotIcon size={14} aria-hidden />
                         </span>
@@ -2410,6 +2451,7 @@ export function Search({
                         <Avatar size={24} name={author} url={person?.avatar} />
                       )}
                       <span>{author}</span>
+                      {v.transcription && <TranscriptBadge />}
                     </span>
                     {v.parent && (
                       <span className="ctx">

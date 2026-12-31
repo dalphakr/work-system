@@ -68,8 +68,13 @@ import {
   useThreadPreference,
 } from "./thread-preferences";
 import { useThreadRowOpen } from "./thread-row-open";
+import { TranscriptMenu, useMeetingReader } from "./transcription/reader";
 
-const Items = createContext<ReactNode>(null);
+const Items = createContext<{
+  full: ReactNode;
+  more?: ReactNode;
+  root?: boolean;
+} | null>(null);
 export function ThreadMore({
   author,
   header,
@@ -108,16 +113,16 @@ export function ThreadMore({
         side={isIPad() ? "left" : "bottom"}
         align={isIPad() ? "center" : "end"}
         sideOffset={isIPad() ? 8 : 4}
-        className="w-64"
+        className={items?.root ? "w-56" : "w-64"}
       >
-        {items}
+        {items?.more ?? items?.full}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
 export function ThreadBodyLink(p: Parameters<typeof LocationLink>[0]) {
-  const contextMenuItems = useContext(Items);
+  const contextMenuItems = useContext(Items)?.full;
   return (
     <LocationLink
       {...p}
@@ -367,7 +372,10 @@ function ActionSurface(
     thread.subChannel?.type ?? (room.isSuccess ? room.data.type : undefined);
   const canCreateIssueInProject =
     visibleThread && !!sourceType && isDataChannel(sourceType);
-  const isAuthor = thread.authorId === p.session.member.id && writable;
+  const isAuthor =
+    thread.authorId === p.session.member.id &&
+    writable &&
+    !thread.transcription?.turn;
   // Matches the menu's Delete: an Issue with pull requests can't be deleted (03 IS-18).
   const deleteBlocked = !!thread.isIssue && p.issueHasPullRequests !== false;
   const loc = threadLocation(thread);
@@ -486,8 +494,21 @@ function ActionSurface(
     }
     if (invalidate) void client.invalidateQueries({ queryKey: key(p) });
   }
+  const copyLink = () =>
+    void copyText(locationUrl(loc).href).catch(() =>
+      setError("Couldn't copy link."),
+    );
+  const reader = useMeetingReader();
+  const compact =
+    !!reader &&
+    p.enabled !== false &&
+    visibleThread &&
+    thread.transcription?.status === "ready";
   const items = (
     <>
+      {p.enabled !== false && thread.transcription && (
+        <TranscriptMenu row={thread} />
+      )}
       {p.enabled !== false && (
         <BoundThreadMenuItems
           binding={p.statusBinding}
@@ -498,11 +519,7 @@ function ActionSurface(
               target: target === "default" ? undefined : target,
             })
           }
-          onCopyLink={() =>
-            void copyText(locationUrl(loc).href).catch(() =>
-              setError("Couldn't copy link."),
-            )
-          }
+          onCopyLink={copyLink}
           canReply={writable}
           canReact={writable}
           inChannelFeed={p.channelFeed && writable && !thread.isPrivate}
@@ -510,6 +527,7 @@ function ActionSurface(
           showShare={visibleThread}
           canViewContext={visibleThread}
           isAuthor={isAuthor}
+          generated={!!thread.transcription}
           followed={displayed.isFollowing}
           saved={!!displayed.savedState}
           parentIsPrivate={p.parentPrivate && thread.type !== "pr"}
@@ -572,7 +590,19 @@ function ActionSurface(
     !!p.agentReply?.onStop;
   if (p.enabled === false && !hasLocalActions) return p.children;
   return (
-    <Items.Provider value={items}>
+    <Items.Provider
+      value={{
+        full: items,
+        root: compact && !thread.transcription?.turn,
+        more: compact ? (
+          <TranscriptMenu
+            row={thread}
+            onCopy={copyLink}
+            onReply={writable ? () => void action("reply") : undefined}
+          />
+        ) : undefined,
+      }}
+    >
       <ContextMenu
         onOpenChange={(open, details) => {
           // Let the row hold open the configured destination. The ellipsis
@@ -672,7 +702,7 @@ function ActionSurface(
                 void action("mark-unread");
                 return;
               }
-              if (key === "e" && isAuthor) {
+              if (key === "e" && isAuthor && !thread.transcription) {
                 event.preventDefault();
                 void action("edit");
                 return;

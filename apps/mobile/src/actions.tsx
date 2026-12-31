@@ -13,6 +13,7 @@ import {
   ChevronRightIcon,
   CopyIcon,
   CornerLeftUpIcon,
+  FileTextIcon,
   LinkIcon,
   ListTodoIcon,
   ListXIcon,
@@ -21,6 +22,7 @@ import {
   MailIcon,
   MessageCircleIcon,
   PencilIcon,
+  SearchIcon,
   SendIcon,
   Share2Icon,
   SmilePlusIcon,
@@ -58,6 +60,7 @@ import { PrivateBadge } from "./private-badge";
 import { usePublication } from "./private-publication";
 import { readableBranch, visibleTo } from "./private-threads";
 import { pauseChannelReads } from "./reading";
+import { showTranscript } from "./transcription-dialog";
 import { Confirm, Filter, Problem, State } from "./ui";
 import { useApp, useCommand, useCopy, useRead } from "./workspace";
 import "./message-menu.css";
@@ -298,13 +301,17 @@ function Delete({ post }: { post: Thread }) {
         action="Delete"
         danger
         pending={task.isPending}
-        description={deleteDescription(
-          {
-            body: post.body,
-            replyCount: post.replyCount,
-          },
-          ui.api.origin,
-        )}
+        description={
+          post.transcription
+            ? "This deletes the transcript and its transcribed replies. Replies written by people will stay. This can't be undone."
+            : deleteDescription(
+                {
+                  body: post.body,
+                  replyCount: post.replyCount,
+                },
+                ui.api.origin,
+              )
+        }
         onAccept={() => {
           if (accepted.current) return;
           accepted.current = true;
@@ -620,6 +627,22 @@ export function useMessageMenu(
       ui.close();
     },
   };
+  if (active && post.transcription?.status === "ready") {
+    links.push(
+      {
+        title: "View original transcript",
+        image: "doc.text",
+        icon: FileTextIcon,
+        run: () => showTranscript(ui, post),
+      },
+      {
+        title: "Search transcript",
+        image: "magnifyingglass",
+        icon: SearchIcon,
+        run: () => showTranscript(ui, post, "search"),
+      },
+    );
+  }
   if (!post.body || !active) main.push(copyLink);
   else links.push(copyLink);
   if (post.body && active)
@@ -732,7 +755,10 @@ export function useMessageMenu(
           <MakeIssue post={post} projectId={channel?.projectId ?? undefined} />,
         ),
     });
-  if (own)
+  if (
+    own ||
+    (writable && post.transcription?.canManage && !post.transcription.turn)
+  )
     remove.push({
       title: "Delete",
       icon: Trash2Icon,

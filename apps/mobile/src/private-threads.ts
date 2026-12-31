@@ -69,6 +69,7 @@ export function mayPublish(post: Thread, memberId: string) {
   return (
     post.isPrivate &&
     post.authorId === memberId &&
+    !post.transcription &&
     !post.deletedAt &&
     post.type === "thread" &&
     !post.dataReviewDiscussion

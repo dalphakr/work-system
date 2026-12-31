@@ -108,7 +108,8 @@ extension PadSession {
                      "css":"text/css", "json":"application/json", "wasm":"application/wasm", "svg":"image/svg+xml",
                      "woff2":"font/woff2", "woff":"font/woff", "ttf":"font/ttf", "txt":"text/plain",
                      "png":"image/png", "webp":"image/webp", "jpg":"image/jpeg", "ico":"image/x-icon",
-                     "gif":"image/gif", "avif":"image/avif", "mp3":"audio/mpeg", "wav":"audio/wav", "bin":"application/octet-stream"]
+                     "gif":"image/gif", "avif":"image/avif", "mp3":"audio/mpeg", "wav":"audio/wav", "bin":"application/octet-stream",
+                     "onnx":"application/octet-stream"]
         guard let mime = types[file.pathExtension.lowercased()],
               let bytes = try? Data(contentsOf: file, options: .mappedIfSafe) else { return PadResponse(status:404) }
         var headers = ["content-type": mime]

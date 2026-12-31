@@ -75,6 +75,7 @@ export interface RootPostProps {
   timestamp: string;
   /** Exact local date and time for the Tooltip (01 T-08). */
   timestampTitle?: string;
+  afterTimestamp?: React.ReactNode;
   status?: ThreadStatus;
   /** Saved on this device only, not on the server yet (04 13-4). */
   notSynced?: boolean;
@@ -123,6 +124,7 @@ export function RootPost({
   withAgent = false,
   timestamp,
   timestampTitle,
+  afterTimestamp,
   status,
   notSynced = false,
   children,
@@ -157,8 +159,11 @@ export function RootPost({
         isGitHub={author.isGitHub}
         cloudAgent={author.cloudAgent}
         viaPlugin={author.viaPlugin}
+        timestampContent={author.timestampContent}
+        transcribed={author.transcribed}
         timestamp={timestamp}
         timestampTitle={timestampTitle}
+        afterTimestamp={afterTimestamp}
         status={status}
         notSynced={notSynced}
       />

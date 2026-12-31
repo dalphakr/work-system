@@ -94,7 +94,9 @@ export function pushContent(note: Notice, previews: boolean) {
     title: "Work System",
     body: "You have a new notification.",
   };
-  if (!previews || note.thread.isPrivate) return fallback;
+  // A receipt may be delivered after processing replaces its title with speech.
+  if (!previews || note.thread.isPrivate || note.thread.transcription)
+    return fallback;
   const actor = note.actor.agent || note.actor.name || "Work System";
   const action = eventBody(note.event);
   const title =

@@ -44,17 +44,21 @@ export function PostedThreadShare({
         )
       }
     >
-      <ConversationMarkdown
-        {...access}
-        sourceChannelId={source.channelId}
-        fromPostId={source.id}
-        attachmentStates={source.attachmentStates}
-        source={source.body}
-        resolveMemberMention={memberMentionResolver(
-          members,
-          access.session.member,
-        )}
-      />
+      {source.transcription ? (
+        <span className="whitespace-pre-wrap wrap-anywhere">{source.body}</span>
+      ) : (
+        <ConversationMarkdown
+          {...access}
+          sourceChannelId={source.channelId}
+          fromPostId={source.id}
+          attachmentStates={source.attachmentStates}
+          source={source.body}
+          resolveMemberMention={memberMentionResolver(
+            members,
+            access.session.member,
+          )}
+        />
+      )}
     </SharedThreadCard>
   );
 }
@@ -102,6 +106,22 @@ export function PostedConversationBody({
   const source = draft ?? thread;
   if (!source) return null;
   if (thread?.deletedAt) return "This thread was deleted.";
+  // Recognized speech is text, never executable Markdown, a mention or a query.
+  if (thread?.transcription)
+    return (
+      <>
+        {prefix}
+        <span
+          className={
+            thread.transcription.turn
+              ? "whitespace-pre-wrap wrap-anywhere"
+              : "whitespace-pre-wrap wrap-anywhere font-medium"
+          }
+        >
+          {thread.body}
+        </span>
+      </>
+    );
   const published =
     stored &&
     stored.id === thread?.id &&

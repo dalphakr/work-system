@@ -27,6 +27,7 @@ import { type Thread, visiblePost } from "./access.ts";
 import { cloudAgentAuthors } from "./cloud-agent-access.ts";
 import { projectParentChannels } from "./folder-main.ts";
 import type { TimelineSide } from "./timeline-window.ts";
+import { notTranscriptTurn } from "./transcript-views.ts";
 
 // 01 C-23: a top-level thread gathers this many public replies before its
 // parents hear about it again.
@@ -116,6 +117,7 @@ async function recordReply(
         eq(threads.isPrivate, false),
         isNull(threads.deletedAt),
         ne(threads.type, "activity"),
+        notTranscriptTurn,
         eq(threads.publishedAt, publishedAt),
       ),
     );

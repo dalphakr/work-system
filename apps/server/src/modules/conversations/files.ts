@@ -9,6 +9,7 @@ import { requireProject } from "../projects/access.ts";
 import { readThread, sharedBranch, visiblePost } from "./access.ts";
 import { readableFileMentions } from "./file-mention-records.ts";
 import { scope } from "./scope.ts";
+import { notTranscriptPost } from "./transcript-views.ts";
 import { threadViews } from "./views.ts";
 
 export function registerFileMentions(registry: Registry) {
@@ -33,6 +34,7 @@ export function registerFileMentions(registry: Registry) {
           sharedBranch(excludePrivateThreads),
           isNull(threads.deletedAt),
           ctx.pluginPosts,
+          notTranscriptPost,
           or(eq(threads.id, root.id), sql`${root.id}=any(${threads.path})`),
         ),
       );
@@ -115,6 +117,7 @@ export function registerFileMentions(registry: Registry) {
       .where(
         and(
           await scope(ctx, { excludePrivateThreads }),
+          notTranscriptPost,
           or(
             exists(target),
             and(

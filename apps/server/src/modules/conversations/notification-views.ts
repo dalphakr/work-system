@@ -36,6 +36,7 @@ import { markdownText } from "./activity.ts";
 import { cloudAgentAuthors } from "./cloud-agent-access.ts";
 import { channelLocationLabel } from "./location.ts";
 import type { InboxFilter } from "./scope.ts";
+import { transcriptionReceipt } from "./transcript-views.ts";
 import { threadViews } from "./views.ts";
 
 type Note = typeof notifications.$inferSelect;
@@ -482,8 +483,9 @@ export async function notificationViews(
       channelType: room.type,
       event,
       ...(activityId && { activityId }),
-      excerpt:
-        note.type === "pr_activity" && pull
+      excerpt: thread.transcription
+        ? transcriptionReceipt
+        : note.type === "pr_activity" && pull
           ? pull.title
           : markdownText(shown(row.body)).text.trim().slice(0, 500),
     });

@@ -1,10 +1,16 @@
 import { cloudAgentServiceNames } from "@work-system/protocol/cloud-agent-author";
 import type { ConversationThread } from "@work-system/protocol/conversations";
+import type { TranscriptionSpeaker } from "@work-system/protocol/transcriptions";
 
 export { cloudAgentServiceNames };
 
 type Author = Pick<ConversationThread, "authorId" | "githubAuthor"> &
-  Partial<Pick<ConversationThread, "authorAgent" | "authorCloudAgent">>;
+  Partial<
+    Pick<
+      ConversationThread,
+      "authorAgent" | "authorCloudAgent" | "transcription"
+    >
+  > & { speaker?: TranscriptionSpeaker };
 export type PostMember = {
   id: string;
   name: string;
@@ -13,6 +19,8 @@ export type PostMember = {
 };
 
 export interface PostAuthor {
+  unlinked?: boolean;
+  transcribed?: boolean;
   name: string;
   avatarName?: string;
   avatarSrc?: string;
@@ -25,6 +33,20 @@ export function postAuthor(
   members?: readonly PostMember[],
   self?: PostMember,
 ): PostAuthor {
+  const speaker = author.transcription?.turn?.speaker ?? author.speaker;
+  if (speaker) {
+    const linked = speaker.memberId
+      ? (members?.find((member) => member.id === speaker.memberId) ??
+        (self?.id === speaker.memberId ? self : undefined))
+      : undefined;
+    return {
+      name: speaker.name,
+      avatarName: speaker.name,
+      avatarSrc: linked?.avatar ?? undefined,
+      unlinked: !speaker.memberId,
+      transcribed: true,
+    };
+  }
   const member =
     members?.find(({ id }) => id === author.authorId) ??
     (self?.id === author.authorId ? self : undefined);
@@ -77,7 +99,7 @@ function reactorAuthor(
 export function threadActivities(
   thread: Pick<
     ConversationThread,
-    "replyCount" | "replyAuthors" | "replyAuthorIds"
+    "replyCount" | "replyAuthors" | "replyAuthorIds" | "transcription"
   >,
   reactions: ConversationThread["reactions"],
   members?: readonly PostMember[],
@@ -87,6 +109,7 @@ export function threadActivities(
     thread.replyAuthors ??
     thread.replyAuthorIds?.map((authorId) => ({
       authorId,
+      speaker: undefined,
       githubAuthor: null,
       authorAgent: null,
       authorCloudAgent: null,
@@ -94,9 +117,10 @@ export function threadActivities(
     [];
   return {
     replies: {
-      count: thread.replyCount,
+      count: thread.transcription?.postCount ?? thread.replyCount,
       people: authors.map((author) => ({
         id:
+          author.speaker?.id ??
           author.authorCloudAgent?.id ??
           author.authorId ??
           author.githubAuthor?.id,

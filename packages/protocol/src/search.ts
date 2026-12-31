@@ -68,7 +68,9 @@ const highlight = z.object({
 });
 const person = z.object({ id, name: z.string(), email: z.email() });
 
+import { transcriptionPost } from "./transcriptions.ts";
 export const threadResult = z.object({
+  transcription: transcriptionPost.optional(),
   id,
   authorId: id.nullable(),
   githubAuthor: githubAuthor.nullish(),

@@ -1,0 +1,458 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setImmediate } from "node:timers/promises";
+import {
+  liveTurns,
+  type TranscriptionCommand,
+  type TranscriptionOptions,
+  transcriptionClient,
+} from "@work-system/protocol/transcription-client";
+import { storageScope } from "@work-system/protocol/transcription-publisher";
+import { transcriptionCommands } from "@work-system/protocol/transcriptions";
+
+const identity = {
+  memberId: "recorder",
+  displayName: "Alex",
+  workspaceId: "workspace",
+};
+const line = (speaker: string, startMs: number, text: string) => ({
+  id: String(startMs),
+  startMs,
+  endMs: startMs + 800,
+  speaker: { id: speaker, name: speaker },
+  text,
+  interim: true,
+});
+test("the live view keeps the previous speaker and just one provisional answer", () => {
+  const turns = liveTurns(
+    [
+      line("s1", 0, "Is Tuesday OK?"),
+      line("me", 1000, "No,"),
+      line("me", 2000, "try Friday."),
+    ],
+    identity,
+  );
+  assert.deepEqual(
+    turns.map((t) => [t.text, t.interim, t.speaker.name]),
+    [
+      ["Is Tuesday OK?", false, "s1"],
+      ["No, try Friday.", true, "Alex"],
+    ],
+  );
+  assert.equal(turns[1]?.speaker.memberId, identity.memberId);
+  assert.equal(turns[0]?.speaker.memberId, undefined);
+});
+test("the recording device holds the audio until an explicit Stop or Discard", async (t) => {
+  const page = new EventTarget();
+  const vault = new Map<
+    string,
+    { meta: string; chunks: Record<string, unknown>[] }
+  >();
+  const calls: string[] = [];
+  let finalPasses = 0,
+    stops = 0,
+    starts = 0,
+    connected = true;
+  let refusal = 0;
+  let storedStatus = "receiving";
+  let id = "";
+  const host = {
+    async prepareSpeech() {
+      return true;
+    },
+    async recognize(input: { final: boolean }) {
+      if (input.final) finalPasses++;
+      return [
+        { startMs: 12, endMs: 800, text: "Please keep the old release." },
+      ];
+    },
+    async start(o: { id: string }) {
+      id = o.id;
+      starts++;
+    },
+    async stop() {
+      stops++;
+    },
+    async pause() {},
+    async resume() {},
+    async vault(input: {
+      op: string;
+      id: string;
+      meta: string;
+      track: string;
+      startMs: number;
+      pcm: string;
+      from: number;
+      to: number;
+    }) {
+      const { op, id, meta, pcm, track, startMs } = input;
+      if (op === "list")
+        return { rows: [...vault.values()].map((r) => r.meta) };
+      if (op === "forget") {
+        vault.delete(id);
+        return {};
+      }
+      if (op === "save") {
+        vault.set(id, { meta, chunks: vault.get(id)?.chunks ?? [] });
+        return {};
+      }
+      const entry = vault.get(id);
+      assert.ok(entry);
+      if (op === "append") {
+        entry.meta = meta;
+        entry.chunks.push({ track, startMs, pcm });
+        return {};
+      }
+      assert.equal(op, "read");
+      return { chunks: entry.chunks };
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    value: page,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "workSystemTranscription", {
+    value: host,
+    configurable: true,
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "workSystemTranscription");
+  });
+  const request = async (
+    definition: { name: string },
+    input: Record<string, unknown>,
+  ) => {
+    const { name } = definition;
+    calls.push(name);
+    assert.doesNotMatch(
+      JSON.stringify(input),
+      /"pcm"|"chunks"|"embedding"|"samples"/,
+    );
+    if (name === "transcription.check") return { allowed: true };
+    if (name === "transcription.create") {
+      if (!connected || refusal)
+        throw Object.assign(new Error("Not ready"), { status: refusal });
+      return { rootId: input.rootId, status: storedStatus };
+    }
+    if (name === "transcription.retry") {
+      storedStatus = "receiving";
+      return { rootId: input.rootId };
+    }
+    if (name === "transcription.advance")
+      return { rootId: input.rootId, status: input.status };
+    assert.equal(name, "transcription.complete");
+    transcriptionCommands.complete.input.parse(input);
+    return { rootId: input.rootId, status: "ready" };
+  };
+  const options: TranscriptionOptions = {
+    ...identity,
+    platform: "android",
+    registrationId: "https://one.example",
+    command: request as TranscriptionCommand,
+  };
+  assert.notEqual(
+    storageScope(options),
+    storageScope({ ...options, registrationId: "https://two.example" }),
+  );
+  const client = transcriptionClient(options);
+  t.after(() => client.dispose());
+  const send = (event: object) =>
+    page.dispatchEvent(
+      new CustomEvent("work-system-transcription", {
+        detail: { id, ...event },
+      }),
+    );
+  const data = Int16Array.from({ length: 16_000 }, (_, i) =>
+    Math.round(6500 * Math.sin(i * 0.15)),
+  );
+  const pcm = Buffer.from(data.buffer).toString("base64");
+  const start = async () => {
+    await client.start({
+      channelId: "channel",
+      source: "room",
+      isPrivate: true,
+    });
+    send({ type: "audio", track: "mic", pcm, startMs: 0 });
+    await setImmediate();
+  };
+  const settle = async (predicate: () => boolean) => {
+    for (let i = 0; i < 180 && !predicate(); i++) await setImmediate();
+    assert(predicate(), calls.join(","));
+  };
+  await start();
+  send({ type: "ended", message: "Microphone disconnected." });
+  await setImmediate();
+  assert.equal(client.snapshot().phase, "paused");
+  assert.equal(client.snapshot().cannotResume, true);
+  assert.equal(stops, 1);
+  assert.equal(vault.size, 1);
+  assert.deepEqual(calls, ["transcription.check"]);
+  await client.discard();
+  assert.equal(vault.size, 0);
+  assert.equal(client.snapshot().phase, "idle");
+  assert.equal(calls.includes("transcription.create"), false);
+
+  await start();
+  connected = false;
+  await client.stop();
+  await settle(() => finalPasses === 1);
+  assert.equal(client.snapshot().phase, "pending");
+  assert.equal(vault.size, 1);
+  assert.equal(calls.includes("transcription.complete"), false);
+  await setImmediate();
+  connected = true;
+  await client.retry();
+  assert.equal(finalPasses, 1);
+  assert.equal(vault.size, 0);
+  assert.equal(calls.filter((c) => c === "transcription.complete").length, 1);
+  assert.ok(
+    calls.indexOf("transcription.create") <
+      calls.indexOf("transcription.advance"),
+  );
+
+  await start();
+  refusal = 409;
+  await client.stop();
+  await settle(() => client.snapshot().phase === "pending");
+  assert.equal(vault.size, 1);
+  refusal = 0;
+  storedStatus = "failed";
+  await client.retry();
+  assert.equal(calls.includes("transcription.retry"), true);
+  assert.equal(vault.size, 0);
+
+  await start();
+  refusal = 403;
+  await client.stop();
+  await settle(() => client.snapshot().phase === "error");
+  assert.equal(vault.size, 0);
+  assert.equal(calls.filter((c) => c === "transcription.complete").length, 2);
+  assert.equal(starts, 4);
+  assert.equal(stops, 4);
+});
+
+test("linked Mac capture, cancellation, erasure and private recovery", async (t) => {
+  const page = new EventTarget();
+  const rootId = crypto.randomUUID();
+  const channelId = "planning";
+  const scope = JSON.stringify([
+    identity.workspaceId,
+    identity.memberId,
+    "mac",
+  ]);
+  let stored = "",
+    phase = "requesting",
+    cancelAtPrepare = false,
+    cannotErase = false,
+    expired = false,
+    starts = 0,
+    stops = 0,
+    events = "",
+    acks = 0;
+  const posts: Record<string, unknown>[] = [];
+  const host = {
+    async prepareSpeech() {
+      if (cancelAtPrepare) phase = "discarded";
+      return true;
+    },
+    async recognize() {
+      return [{ startMs: 0, endMs: 500, text: "Please wait." }];
+    },
+    async start(o: { id: string }) {
+      assert.equal(phase, "recording");
+      starts++;
+      events = o.id;
+    },
+    async stop() {
+      stops++;
+    },
+    async vault(input: { op: string; meta?: string; track?: string }) {
+      if (input.op === "list") return { rows: stored ? [stored] : [] };
+      if (input.op === "forget") {
+        if (cannotErase) throw new Error("Disk error");
+        stored = "";
+      } else if (input.op === "read") return { chunks: [] };
+      else if (input.meta) stored = input.meta;
+      return {};
+    },
+  };
+  Object.defineProperty(globalThis, "window", {
+    value: page,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "workSystemTranscription", {
+    value: host,
+    configurable: true,
+  });
+  const options: TranscriptionOptions = {
+    ...identity,
+    platform: "mac",
+    command: (async (
+      definition: { name: string },
+      input: Record<string, unknown>,
+    ) => {
+      if (definition.name === "transcription.host")
+        return {
+          request: {
+            id: rootId,
+            channelId,
+            channelName: "Planning",
+            isPrivate: false,
+          },
+        };
+      if (definition.name === "transcription.check") return { allowed: true };
+      if (definition.name === "transcription.create") {
+        posts.push(input);
+        return { status: "ready", rootId: input.rootId };
+      }
+      assert.equal(definition.name, "transcription.sync");
+      if (expired || (phase === "public-stop" && input.recovering))
+        throw Object.assign(new Error("Link expired"), {
+          status: 409,
+          code: "unavailable",
+        });
+      switch (input.action) {
+        case "accept":
+          if (phase === "requesting") phase = "recording";
+          break;
+        case "pause":
+          if (phase === "recording") phase = "paused";
+          break;
+        case "discard":
+          phase = "discarding";
+          break;
+        case "discarded":
+          assert.equal(stored, "");
+          phase = "discarded";
+          acks++;
+          break;
+        case "stop":
+          phase = "stopping";
+          break;
+        case "posted":
+          phase = "posted";
+          break;
+      }
+      return {
+        phase,
+        revision: 0,
+        elapsedMs: 0,
+        isPrivate: !!input.isPrivate,
+        ...(phase === "stopping" ? { stopPermit: "private-permit" } : {}),
+      };
+    }) as TranscriptionCommand,
+  };
+  let client = transcriptionClient(options);
+  t.after(() => {
+    client.dispose();
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "workSystemTranscription");
+  });
+  const start = async () => {
+    phase = "requesting";
+    const close = client.host("Mac");
+    await setImmediate();
+    close();
+    await client.accept({ id: rootId, isPrivate: false, appId: "meeting" });
+    page.dispatchEvent(
+      new CustomEvent("work-system-transcription", {
+        detail: {
+          id: events,
+          type: "audio",
+          track: "app",
+          pcm: btoa("A".repeat(16000)),
+          startMs: 0,
+        },
+      }),
+    );
+    await setImmediate();
+  };
+  cancelAtPrepare = true;
+  await assert.rejects(start(), /canceled/);
+  assert.equal(starts, 0);
+  assert.equal(stored, "");
+  client.resetError();
+
+  cancelAtPrepare = false;
+  await start();
+  cannotErase = true;
+  await assert.rejects(client.discard(), /delete the local copy/);
+  assert.equal(acks, 0);
+  assert.equal(stops, 1);
+  assert.equal(client.snapshot().cannotResume, true);
+  assert.equal(JSON.parse(stored).state, "discarding");
+  cannotErase = false;
+  await client.discard();
+  assert.equal(acks, 1);
+  assert.equal(stored, "");
+
+  await start();
+  expired = true;
+  await client.stop();
+  assert.equal(client.snapshot().phase, "paused");
+  assert.equal(client.snapshot().isPrivate, true);
+  assert.equal(posts.length, 0);
+  await assert.rejects(client.setPrivate(false));
+  const detached = client.snapshot().rootId;
+  assert.ok(detached && detached !== rootId);
+  await client.stop();
+  await setImmediate();
+  assert.equal(posts[0]?.rootId, detached);
+  assert.equal(posts[0]?.isPrivate, true);
+  assert.equal(posts[0]?.source, "call");
+  assert.equal(stored, "");
+
+  client.dispose();
+  phase = "recording";
+  expired = false;
+  const interrupted = JSON.stringify({
+    id: rootId,
+    channelId,
+    scope,
+    state: "recording",
+    durationMs: 750,
+    source: "mac",
+    language: "en-US",
+    isPrivate: false,
+    expires: Date.now() + 100000,
+    incomplete: false,
+  });
+  stored = interrupted;
+  client = transcriptionClient(options);
+  await setImmediate();
+  assert.equal(client.snapshot().phase, "paused");
+  assert.equal(client.snapshot().isPrivate, true);
+  assert.equal(posts.length, 1);
+  await client.stop();
+  await setImmediate();
+  assert.equal(posts[1]?.stopPermit, "private-permit");
+  assert.equal(posts[1]?.source, "mac");
+  assert.equal(posts[1]?.isPrivate, true);
+  assert.equal(stored, "");
+
+  client.dispose();
+  phase = "discarding";
+  stored = interrupted;
+  client = transcriptionClient(options);
+  await setImmediate();
+  assert.equal(acks, 2);
+  assert.equal(stored, "");
+  assert.equal(posts.length, 2);
+  assert.equal(starts, 2);
+  assert.equal(stops, 2);
+  client.dispose();
+  phase = "public-stop";
+  stored = interrupted;
+  client = transcriptionClient(options);
+  await setImmediate();
+  assert.equal(client.snapshot().phase, "paused");
+  assert.equal(client.snapshot().isPrivate, true);
+  assert.notEqual(client.snapshot().rootId, rootId);
+  assert.equal(posts.length, 2);
+  await client.stop();
+  await setImmediate();
+  assert.equal(posts[2]?.source, "call");
+  assert.equal(posts[2]?.isPrivate, true);
+  assert.equal(stored, "");
+});

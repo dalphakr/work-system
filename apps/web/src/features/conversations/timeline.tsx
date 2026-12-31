@@ -252,6 +252,23 @@ import {
 } from "./thread-reactions";
 import { threadRowGutter } from "./thread-row-open";
 import { useThreadRunStatuses } from "./thread-run-status";
+import {
+  type BranchPart,
+  LaterReplies,
+  meetingOrder,
+  TopicBranch,
+  TurnGap,
+  topicCount,
+} from "./transcription/branch";
+import {
+  inProgress,
+  isRecordingCount,
+  PendingRecording,
+  Recording,
+  TranscriptBadge,
+  useReceipt,
+} from "./transcription/posts";
+import { MeetingReader, SpokenTime } from "./transcription/reader";
 
 import { observeVisibleReplies } from "./visible-replies";
 
@@ -647,14 +664,16 @@ function Pane(p: TimelineProps) {
     enabled: detail,
     refetchOnMount: "always",
     refetchInterval: (query) =>
-      localScreen &&
-      localRoot.data?.rootSynced === false &&
-      (!query.state.error ||
-        networkUnavailable(query.state.error) ||
-        (query.state.error instanceof CommandError &&
-          query.state.error.status === 404))
-        ? 900
-        : false,
+      inProgress(query.state.data?.thread.transcription) && !query.state.error
+        ? 3000
+        : localScreen &&
+            localRoot.data?.rootSynced === false &&
+            (!query.state.error ||
+              networkUnavailable(query.state.error) ||
+              (query.state.error instanceof CommandError &&
+                query.state.error.status === 404))
+          ? 900
+          : false,
   });
   const serverPost = root.data?.thread;
   const reportTabIcon = detail ? p.reportThreadTabIcon : undefined;
@@ -943,6 +962,13 @@ function Pane(p: TimelineProps) {
         context.signal,
       );
     },
+    refetchInterval: (query) =>
+      !query.state.error &&
+      query.state.data?.pages.some((page) =>
+        page.threads.some((t) => inProgress(t.transcription)),
+      )
+        ? 3000
+        : false,
     // A refetch starts again from a newer page. When the items after its
     // cursor are gone, the next page starts at that cursor so it stays listed.
     getNextPageParam: (page, _pages, param) =>
@@ -1152,7 +1178,12 @@ function Pane(p: TimelineProps) {
     !accessDenied &&
     !missingLocation &&
     !!post.isIssue;
-  const visibleAuthorId = issueTab ? undefined : visibleTabPost?.authorId;
+  const visibleSpeaker = visibleTabPost?.transcription?.turn?.speaker;
+  const visibleAuthorId = issueTab
+    ? undefined
+    : visibleSpeaker
+      ? visibleSpeaker.memberId
+      : visibleTabPost?.authorId;
   const tabMember = visibleAuthorId
     ? (people.data?.members.find((person) => person.id === visibleAuthorId) ??
       (p.session.member.id === visibleAuthorId ? p.session.member : undefined))
@@ -1224,6 +1255,11 @@ function Pane(p: TimelineProps) {
       .slice()
       .reverse()
       .flatMap((row) => row.threads) ?? [];
+  const receipt = useReceipt(
+    p,
+    !detail && room?.canPost ? room.id : undefined,
+    serverRows,
+  );
   const serverRowsById = new Map(serverRows.map((row) => [row.id, row]));
   const replyIssueId =
     detail &&
@@ -1269,8 +1305,14 @@ function Pane(p: TimelineProps) {
     post?.isPrivate && !post.deletedAt && agentRoot?.isPrivate
       ? projection?.replyPairs
       : undefined;
-  const rows =
-    localReplies?.length || replyPairs?.length
+  const meeting = !!post?.transcription && !post.deletedAt;
+  const meetingRoot =
+    meeting &&
+    !post?.transcription?.turn &&
+    post?.transcription?.status === "ready";
+  const rows = meeting
+    ? meetingOrder(serverRows)
+    : localReplies?.length || replyPairs?.length
       ? mergeAgentReplies(serverRows, localReplies ?? [], replyPairs)
       : serverRows;
   // A cloud Agent's answer to a mention may carry an approval card (P-134).
@@ -1617,22 +1659,26 @@ function Pane(p: TimelineProps) {
     root.isFetchedAfterMount,
     root.data,
   ]);
-  const findingUnreadReply =
+  // Reply pages arrive newest first. An untargeted recording starts at the
+  // opening question even when the first topic is on an older page.
+  const [positioned, setPositioned] = useState(false);
+  const findingOpeningReply =
     detail &&
     !p.restoredScroll &&
-    !!firstUnreadReplyId &&
-    !serverRowsById.has(firstUnreadReplyId) &&
-    page.hasNextPage;
+    page.hasNextPage &&
+    (meetingRoot
+      ? !positioned && !p.location.replyId && !page.error
+      : !!firstUnreadReplyId && !serverRowsById.has(firstUnreadReplyId));
   useEffect(() => {
     if (
-      findingUnreadReply &&
+      findingOpeningReply &&
       section === "replies" &&
       !page.isFetching &&
       !page.error
     )
       void page.fetchNextPage({ cancelRefetch: false });
   }, [
-    findingUnreadReply,
+    findingOpeningReply,
     section,
     page.isFetching,
     page.error,
@@ -1713,7 +1759,7 @@ function Pane(p: TimelineProps) {
     section === "replies" &&
     page.isSuccess &&
     firstUnreadReplyId !== undefined &&
-    !findingUnreadReply &&
+    !findingOpeningReply &&
     !accessDenied &&
     !missingLocation &&
     !serverPost?.deletedAt
@@ -1758,15 +1804,16 @@ function Pane(p: TimelineProps) {
     page.dataUpdatedAt,
   ]);
   const opened = useRef(false);
-  // Loading newer items on scroll waits until the opening position is set.
-  const [positioned, setPositioned] = useState(false);
   const selectedLocation =
     !detail && !accessDenied && !missingLocation
       ? p.oppositeSplitLocation
       : undefined;
   // The linked issue and its channel message open the same thread.
   const readingRow = detail
-    ? !p.restoredScroll && !p.location.replyId && section === "replies"
+    ? !meetingRoot &&
+      !p.restoredScroll &&
+      !p.location.replyId &&
+      section === "replies"
       ? (firstUnreadReplyId ?? undefined)
       : undefined
     : selectedLocation?.kind === "thread" || selectedLocation?.kind === "issue"
@@ -1790,7 +1837,7 @@ function Pane(p: TimelineProps) {
       detail &&
       (section !== "replies" ||
         (!(localRootVisible && !serverAvailable) &&
-          (firstUnreadReplyId === undefined || findingUnreadReply)))
+          (firstUnreadReplyId === undefined || findingOpeningReply)))
     )
       return;
     // A frame still checking access or a parked tab hides the feed, and a
@@ -1806,6 +1853,15 @@ function Pane(p: TimelineProps) {
     opened.current = true;
     setPositioned(true);
     if (p.restoredScroll) return;
+    if (meetingRoot) {
+      if (!p.location.replyId) {
+        const body = feed.querySelector<HTMLElement>(
+          '[data-slot="thread-screen-body"]',
+        );
+        if (body) body.scrollTop = 0;
+      }
+      return;
+    }
     // Keep the author in view when the unread answer already fits. A long
     // thread still opens at the unread marker, below the pinned section tabs.
     if (isIPad() && detail && firstUnread.current) {
@@ -1819,6 +1875,7 @@ function Pane(p: TimelineProps) {
       )
         return;
     }
+    if (meeting && !firstUnread.current) return;
     (firstUnread.current ?? bottom.current)?.scrollIntoView({
       block: firstUnread.current ? "start" : "end",
     });
@@ -1846,12 +1903,15 @@ function Pane(p: TimelineProps) {
     serverAvailable,
     localRootVisible,
     firstUnreadReplyId,
-    findingUnreadReply,
+    findingOpeningReply,
     p.focused,
     p.restoredScroll,
     showActivity,
     activity.isPending,
     shownAfterHidden,
+    meeting,
+    meetingRoot,
+    p.location.replyId,
   ]);
   // A date jump scrolls once its window has loaded: the first item at or after
   // the chosen time goes to the top, or the bottom when nothing is after it
@@ -1966,7 +2026,21 @@ function Pane(p: TimelineProps) {
   }
   function author(row: ConversationThread) {
     const person = postAuthor(row, people.data?.members, p.session.member);
+    const source = row.transcription;
+    const root =
+      source && [post, ...ancestors].find((item) => item?.id === source.rootId);
     return {
+      unlinked: !row.deletedAt && person.unlinked,
+      transcribed: !row.deletedAt && person.transcribed,
+      timestampContent:
+        !row.deletedAt && source?.turn && root ? (
+          <SpokenTime
+            row={row}
+            start={root.transcription?.recordedAt}
+            focused={row.id === post?.id}
+            recorder={memberAuthor(root.authorId ?? "").name}
+          />
+        ) : undefined,
       name: row.deletedAt
         ? "Deleted"
         : row.agentPostKind === "answer" && row.authorAgent
@@ -2055,7 +2129,7 @@ function Pane(p: TimelineProps) {
   // 01 I-16: the author's edit takes the body's place in the row. A shared
   // thread keeps its original card under the editor (T-41).
   const editor = (row: ConversationThread, writable: boolean) =>
-    editing === row.id && writable && !row.deletedAt ? (
+    editing === row.id && writable && !row.deletedAt && !row.transcription ? (
       <>
         <InlineThreadEdit
           {...p}
@@ -2096,7 +2170,7 @@ function Pane(p: TimelineProps) {
         showLinks={!!room.projectId}
         onAction={(action) => {
           if (action === "reply") {
-            requestReplyFocus(row.id);
+            if (!isRecordingCount(row)) requestReplyFocus(row.id);
             open(row);
           } else if (action === "react" && !canReact) {
             open(row);
@@ -2286,6 +2360,10 @@ function Pane(p: TimelineProps) {
   }
   // An Issue card, and the approval card a cloud Agent's reply may carry.
   function postAttachments(row: ConversationThread) {
+    if (row.transcription && !row.deletedAt && !row.transcription.turn) {
+      if (detail && row.id !== post?.id) return;
+      return <Recording p={p} row={row} members={people.data?.members} />;
+    }
     const issue =
       detail &&
       row.id === post?.id &&
@@ -2336,6 +2414,7 @@ function Pane(p: TimelineProps) {
     row: ConversationThread,
     writable: boolean,
     location?: string,
+    part?: BranchPart,
   ) => {
     const runView = detail ? runViews.get(row.id) : undefined;
     const runBadge =
@@ -2376,6 +2455,9 @@ function Pane(p: TimelineProps) {
           renderAgentAnswer(runView, row)
         ) : (
           <ThreadRowWithPRSummary
+            continued={part?.continued}
+            nested={part?.nested}
+            last={part?.last}
             size={threadSize}
             saved={
               !detail &&
@@ -2402,6 +2484,10 @@ function Pane(p: TimelineProps) {
             }
             location={location}
             {...threadTimestamp(row, threadSize)}
+            afterTimestamp={
+              !row.deletedAt &&
+              inProgress(row.transcription) && <TranscriptBadge />
+            }
             withAgent={agentBadge(row)}
             status={
               row.isPrivate && !(detail && post?.isPrivate)
@@ -2411,7 +2497,10 @@ function Pane(p: TimelineProps) {
             runStatus={runBadge?.runStatus}
             pendingRequests={runBadge?.pendingRequests}
             headerAction={
-              isIPad() && serverRow(row) && !row.deletedAt ? (
+              (isIPad() ||
+                (row.transcription && !inProgress(row.transcription))) &&
+              serverRow(row) &&
+              !row.deletedAt ? (
                 <div className="flex items-center gap-1">
                   {p.outdatedFileComments?.has(row.id) && (
                     <ThreadStatusBadge status="outdated" />
@@ -2452,6 +2541,15 @@ function Pane(p: TimelineProps) {
       </ThreadActionSurface>
     );
   };
+  const topicHeads = meetingRoot
+    ? rows.filter((row) => row.transcription?.turn)
+    : [];
+  const firstHumanReply = meetingRoot
+    ? rows.find(
+        (row) =>
+          !row.transcription?.turn && (!privateCollapsed || !row.isPrivate),
+      )?.id
+    : undefined;
   const listingItems = [
     ...feedItems,
     ...pendingPosts.map((post) => ({
@@ -2676,14 +2774,34 @@ function Pane(p: TimelineProps) {
                 )}
               </div>
             )}
-            {renderRow(
-              row,
-              row.subChannel?.canPost ?? room.canPost,
-              row.subChannel && `# ${row.subChannel.name}`,
+            {firstHumanReply === row.id && <LaterReplies />}
+            {meetingRoot && row.transcription?.turn ? (
+              <TopicBranch
+                p={p}
+                head={row}
+                number={topicHeads.indexOf(row) + 1}
+                render={(item, part) => (
+                  <>
+                    {part.gapMinutes && (
+                      <TurnGap minutes={part.gapMinutes} size={threadSize} />
+                    )}
+                    {renderRow(item, room.canPost, undefined, part)}
+                  </>
+                )}
+              />
+            ) : (
+              renderRow(
+                row,
+                row.subChannel?.canPost ?? room.canPost,
+                row.subChannel && `# ${row.subChannel.name}`,
+              )
             )}
           </Fragment>
         );
       })}
+      {receipt && (
+        <PendingRecording p={p} receipt={receipt} size={threadSize} />
+      )}
       {(page.hasPreviousPage || hasNewerActivity) && (
         <MessagePageButton
           direction="newer"
@@ -2710,6 +2828,7 @@ function Pane(p: TimelineProps) {
         localRootVisible ||
         (!!refreshError && !!page.data)) &&
         feedItems.length === 0 &&
+        !receipt &&
         !privateCount &&
         !pendingPosts.length &&
         (!showActivity || activity.isSuccess) &&
@@ -3520,290 +3639,313 @@ function Pane(p: TimelineProps) {
       data-conversation-thread={detail ? id : undefined}
       // In a split, cap the editor at half its pane. Half the whole window
       // can leave the reply list at zero height and push Send below the clip.
-      className="h-full min-h-0 [.ws-pane[data-split-side]_&]:[container-type:size] [.ws-pane[data-split-side]_&_[data-slot=composer-panel]]:max-h-[50cqh]"
+      className="relative h-full min-h-0 [.ws-pane[data-split-side]_&]:[container-type:size] [.ws-pane[data-split-side]_&_[data-slot=composer-panel]]:max-h-[50cqh]"
     >
-      {detail && post ? (
-        <ThreadScreen
-          header={header}
-          parents={ancestors.map((row) => (
-            <ThreadActionSurface
-              {...p}
-              key={row.id}
-              thread={row}
-              select={select}
-              onRenameIssue={renameIssue}
-              enabled={serverRow(row)}
-              writable={room.canPost && !row.deletedAt}
-              parentPrivate={ancestors.some(
-                (parent) =>
-                  parent.id === row.parentThreadId && parent.isPrivate,
-              )}
-              rowFocusable
-              ancestor
-            >
-              <ParentConversationPost
-                thread={row}
-                enabled={serverRow(row)}
-                size={threadSize}
-                author={author(row)}
-                {...threadTimestamp(row, threadSize)}
-                withAgent={agentBadge(row)}
-                status={row.isPrivate ? "private" : undefined}
-                attachments={postAttachments(row)}
-                editor={editor(row, room.canPost)}
-                actions={actions(row, room.canPost)}
-              >
-                {content(row, room.canPost)}
-              </ParentConversationPost>
-            </ThreadActionSurface>
-          ))}
-          rootPost={
-            <div
-              ref={pinTabs ? pinReplyTabs : undefined}
-              className={
-                pinTabs ? "sticky z-20 shrink-0 bg-background" : undefined
-              }
-            >
+      <MeetingReader
+        p={p}
+        showReplies={() => setSection("replies")}
+        topics={meetingRoot ? topicHeads : undefined}
+        loadEarlier={
+          page.hasNextPage && !page.isFetching && !page.error
+            ? () => void page.fetchNextPage({ cancelRefetch: false })
+            : undefined
+        }
+      >
+        {detail && post ? (
+          <ThreadScreen
+            header={header}
+            parents={ancestors.map((row) => (
               <ThreadActionSurface
                 {...p}
-                thread={post}
-                onRenameIssue={renameIssue}
+                key={row.id}
+                thread={row}
                 select={select}
-                enabled={serverRow(post)}
-                resendPrompt={resendAction(post)}
-                onStopAgent={stopCurrentRun}
-                writable={room.canPost && !post.deletedAt}
-                parentPrivate={root.data?.ancestors.some((t) => t.isPrivate)}
+                onRenameIssue={renameIssue}
+                enabled={serverRow(row)}
+                writable={room.canPost && !row.deletedAt}
+                parentPrivate={ancestors.some(
+                  (parent) =>
+                    parent.id === row.parentThreadId && parent.isPrivate,
+                )}
+                rowFocusable
+                ancestor
               >
-                <RootPost
-                  showIssues={!!room.projectId}
+                <ParentConversationPost
+                  thread={row}
+                  enabled={serverRow(row)}
                   size={threadSize}
-                  author={author(post)}
-                  editor={editor(post, room.canPost)}
-                  notSynced={notSynced.has(post.id)}
-                  withAgent={agentBadge(
-                    post,
-                    localRead?.runs[0]?.agentName ??
-                      rows.find(
-                        (item) =>
-                          item.agentPostKind === "answer" && item.authorAgent,
-                      )?.authorAgent,
-                  )}
-                  attachments={postAttachments(post)}
-                  onMakePublic={
-                    serverRow(post) &&
-                    room.canPost &&
-                    !post.deletedAt &&
-                    post.isPrivate &&
-                    (!root.data?.ancestors.some((t) => t.isPrivate) ||
-                      (post.type === "pr" &&
-                        root.data.ancestors.at(-1)?.isIssue &&
-                        !root.data.ancestors
-                          .slice(0, -1)
-                          .some((t) => t.isPrivate)))
-                      ? () =>
-                          setSelected({ thread: post, operation: "publish" })
-                      : undefined
-                  }
-                  {...threadTimestamp(post, threadSize)}
-                  status={post.isPrivate ? "private" : undefined}
-                  reactions={displayedReactions(post).map((reaction) => ({
-                    emoji: reaction.emoji,
-                    count: reaction.count,
-                    mine: reaction.mine,
-                    names: reactorNames(
-                      reaction,
-                      people.data?.members,
-                      p.session.member,
-                    ),
-                  }))}
-                  reactionsDisabled={
-                    !serverRow(post) || !room.canPost || !!post.deletedAt
-                  }
-                  section={section}
-                  sectionCounts={{
-                    replies: Math.max(post.replyCount, rows.length),
-                    shares: post.shareCount,
-                    files: files.data?.files.length ?? 0,
-                    issues: issues.denied
-                      ? undefined
-                      : (post.linkCounts?.issues ?? issues.data?.issues.length),
-                  }}
-                  onSectionChange={setSection}
-                  onReact={
-                    serverRow(post) && room.canPost && !post.deletedAt
-                      ? (emoji) => {
-                          if (!emoji) {
-                            setSelected({ thread: post, operation: "react" });
-                            return;
-                          }
-                          toggleReaction({
-                            threadId: post.id,
-                            emoji,
-                            add: !displayedReactions(post).some(
-                              (reaction) =>
-                                reaction.emoji === emoji && reaction.mine,
-                            ),
-                          });
-                        }
-                      : undefined
-                  }
+                  author={author(row)}
+                  {...threadTimestamp(row, threadSize)}
+                  withAgent={agentBadge(row)}
+                  status={row.isPrivate ? "private" : undefined}
+                  attachments={postAttachments(row)}
+                  editor={editor(row, room.canPost)}
+                  actions={actions(row, room.canPost)}
                 >
-                  {runViews.has(post.id)
-                    ? renderAgentAnswer(runViews.get(post.id), post)
-                    : content(post, room.canPost && !post.deletedAt)}
-                  {sessionRequests.cards}
-                  {fallbackApprovals && (
-                    <LocalApprovalCards
-                      threadId={id}
-                      memberId={p.session.member.id}
-                      approvals={fallbackApprovals}
-                      onResolved={localRoot.refetch}
-                    />
-                  )}
-                </RootPost>
+                  {content(row, room.canPost)}
+                </ParentConversationPost>
               </ThreadActionSurface>
-            </div>
-          }
-          composer={composer}
-          onShowNewReplies={
-            section === "replies" ? onShowNewThreads : undefined
-          }
-        >
-          {section === "files" ? (
-            !serverRow(post) ? (
-              <ThreadFileList status="ready" files={[]} />
-            ) : files.isError ? (
-              <ThreadFileList
-                status="error"
-                onRetry={() => void files.refetch()}
-              />
-            ) : files.data ? (
-              <ThreadFileList
-                status="ready"
-                files={files.data.files}
-                onOpenFile={(file) => {
-                  const match = files.data.files.find((row) => row === file);
-                  if (match)
-                    p.navigate(
-                      {
-                        kind: "project-files",
-                        id: JSON.stringify({
-                          projectId: match.projectId,
-                          path: match.path,
-                        }),
-                        title: match.path.split("/").at(-1),
-                      },
-                      { element: "file" },
-                    );
-                }}
-              />
-            ) : (
-              <ThreadFileList status="loading" />
-            )
-          ) : section === "replies" ? (
-            listing
-          ) : section === "shares" ? (
-            shares.error ? (
-              <LoadErrorLine
-                className={cn(threadPaddingX[threadSize], "text-destructive")}
-                message="Couldn't load shares."
-                error={shares.error}
-                onRetry={() => void shares.refetch()}
-              />
-            ) : !shares.data ? (
-              <ThreadRowSkeletons size={threadSize} count={3} />
-            ) : (
-              <ShareRows
-                p={p}
-                post={post}
-                rows={shares.data}
-                size={threadSize}
-              />
-            )
-          ) : issues.error && !issues.nextPageError ? (
-            <LoadErrorLine
-              className={cn(threadPaddingX[threadSize], "text-destructive")}
-              message="Couldn't load issues."
-              error={issues.error}
-              onRetry={() => void issues.refresh()}
-            />
-          ) : !issues.data ? (
-            <ThreadRowSkeletons size={threadSize} count={3} />
-          ) : (
-            <>
-              <ThreadIssues
-                p={p}
-                issues={issues.data.issues}
-                members={people.data?.members ?? [p.session.member]}
-                size={threadSize}
-                isLoadingMore={issues.isLoadingMore}
-                onLoadMore={
-                  issues.hasMore && !issues.nextPageError
-                    ? issues.loadMore
-                    : undefined
+            ))}
+            rootPost={
+              <div
+                ref={pinTabs ? pinReplyTabs : undefined}
+                className={
+                  pinTabs ? "sticky z-20 shrink-0 bg-background" : undefined
                 }
-                onOpen={(threadId) =>
-                  p.navigate({ kind: "thread", id: threadId })
-                }
-                onRefresh={issues.refresh}
-              />
-              {issues.nextPageError && (
+              >
+                <ThreadActionSurface
+                  {...p}
+                  thread={post}
+                  onRenameIssue={renameIssue}
+                  select={select}
+                  enabled={serverRow(post)}
+                  resendPrompt={resendAction(post)}
+                  onStopAgent={stopCurrentRun}
+                  writable={room.canPost && !post.deletedAt}
+                  parentPrivate={root.data?.ancestors.some((t) => t.isPrivate)}
+                >
+                  <RootPost
+                    showIssues={!!room.projectId}
+                    size={threadSize}
+                    author={author(post)}
+                    afterTimestamp={
+                      !post.deletedAt &&
+                      inProgress(post.transcription) && <TranscriptBadge />
+                    }
+                    editor={editor(post, room.canPost)}
+                    notSynced={notSynced.has(post.id)}
+                    withAgent={agentBadge(
+                      post,
+                      localRead?.runs[0]?.agentName ??
+                        rows.find(
+                          (item) =>
+                            item.agentPostKind === "answer" && item.authorAgent,
+                        )?.authorAgent,
+                    )}
+                    attachments={postAttachments(post)}
+                    onMakePublic={
+                      serverRow(post) &&
+                      !post.transcription &&
+                      room.canPost &&
+                      !post.deletedAt &&
+                      post.isPrivate &&
+                      (!root.data?.ancestors.some((t) => t.isPrivate) ||
+                        (post.type === "pr" &&
+                          root.data.ancestors.at(-1)?.isIssue &&
+                          !root.data.ancestors
+                            .slice(0, -1)
+                            .some((t) => t.isPrivate)))
+                        ? () =>
+                            setSelected({ thread: post, operation: "publish" })
+                        : undefined
+                    }
+                    {...threadTimestamp(post, threadSize)}
+                    status={post.isPrivate ? "private" : undefined}
+                    reactions={displayedReactions(post).map((reaction) => ({
+                      emoji: reaction.emoji,
+                      count: reaction.count,
+                      mine: reaction.mine,
+                      names: reactorNames(
+                        reaction,
+                        people.data?.members,
+                        p.session.member,
+                      ),
+                    }))}
+                    reactionsDisabled={
+                      !serverRow(post) || !room.canPost || !!post.deletedAt
+                    }
+                    section={section}
+                    sectionCounts={{
+                      replies:
+                        post.transcription?.postCount ??
+                        Math.max(post.replyCount, rows.length) +
+                          (meetingRoot ? topicCount(rows) : 0),
+                      shares: post.shareCount,
+                      files: files.data?.files.length ?? 0,
+                      issues: issues.denied
+                        ? undefined
+                        : (post.linkCounts?.issues ??
+                          issues.data?.issues.length),
+                    }}
+                    onSectionChange={setSection}
+                    onReact={
+                      serverRow(post) && room.canPost && !post.deletedAt
+                        ? (emoji) => {
+                            if (!emoji) {
+                              setSelected({ thread: post, operation: "react" });
+                              return;
+                            }
+                            toggleReaction({
+                              threadId: post.id,
+                              emoji,
+                              add: !displayedReactions(post).some(
+                                (reaction) =>
+                                  reaction.emoji === emoji && reaction.mine,
+                              ),
+                            });
+                          }
+                        : undefined
+                    }
+                  >
+                    {runViews.has(post.id)
+                      ? renderAgentAnswer(runViews.get(post.id), post)
+                      : content(post, room.canPost && !post.deletedAt)}
+                    {sessionRequests.cards}
+                    {fallbackApprovals && (
+                      <LocalApprovalCards
+                        threadId={id}
+                        memberId={p.session.member.id}
+                        approvals={fallbackApprovals}
+                        onResolved={localRoot.refetch}
+                      />
+                    )}
+                  </RootPost>
+                </ThreadActionSurface>
+              </div>
+            }
+            composer={composer}
+            onShowNewReplies={
+              section === "replies" ? onShowNewThreads : undefined
+            }
+          >
+            {section === "files" ? (
+              !serverRow(post) ? (
+                <ThreadFileList status="ready" files={[]} />
+              ) : files.isError ? (
+                <ThreadFileList
+                  status="error"
+                  onRetry={() => void files.refetch()}
+                />
+              ) : files.data ? (
+                <ThreadFileList
+                  status="ready"
+                  files={files.data.files}
+                  onOpenFile={(file) => {
+                    const match = files.data.files.find((row) => row === file);
+                    if (match)
+                      p.navigate(
+                        {
+                          kind: "project-files",
+                          id: JSON.stringify({
+                            projectId: match.projectId,
+                            path: match.path,
+                          }),
+                          title: match.path.split("/").at(-1),
+                        },
+                        { element: "file" },
+                      );
+                  }}
+                />
+              ) : (
+                <ThreadFileList status="loading" />
+              )
+            ) : section === "replies" ? (
+              listing
+            ) : section === "shares" ? (
+              shares.error ? (
                 <LoadErrorLine
                   className={cn(threadPaddingX[threadSize], "text-destructive")}
-                  message="Couldn't load more issues."
-                  error={issues.error}
-                  onRetry={issues.loadMore}
+                  message="Couldn't load shares."
+                  error={shares.error}
+                  onRetry={() => void shares.refetch()}
                 />
-              )}
-            </>
-          )}
-        </ThreadScreen>
-      ) : dm ? (
-        <DmScreen
-          conversation={dm}
-          size={threadSize}
-          header={dmHeader}
-          composer={composer}
-          content={
-            page.isPending
-              ? { state: "loading" }
-              : rows.length === 0 &&
-                  !pending.data?.some(
-                    (r) => r.channelId === room.id && r.state !== "synced",
-                  )
-                ? { state: "empty" }
-                : { state: "ready", threads: listing, onShowNewThreads }
-          }
-        />
-      ) : room.type === "file" && p.renderFileChannel ? (
-        p.renderFileChannel({ listing, composer, onShowNewThreads })
-      ) : isDataChannel(room.type) && p.renderDataChannel ? (
-        p.renderDataChannel({
-          listing,
-          composer,
-          onShowNewThreads,
-          state: dataChannelState,
-          room,
-          tableTarget: channel.data?.tableTarget,
-        })
-      ) : (
-        <ChannelScreen
-          header={header}
-          composer={composer}
-          onShowNewThreads={onShowNewThreads}
-        >
-          {waitingForChannel ||
-          (isIPad() &&
-            !listingItems.length &&
-            !pendingAgentAnswers.length &&
-            (page.isPending || (showActivity && activity.isPending))) ? (
-            <ThreadRowSkeletons size={threadSize} count={3} />
-          ) : (
-            listing
-          )}
-        </ChannelScreen>
-      )}
+              ) : !shares.data ? (
+                <ThreadRowSkeletons size={threadSize} count={3} />
+              ) : (
+                <ShareRows
+                  p={p}
+                  post={post}
+                  rows={shares.data}
+                  size={threadSize}
+                />
+              )
+            ) : issues.error && !issues.nextPageError ? (
+              <LoadErrorLine
+                className={cn(threadPaddingX[threadSize], "text-destructive")}
+                message="Couldn't load issues."
+                error={issues.error}
+                onRetry={() => void issues.refresh()}
+              />
+            ) : !issues.data ? (
+              <ThreadRowSkeletons size={threadSize} count={3} />
+            ) : (
+              <>
+                <ThreadIssues
+                  p={p}
+                  issues={issues.data.issues}
+                  members={people.data?.members ?? [p.session.member]}
+                  size={threadSize}
+                  isLoadingMore={issues.isLoadingMore}
+                  onLoadMore={
+                    issues.hasMore && !issues.nextPageError
+                      ? issues.loadMore
+                      : undefined
+                  }
+                  onOpen={(threadId) =>
+                    p.navigate({ kind: "thread", id: threadId })
+                  }
+                  onRefresh={issues.refresh}
+                />
+                {issues.nextPageError && (
+                  <LoadErrorLine
+                    className={cn(
+                      threadPaddingX[threadSize],
+                      "text-destructive",
+                    )}
+                    message="Couldn't load more issues."
+                    error={issues.error}
+                    onRetry={issues.loadMore}
+                  />
+                )}
+              </>
+            )}
+          </ThreadScreen>
+        ) : dm ? (
+          <DmScreen
+            conversation={dm}
+            size={threadSize}
+            header={dmHeader}
+            composer={composer}
+            content={
+              page.isPending
+                ? { state: "loading" }
+                : rows.length === 0 &&
+                    !pending.data?.some(
+                      (r) => r.channelId === room.id && r.state !== "synced",
+                    )
+                  ? { state: "empty" }
+                  : { state: "ready", threads: listing, onShowNewThreads }
+            }
+          />
+        ) : room.type === "file" && p.renderFileChannel ? (
+          p.renderFileChannel({ listing, composer, onShowNewThreads })
+        ) : isDataChannel(room.type) && p.renderDataChannel ? (
+          p.renderDataChannel({
+            listing,
+            composer,
+            onShowNewThreads,
+            state: dataChannelState,
+            room,
+            tableTarget: channel.data?.tableTarget,
+          })
+        ) : (
+          <ChannelScreen
+            header={header}
+            composer={composer}
+            onShowNewThreads={onShowNewThreads}
+          >
+            {waitingForChannel ||
+            (isIPad() &&
+              !listingItems.length &&
+              !pendingAgentAnswers.length &&
+              (page.isPending || (showActivity && activity.isPending))) ? (
+              <ThreadRowSkeletons size={threadSize} count={3} />
+            ) : (
+              listing
+            )}
+          </ChannelScreen>
+        )}
+      </MeetingReader>
       {detailsOpen && channel.data && !channel.error && (
         <ChannelDetails
           session={p.session}

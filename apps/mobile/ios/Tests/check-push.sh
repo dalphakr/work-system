@@ -22,7 +22,10 @@ capabilities = root["attributes"]["TargetAttributes"][target_id]["SystemCapabili
 assert str(capabilities["com.apple.Push"]["enabled"]) == "1"
 sources, = [objects[ref] for ref in target["buildPhases"] if objects[ref]["isa"] == "PBXSourcesBuildPhase"]
 compiled = [objects[objects[ref]["fileRef"]]["path"] for ref in sources["files"]]
-assert sorted(compiled) == sorted(p.name for p in Path("WorkSystem").glob("*.swift"))
+expected = [p.name for p in Path("WorkSystem").glob("*.swift")]
+expected.append("../../../desktop/src-tauri/native/WorkSystemSpeech.swift")
+assert sorted(compiled) == sorted(expected)
+assert all((Path("WorkSystem") / name).is_file() for name in compiled)
 for ref in objects[root["buildConfigurationList"]]["buildConfigurations"]:
     config = objects[ref]
     debug = "DEBUG" in config["buildSettings"].get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split()

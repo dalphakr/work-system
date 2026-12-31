@@ -97,6 +97,7 @@ import {
   type TimelineSide,
   timelineWindow,
 } from "./timeline-window.ts";
+import { isTranscriptPost } from "./transcript-views.ts";
 import { firstUnreadReplyId } from "./unread.ts";
 import { threadView, threadViews } from "./views.ts";
 
@@ -300,6 +301,7 @@ export async function postThread(
       previous.dataReviewRdbId !==
         (input.dataReviewRdbId ?? parent?.dataReviewRdbId ?? null) ||
       previous.deletedAt ||
+      (await isTranscriptPost(ctx, id)) ||
       previous.isPrivate !== !!input.isPrivate ||
       !!input.sendToChannel !== previous.sendToChannel
     ) {
@@ -695,6 +697,10 @@ async function publish(
   publishReviewReply?: PublishReviewReply,
 ) {
   const target = await requireThread(ctx, input.threadId);
+  if (await isTranscriptPost(ctx, target.id))
+    denied(
+      "A transcript cannot be published with the ordinary thread controls.",
+    );
   const dataOnly =
     target.type === "pr" && !!input.data_changes && !input.expectedHeadSha;
   if (
@@ -1018,6 +1024,7 @@ export function registerThreads(
         t.isPrivate &&
         !t.deletedAt &&
         !access &&
+        !thread.transcription &&
         t.authorId === ctx.actor.memberId && {
           publicationRevision: await previewPublication(ctx, t),
         }),
@@ -1031,6 +1038,8 @@ export function registerThreads(
     c.editThread,
     async ({ threadId, body, file_mentions, expectedPost }, ctx) => {
       const t = await requireThread(ctx, threadId, "author");
+      if (await isTranscriptPost(ctx, t.id))
+        denied("Use the transcript to correct a speaker.");
       if (
         expectedPost &&
         (t.isPrivate !== expectedPost.isPrivate || t.body !== expectedPost.body)

@@ -8,6 +8,7 @@ import { projectCommands } from "@work-system/protocol/projects";
 import { rdbCommands } from "@work-system/protocol/rdb";
 import {
   AtSignIcon,
+  AudioLinesIcon,
   BoldIcon,
   CameraIcon,
   CheckIcon,
@@ -27,6 +28,7 @@ import {
   ListOrderedIcon,
   ListTodoIcon,
   LockKeyholeIcon,
+  MicIcon,
   PencilIcon,
   PlusIcon,
   QuoteIcon,
@@ -96,6 +98,10 @@ import { appleUI, hasCamera, pickFiles, randomId } from "./native";
 import { isDirect, nameOf } from "./navigation";
 import { restrictDraft, visibleTo } from "./private-threads";
 import { firstTableComment } from "./reader-text";
+import { canTranscribe } from "./transcription";
+import { CaptureStrip, LivePanel } from "./transcription-live";
+import { useCapturePhase, useClient } from "./transcription-session";
+import { Setup, VoiceClip } from "./transcription-setup";
 import { Avatar, IconButton, Row, State } from "./ui";
 import { useApp, useProjects, useRead } from "./workspace";
 import "./composer.css";
@@ -579,6 +585,24 @@ function WritingArea({
       : discussion
         ? (firstComment ?? "Comment…")
         : `Message ${project ? `${project.name} > ` : ""}${destination}`;
+  const client = useClient();
+  const phase = useCapturePhase(channel?.id);
+  const available = useSyncExternalStore(client.subscribe, () =>
+    ["idle", "error"].includes(client.snapshot().phase),
+  );
+  const meeting = canTranscribe(channel, !!(edit || parent || discussion));
+  const recording = meeting && (phase === "recording" || phase === "paused");
+  const [message, setMessage] = useState(false);
+  const condensed = recording && !message;
+  const strip = meeting && ((message && recording) || phase === "requesting");
+  useLayoutEffect(() => {
+    if (!recording) setMessage(false);
+    if (condensed) {
+      input.current?.blur();
+      setWriting(false);
+      suggest(undefined);
+    }
+  }, [condensed, recording]);
   const hasIssue = !!current.issue;
   const canIssue =
     !!channel?.projectId &&
@@ -608,6 +632,7 @@ function WritingArea({
       !!current.files.length ||
       !!uploads.jobs.length);
   const expanded =
+    strip ||
     writing ||
     (!locked && !!current.isPrivate) ||
     showMirror ||
@@ -989,7 +1014,47 @@ function WritingArea({
     icon: FileTextIcon,
     run: () => showFiles(),
   };
-  const menu = useAppleContext("Attach", [choices, [projectLink]]);
+  const audio = [
+    {
+      title: "Record audio",
+      subtitle: "Attach a voice clip to your message",
+      image: "mic",
+      icon: MicIcon,
+      disabled: !available,
+      run: () => {
+        if (!active() || !available) return;
+        const recording = client.recordVoice((file) => {
+          if (active()) add([file]);
+        });
+        ui.show("Record audio", <VoiceClip recording={recording} />);
+      },
+    },
+    ...(meeting && channel
+      ? [
+          {
+            title: "Transcribe conversation",
+            subtitle: "Live transcript that posts as a thread",
+            image: "waveform",
+            icon: AudioLinesIcon,
+            disabled: !available,
+            run: () => {
+              if (!active() || !available) return;
+              input.current?.blur();
+              client.resetError();
+              ui.show(
+                "Transcribe conversation",
+                <Setup
+                  channel={channel}
+                  project={project?.name}
+                  privateDraft={!!shadow.current.isPrivate}
+                />,
+              );
+            },
+          },
+        ]
+      : []),
+  ];
+  const menu = useAppleContext("Attach", [choices, [projectLink], audio]);
   function toggleIssue() {
     // The checkbox belongs to this reply. Issue mode suspends the choice
     // until the author switches back or submits a new, independent attempt.
@@ -1224,8 +1289,9 @@ function WritingArea({
     )
       resume();
   }
-  return (
+  const editor = (
     <section
+      hidden={condensed}
       ref={dock}
       aria-label={edit ? undefined : label}
       className="m-compose"
@@ -1348,6 +1414,12 @@ function WritingArea({
         </div>
       )}
       <div className="m-compose-card">
+        {strip && channel && (
+          <CaptureStrip
+            destination={{ channel, project: project?.name }}
+            showLive={() => setMessage(false)}
+          />
+        )}
         {edit && (
           <div className="m-compose-info">
             <PencilIcon size={14} aria-hidden />
@@ -1603,7 +1675,20 @@ function WritingArea({
                   else
                     show(
                       "Attach",
-                      <div className={edit ? undefined : "f-context-actions"}>
+                      <div
+                        className={
+                          meeting
+                            ? "tx-attachment"
+                            : edit
+                              ? undefined
+                              : "f-context-actions"
+                        }
+                      >
+                        {meeting && (
+                          <div className="tx-attach-label" aria-hidden="true">
+                            Attach
+                          </div>
+                        )}
                         {choices.map((v) => (
                           <MenuRow
                             key={v.title}
@@ -1612,12 +1697,30 @@ function WritingArea({
                             action={v.run}
                           />
                         ))}
-                        <div className="f-menu-sep" />
+                        {!meeting && <div className="f-menu-sep" />}
                         <MenuRow
                           icon={projectLink.icon}
                           label={projectLink.title}
                           action={projectLink.run}
                         />
+                        <div className="f-menu-sep" />
+                        {audio.map(
+                          ({ title, subtitle, icon: Icon, disabled, run }) => (
+                            <button
+                              type="button"
+                              className="f-menu-row tx-attach"
+                              key={title}
+                              disabled={disabled}
+                              onClick={run}
+                            >
+                              <Icon size={20} aria-hidden strokeWidth={1.75} />
+                              <span>
+                                {title}
+                                <small>{subtitle}</small>
+                              </span>
+                            </button>
+                          ),
+                        )}
                       </div>,
                     );
                 }}
@@ -1762,5 +1865,26 @@ function WritingArea({
         </div>
       </div>
     </section>
+  );
+  return (
+    <>
+      {condensed && channel && (
+        <LivePanel
+          channel={channel}
+          project={project?.name}
+          hasDraft={
+            !!current.body ||
+            !!current.files.length ||
+            hasIssue ||
+            !!uploads.jobs.length
+          }
+          write={() => {
+            setMessage(true);
+            requestAnimationFrame(resume);
+          }}
+        />
+      )}
+      {editor}
+    </>
   );
 }

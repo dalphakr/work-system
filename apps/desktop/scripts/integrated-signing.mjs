@@ -181,7 +181,7 @@ export async function signIntegrated(identity, team, app, signer) {
     join(native, "Node.entitlements"),
   );
   verify(join(contents, "XPCServices/WorkSystemCredentials.xpc"), id, signer);
-  sign(identity, team, app, join(native, "Node.entitlements"));
+  sign(identity, team, app, join(native, "Workspace.entitlements"));
   verify(app, integratedId, signer);
   await verifyIntegratedPostgres(app);
 }

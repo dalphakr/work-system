@@ -11,6 +11,7 @@ import { postedAt } from "../../post-times.ts";
 import type { CommandContext } from "../../registry.ts";
 import { type Thread, visibleNotification, visiblePost } from "./access.ts";
 import { type InboxFilter, scope } from "./scope.ts";
+import { notTranscriptTurn } from "./transcript-views.ts";
 
 // Quiet notifications stay in the inbox. Only mentions count in muted channels.
 export function countsForUnread(
@@ -43,6 +44,7 @@ function unreadDirect(memberId: string, opening = false) {
   // Opening an untouched detail starts before its first reply. An untouched row has no
   // unread-reply marker elsewhere unless the member authored the parent (R-06/07).
   return and(
+    notTranscriptTurn,
     eq(threads.isPrivate, false),
     // P-249: a Cloud Agent authors its own reply even though authorId
     // records the member who connected it. Personal notes remain read.

@@ -71,6 +71,13 @@ import {
 } from "./thread-preferences";
 import { useDisplayedThreadReactions } from "./thread-reactions";
 import { threadRowGutter } from "./thread-row-open";
+import {
+  inProgress,
+  isRecordingCount,
+  Recording,
+  TranscriptBadge,
+} from "./transcription/posts";
+import { MeetingReader } from "./transcription/reader";
 
 type FeedPage = { offset?: number; before?: SentCursor };
 const firstPage: FeedPage = { offset: 0 };
@@ -368,6 +375,10 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
             }
             withAgent={agentBadge(post)}
             {...threadTimestamp(post, feedSize)}
+            afterTimestamp={
+              !post.deletedAt &&
+              inProgress(post.transcription) && <TranscriptBadge />
+            }
             saved={!!savedState}
             status={post.isPrivate ? "private" : undefined}
             headerAction={
@@ -399,7 +410,7 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
                   unreadReplies={post.unread}
                   onAction={(action) => {
                     if (action === "reply") {
-                      requestReplyFocus(post.id);
+                      if (!isRecordingCount(post)) requestReplyFocus(post.id);
                       open();
                     } else if (action === "react") reactOrOpen(post, open);
                     else if (action === "share")
@@ -424,7 +435,11 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
               </ThreadBodyLink>
             }
             attachments={
-              post.isIssue && !post.deletedAt ? (
+              post.transcription &&
+              !post.transcription.turn &&
+              !post.deletedAt ? (
+                <Recording p={p} row={post} members={people.data?.members} />
+              ) : post.isIssue && !post.deletedAt ? (
                 <ProjectThreadIssue p={p} threadId={post.id} />
               ) : undefined
             }
@@ -518,62 +533,64 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
     </FrameHeader>
   );
   return (
-    <div ref={feedContainer} className="flex h-full min-h-0 flex-col">
-      {checkboxError && <p role="alert">{checkboxError}</p>}
-      {kind === "threads" ? (
-        <FeedScreen
-          kind="threads"
-          size={feedSize}
-          section={unread ? "unread" : "all"}
-          onSectionChange={(v) => setUnread(v === "unread")}
-          header={header}
-          content={content}
-        />
-      ) : kind === "later" ? (
-        <FeedScreen
-          kind="later"
-          size={feedSize}
-          section={completed ? "completed" : "saved"}
-          onSectionChange={(v) => setCompleted(v === "completed")}
-          header={header}
-          content={content}
-        />
-      ) : (
-        <FeedScreen
-          kind="sent"
-          size={feedSize}
-          header={header}
-          filtered={privateOnly || !!channelId}
-          filters={
-            <SentFilters
-              channels={channels.isSuccess ? channels.data : []}
-              channelId={channelId}
-              privateOnly={privateOnly}
-              onChannelChange={setChannelId}
-              onPrivateOnlyChange={setPrivateOnly}
-              error={
-                channels.isError && (
-                  <LoadErrorLine
-                    message="Couldn't load channels."
-                    error={channels.error}
-                    onRetry={() => void channels.refetch()}
-                  />
-                )
-              }
-            />
-          }
-          content={content}
-        />
-      )}
-      {selected && room.data && (
-        <ThreadMenu
-          {...p}
-          selected={selected}
-          channel={room.data}
-          parentPrivate={false}
-          onClose={() => setSelected(null)}
-        />
-      )}
+    <div ref={feedContainer} className="relative flex h-full min-h-0 flex-col">
+      <MeetingReader p={p}>
+        {checkboxError && <p role="alert">{checkboxError}</p>}
+        {kind === "threads" ? (
+          <FeedScreen
+            kind="threads"
+            size={feedSize}
+            section={unread ? "unread" : "all"}
+            onSectionChange={(v) => setUnread(v === "unread")}
+            header={header}
+            content={content}
+          />
+        ) : kind === "later" ? (
+          <FeedScreen
+            kind="later"
+            size={feedSize}
+            section={completed ? "completed" : "saved"}
+            onSectionChange={(v) => setCompleted(v === "completed")}
+            header={header}
+            content={content}
+          />
+        ) : (
+          <FeedScreen
+            kind="sent"
+            size={feedSize}
+            header={header}
+            filtered={privateOnly || !!channelId}
+            filters={
+              <SentFilters
+                channels={channels.isSuccess ? channels.data : []}
+                channelId={channelId}
+                privateOnly={privateOnly}
+                onChannelChange={setChannelId}
+                onPrivateOnlyChange={setPrivateOnly}
+                error={
+                  channels.isError && (
+                    <LoadErrorLine
+                      message="Couldn't load channels."
+                      error={channels.error}
+                      onRetry={() => void channels.refetch()}
+                    />
+                  )
+                }
+              />
+            }
+            content={content}
+          />
+        )}
+        {selected && room.data && (
+          <ThreadMenu
+            {...p}
+            selected={selected}
+            channel={room.data}
+            parentPrivate={false}
+            onClose={() => setSelected(null)}
+          />
+        )}
+      </MeetingReader>
     </div>
   );
 }

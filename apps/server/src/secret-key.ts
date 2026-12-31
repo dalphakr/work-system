@@ -13,6 +13,7 @@ export type SealedPurpose =
 
 export type KeyPurpose =
   | SealedPurpose
+  | "transcription-stop"
   | "invitation-token"
   | "agent-retry-delegation"
   | "agent-result-sync"

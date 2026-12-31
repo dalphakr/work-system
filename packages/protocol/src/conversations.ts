@@ -17,6 +17,7 @@ import {
 } from "./projects.ts";
 import { sessionRequestRef } from "./session-requests.ts";
 import { sideManifest } from "./side-history.ts";
+import { transcriptionPost, transcriptionSpeaker } from "./transcriptions.ts";
 
 export {
   type CloudAgentAuthor,
@@ -193,6 +194,7 @@ const attachmentStates = z
   .optional();
 
 export const conversationThread = z.object({
+  transcription: transcriptionPost.optional(),
   dataReviewDiscussion: z.literal(true).optional(),
   row_anchor: rowAnchor.optional(),
   row_deleted: z.boolean().optional(),
@@ -236,6 +238,7 @@ export const conversationThread = z.object({
   deletedAt: z.string().nullable(),
   source: z
     .object({
+      transcription: transcriptionPost.optional(),
       id,
       channelId: id,
       body: z.string(),
@@ -255,6 +258,7 @@ export const conversationThread = z.object({
   replyAuthors: z
     .array(
       z.object({
+        speaker: transcriptionSpeaker.optional(),
         authorId: id.nullable(),
         githubAuthor: githubAuthor.nullable(),
         authorAgent: z.string().nullable(),

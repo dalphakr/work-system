@@ -55,6 +55,7 @@ const dataChannelsDirectoryId = "20261207T1800_data_channels_directory";
 const cloudAgentOAuthId = "20261207T1840_cloud_agent_oauth";
 const cloudAgentEventsId = "20261207T1845_cloud_agent_events";
 const publicationId = "20261212T1300_private_pull_publication";
+const transcriptPostsId = "20261231T0400_transcript_posts";
 const mobilePushId = "20261230T0120_mobile_push";
 const agentContextAccessId = "20261228T0640_agent_context_access";
 const contextMemoryId = "20261228T0630_context_memory";
@@ -154,7 +155,7 @@ test("empty database runs all migrations and places product tables in work_syste
   );
   const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
-  assert.equal(rows.length, 77);
+  assert.equal(rows.length, 78);
   assert.equal(rows[61].id, threadPrecedingId);
   assert.equal(rows[62].id, channelRefreshId);
   assert.equal(rows[63].id, githubInstallationsId);
@@ -176,6 +177,8 @@ test("empty database runs all migrations and places product tables in work_syste
   assert.equal(rows[75].compat, "additive");
   assert.equal(rows[76].id, mobilePushId);
   assert.equal(rows[76].compat, "additive");
+  assert.equal(rows[77].id, transcriptPostsId);
+  assert.equal(rows[77].compat, "breaking");
   assert.equal(rows[58].id, privateTargetsId);
   assert.equal(rows[59].id, dataPullActivityId);
   assert.equal(rows[60].id, privateTitleId);
@@ -1054,12 +1057,13 @@ test("legacy database without ws_migrations records 0000_baseline only when snap
         contextMemoryId,
         agentContextAccessId,
         mobilePushId,
+        transcriptPostsId,
       ].map(async (id) => ({
         id,
         checksum: sha(
           await readFile(join(repoMigrationsDir, `${id}.sql`), "utf8"),
         ),
-        compat: "additive",
+        compat: id === transcriptPostsId ? "breaking" : "additive",
       })),
     )),
   ]);
@@ -1312,6 +1316,7 @@ test("1300 seeds existing channel OIDs from the last snapshot and live names wit
   await rm(join(older, tableIdentityId + ".sql"));
   await rm(join(older, anchorPrivilegesId + ".sql"));
   await rm(join(older, mentionReplyId + ".sql"));
+  await rm(join(older, `${transcriptPostsId}.sql`));
   await rm(join(older, `${mobilePushId}.sql`));
   await rm(join(older, `${agentContextAccessId}.sql`));
   await rm(join(older, `${contextMemoryId}.sql`));
@@ -1666,6 +1671,7 @@ test("runs each migration in its own transaction, rejects checksum changes, allo
     { id: contextMemoryId, compat: "additive" },
     { id: agentContextAccessId, compat: "additive" },
     { id: mobilePushId, compat: "additive" },
+    { id: transcriptPostsId, compat: "breaking" },
     { id: "20990101T0000_add_demo_table", compat: "additive" },
   ]);
   const [partialExists] = await db.execute(

@@ -6,6 +6,11 @@ export * from "./cloud-agent-events.ts";
 export * from "./cloud-agent-oauth.ts";
 export * from "./cloud-agent-requests.ts";
 export * from "./cloud-agents.ts";
+export {
+  transcriptCorrections,
+  transcriptPosts,
+  transcriptTurns,
+} from "./conversations.ts";
 export * from "./data-pulls.ts";
 export * from "./deleted-attachments.ts";
 export * from "./entities.ts";

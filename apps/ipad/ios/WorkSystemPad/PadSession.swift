@@ -55,6 +55,12 @@ actor PadSession {
     private(set) var vault: PadVault
     private let persist: (PadVault) throws -> Void
     private(set) var epoch = 0
+    private var recordingSessionEnded: (@MainActor @Sendable () -> Void)?
+
+    func observeRecordingSession(_ ended: @escaping @MainActor @Sendable () -> Void) {
+        recordingSessionEnded = ended
+    }
+
     private(set) var wire = padTransport()
     let cache: PadCache
     let journal: DataJournal
@@ -106,6 +112,7 @@ actor PadSession {
     func start(_ port: UInt16) { localOrigin = "http://127.0.0.1:\(port)" }
 
     func stop() {
+        if let ended = recordingSessionEnded { Task { @MainActor in ended() } }
         epoch += 1
         let waiting = waitingRequests
         waitingRequests.removeAll()
@@ -375,6 +382,7 @@ actor PadSession {
         if transition {
             guard !authTransition else { return .failure("busy", "Another sign-in is in progress.", 409) }
             authTransition = true
+            if let ended = recordingSessionEnded { Task { @MainActor in ended() } }
         }
         defer { if transition { authTransition = false } }
         let before = epoch

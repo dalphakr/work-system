@@ -381,3 +381,77 @@ export const attachmentRefs = internalSchema.table(
     index("thread_attachment_refs_post").on(t.postId),
   ],
 );
+
+// The audience is fixed at capture time, independent of generic thread publication.
+export const transcriptPosts = internalSchema.table("transcript_posts", {
+  rootId: text("root_id")
+    .primaryKey()
+    .references(() => threads.id, { onDelete: "cascade" }),
+  isPrivate: boolean("is_private").notNull(),
+  source: text("source", { enum: ["room", "call", "mac", "file"] }).notNull(),
+  status: text("status", {
+    enum: ["receiving", "separating", "organizing", "ready", "failed"],
+  }).notNull(),
+  durationMs: integer("duration_ms").notNull(),
+  recordedAt: instant("recorded_at"),
+  completionHash: text("completion_hash"),
+  speakerCount: integer("speaker_count").notNull().default(0),
+  revision: integer("revision").notNull().default(0),
+  incomplete: boolean("incomplete").notNull().default(false),
+  error: text("error"),
+  progressAt: instant("progress_at").notNull().defaultNow(),
+});
+
+// The native reply ID is also the immutable original span ID. Speaker IDs
+// are local to this recording and never derived from names or account IDs.
+export const transcriptTurns = internalSchema.table(
+  "transcript_turns",
+  {
+    threadId: text("thread_id")
+      .primaryKey()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    rootId: text("root_id")
+      .notNull()
+      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    ordinal: integer("ordinal").notNull(),
+    startMs: integer("start_ms").notNull(),
+    endMs: integer("end_ms").notNull(),
+    topic: integer("topic").notNull(),
+    topicTitle: text("topic_title"),
+    original: text("original").notNull(),
+    uncertain: boolean("uncertain").notNull(),
+    speakerId: text("speaker_id").notNull(),
+    speakerNumber: integer("speaker_number").notNull(),
+    speakerName: text("speaker_name").notNull(),
+    memberId: text("member_id"),
+  },
+  (t) => [uniqueIndex("transcript_turn_order").on(t.rootId, t.ordinal)],
+);
+
+type TranscriptIdentity = {
+  id: string;
+  name: string;
+  memberId?: string;
+  number: number;
+};
+export const transcriptCorrections = internalSchema.table(
+  "transcript_corrections",
+  {
+    rootId: text("root_id")
+      .notNull()
+      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    revision: integer("revision").notNull(),
+    actorId: text("actor_id").notNull(),
+    threadId: text("thread_id").notNull(),
+    scope: text("scope", { enum: ["speaker", "turn"] }).notNull(),
+    previous: jsonb("previous").$type<TranscriptIdentity>().notNull(),
+    replacement: jsonb("replacement").$type<TranscriptIdentity>().notNull(),
+    createdAt: instant("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: "transcript_corrections_pk",
+      columns: [t.rootId, t.revision],
+    }),
+  ],
+);

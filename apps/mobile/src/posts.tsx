@@ -3,6 +3,7 @@ import {
   type ThreadReaction,
 } from "@work-system/protocol/conversations";
 import { type Issue, issueCommands } from "@work-system/protocol/projects";
+import type { TranscriptionSpeaker } from "@work-system/protocol/transcriptions";
 import {
   BookmarkCheckIcon,
   BookmarkIcon,
@@ -11,6 +12,7 @@ import {
   CalendarXIcon,
   CornerDownRightIcon,
   CornerUpRightIcon,
+  EllipsisVerticalIcon,
   GitMergeIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
@@ -61,6 +63,10 @@ import { keepDraftFocus, useHold } from "./press";
 import { PrivateBadge } from "./private-badge";
 import { PublicationShortcut } from "./private-publication";
 import { visibleTo } from "./private-threads";
+import { spokenTime } from "./transcription";
+import { RecordingMenu, SpeakerFace } from "./transcription-dialog";
+import { RecordedRow, RecordingCard } from "./transcription-rows";
+import { Status, TranscriptBadge } from "./transcription-status";
 import { Avatar, IconButton, Problem, State } from "./ui";
 import {
   useApp,
@@ -84,10 +90,22 @@ const threadTime = new Intl.DateTimeFormat("en-US", {
 });
 type Author = Pick<
   Thread,
-  "authorId" | "authorAgent" | "authorCloudAgent" | "githubAuthor"
->;
+  | "authorId"
+  | "authorAgent"
+  | "authorCloudAgent"
+  | "githubAuthor"
+  | "transcription"
+> & {
+  speaker?: TranscriptionSpeaker;
+};
 type People = ReturnType<typeof usePeople>["people"];
 function byline(post: Author, people: People) {
+  const speaker = post.transcription?.turn?.speaker ?? post.speaker;
+  if (speaker)
+    return {
+      name: speaker.name,
+      url: speaker.memberId ? people.get(speaker.memberId)?.avatar : null,
+    };
   const member = post.authorId && people.get(post.authorId);
   const name =
     post.authorAgent ||
@@ -105,6 +123,15 @@ function Face({
   people: People;
   size?: number;
 }) {
+  const speaker = who.transcription?.turn?.speaker ?? who.speaker;
+  if (speaker)
+    return (
+      <SpeakerFace
+        speaker={speaker}
+        size={size}
+        url={people.get(speaker.memberId ?? "")?.avatar}
+      />
+    );
   const author = byline(who, people);
   return who.authorAgent ? (
     <span
@@ -127,6 +154,12 @@ export function usePostMenu(
 ) {
   const { show } = useApp(),
     { people } = usePeople();
+  if (post.transcription?.status === "ready" && !post.deletedAt)
+    return () =>
+      show(
+        "Thread menu",
+        <RecordingMenu post={post} channel={channel} onReply={onReply} />,
+      );
   const author = byline(post, people).name;
   return () =>
     show(
@@ -315,7 +348,7 @@ function ReactionBar({
             </span>
           </button>
         )}
-        {root && writable && post.isPrivate && (
+        {root && writable && post.isPrivate && !post.transcription && (
           <PublicationShortcut post={post} />
         )}
       </div>
@@ -349,7 +382,8 @@ function Actions({
     (post.linkCounts?.draftPullRequests ?? 0) +
     (post.linkCounts?.openPullRequests ?? 0) +
     (post.linkCounts?.mergedPullRequests ?? 0);
-  const replies = post.replyCount > 0 && !root;
+  const replyCount = post.transcription?.postCount ?? post.replyCount;
+  const replies = replyCount > 0 && !root;
   if (
     !replies &&
     !post.reactions.length &&
@@ -370,8 +404,8 @@ function Actions({
               type="button"
               data-unread={unread || undefined}
               aria-label={
-                post.replyCount +
-                (post.replyCount === 1 ? " reply" : " replies") +
+                replyCount +
+                (replyCount === 1 ? " reply" : " replies") +
                 (unread ? ", unread" : "")
               }
               onClick={open}
@@ -384,6 +418,7 @@ function Actions({
                       .map((who) => (
                         <Face
                           key={
+                            who.speaker?.id ??
                             who.authorCloudAgent?.id ??
                             who.authorAgent ??
                             who.authorId ??
@@ -399,7 +434,7 @@ function Actions({
                   )}
                   {unread && <span className="m-reply-dot" />}
                 </span>
-                {post.replyCount} {post.replyCount === 1 ? "reply" : "replies"}
+                {replyCount} {replyCount === 1 ? "reply" : "replies"}
               </span>
             </button>
           )}
@@ -779,6 +814,20 @@ function Message({
     (post.subChannel?.canPost ?? channel?.canPost) === true;
   const own = writable && canEdit(post, ui.me.member.id);
   const editing = own && edits?.editing === post.id;
+  if (post.transcription && (root || post.transcription.turn)) {
+    return (
+      <RecordedRow
+        post={post}
+        record={post.transcription}
+        channel={channel}
+        focused={root}
+        onReply={onReply}
+        open={open}
+        location={location}
+        actions={<ReactionBar post={post} root={root} writable={writable} />}
+      />
+    );
+  }
   if (post.type === "activity" && post.activity) {
     const names =
       post.activity.type === "added"
@@ -801,6 +850,9 @@ function Message({
       </div>
     );
   }
+  const recording =
+    post.transcription?.status === "ready" &&
+    post.transcription.rootId === post.id;
   const button = (
     <button
       type="button"
@@ -811,7 +863,7 @@ function Message({
         else menu();
       }}
     >
-      <Face who={post} people={people} />
+      <Face who={post} people={people} size={recording ? 32 : undefined} />
       <strong className="m-ellipsis">{name}</strong>
     </button>
   );
@@ -864,8 +916,15 @@ function Message({
           <small>
             <Face who={source} size={20} people={people} />
             <strong>{byline(source, people).name}</strong>
+            {source.transcription && <TranscriptBadge />}
             <span className="m-ellipsis">
-              {source.location} · {postDate(source.postedAt)}
+              {source.location} ·{" "}
+              {source.transcription?.turn
+                ? spokenTime(
+                    source.transcription,
+                    source.transcription.turn.startMs,
+                  )
+                : postDate(source.postedAt)}
             </span>
           </small>
           <span className="m-share-snippet">{firstLine(source.body)}</span>
@@ -884,6 +943,7 @@ function Message({
     <article
       data-post={post.id}
       className="m-post"
+      data-recording={recording || undefined}
       onPointerDownCapture={keepDraftFocus}
       onMouseDownCapture={keepDraftFocus}
       data-root={root || undefined}
@@ -987,7 +1047,9 @@ function Message({
           aria-label={
             root
               ? `Reply to ${name} at ${displayTime(when)}`
-              : `Message actions for ${name}`
+              : recording
+                ? `All message actions for ${name}`
+                : `Message actions for ${name}`
           }
           aria-description={displayTime(when)}
         >
@@ -1002,6 +1064,27 @@ function Message({
           )}
         </button>
         {post.isPrivate && <PrivateBadge />}
+        {post.transcription && !recording && <TranscriptBadge />}
+        {recording && (
+          <button
+            type="button"
+            className="tx-more"
+            aria-label={`Message actions for ${name}`}
+            aria-haspopup="dialog"
+            onClick={() =>
+              ui.show(
+                "Thread menu",
+                <RecordingMenu
+                  post={post}
+                  channel={channel}
+                  onReply={onReply}
+                />,
+              )
+            }
+          >
+            <EllipsisVerticalIcon size={16} />
+          </button>
+        )}
         {editing && (
           <span className="m-edit-marker">
             <PencilIcon size={14} aria-hidden />
@@ -1027,7 +1110,20 @@ function Message({
             <GitPullRequestIcon size={14} /> Pull request
           </small>
         )}
-        {root && post.type === "pr" ? (
+        {post.transcription ? (
+          <>
+            <button type="button" className="tx-feed-title" onClick={open}>
+              {post.transcription.status === "ready"
+                ? post.body
+                : "Transcribed conversation"}
+            </button>
+            {recording ? (
+              <RecordingCard post={post} />
+            ) : (
+              <Status post={post.transcription} />
+            )}
+          </>
+        ) : root && post.type === "pr" ? (
           <PullDiscussion post={post} summary={pullSummary}>
             {content}
           </PullDiscussion>

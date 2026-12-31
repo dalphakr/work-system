@@ -27,10 +27,12 @@
     <key>NSLocalNetworkUsageDescription</key>
     <string>Connect to the Work System server you selected on this network.</string>
     <key>NSCameraUsageDescription</key><string>Attach a photo or video to your message.</string>
-    <key>NSMicrophoneUsageDescription</key><string>Include audio when recording a video for your message.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Turn the meetings you select into text using speech recognition on this device.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Record meetings you choose to transcribe and include sound in voice messages and videos.</string>
     <key>NSPhotoLibraryUsageDescription</key><string>Attach the photos and videos you select to your message.</string>
     <key>UIBackgroundModes</key>
-    <array><string>fetch</string></array>
+    <array><string>fetch</string><string>audio</string></array>
     <key>BGTaskSchedulerPermittedIdentifiers</key>
     <array><string>app.work-system.ipad.mentions</string></array>
     <key>UIApplicationSceneManifest</key>

@@ -70,7 +70,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets.main.assets.srcDir '../../dist'
-    androidResources.noCompress += ['wasm', 'woff2']
+    sourceSets.main.assets.srcDir '../../ios/Bridge'
+    androidResources.noCompress += ['wasm', 'woff2', 'onnx', 'bin']
 }
 
 tasks.register('checkMobileAssets') {

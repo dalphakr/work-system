@@ -13,6 +13,7 @@ private final class ScriptReceiver: NSObject, WKScriptMessageHandler {
 
 final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDelegate, UIScrollViewDelegate {
     private let session = WorkspaceSession.shared
+    private let room = RoomTranscription(device: AppleRoomDevice())
     private let chrome = WorkspaceChrome()
     private var pending: [String: Task<Void, Never>] = [:]
     private var browser: WKWebView!
@@ -56,7 +57,15 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         let receiver = ScriptReceiver()
         receiver.owner = self
         configuration.userContentController.add(receiver, name: "workSystemMobile")
+        room.install(in: configuration.userContentController)
         browser = WKWebView(frame: .zero, configuration: configuration)
+        room.attach(browser, trusted: {
+            LocalAssets.allows($0) && $0?.path == LocalAssets.page.path
+        }, session: { [weak self] in
+            guard let account = self?.session.recordingAccount else { return nil }
+            return RoomOwner(registration: account.origin, workspaceId: account.workspaceId, memberId: account.memberId)
+        })
+        session.recordingSessionEnded = { [weak self] in self?.room.closeSession() }
         browser.isOpaque = false
         browser.backgroundColor = .clear
         browser.scrollView.contentInsetAdjustmentBehavior = .never
@@ -84,6 +93,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        room.reset()
         cancelConfirmation()
     }
 
@@ -135,6 +145,13 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
         }
     }
 
+    // Native capture owns microphone permission. Web content, including
+    // embedded readers, cannot acquire a separate media stream.
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        .deny
+    }
+
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         if action.targetFrame?.isMainFrame == true, LocalAssets.allows(action.request.url),
@@ -158,6 +175,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     func pause() {
+        room.background()
         foreground = false
         if confirmation?.decision == .resetContext || confirmation?.decision == .channelAction {
             cancelConfirmation()
@@ -167,6 +185,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     func resume() {
+        room.foreground()
         foreground = true
         chrome.reportInsets(force: true)
         send(["event":"resume"])
@@ -180,6 +199,7 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     func disconnect() {
+        room.reset()
         cancelConfirmation()
         discardImports()
         chrome.reset()

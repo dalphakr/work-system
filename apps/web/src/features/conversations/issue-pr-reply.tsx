@@ -5,6 +5,7 @@ import {
   pullCommands,
 } from "@work-system/protocol/projects";
 import { ReviewSummary } from "@work-system/ui/patterns/pr/review-summary";
+import { NestedReply } from "@work-system/ui/patterns/thread/nested-reply";
 import {
   ThreadRow,
   type ThreadRowProps,
@@ -102,9 +103,17 @@ export function usePRReplySummaries(
 
 export function ThreadRowWithPRSummary({
   summary,
+  nested,
+  last,
   headerAction,
   ...row
-}: ThreadRowProps & { summary?: PullReplySummary }) {
+}: ThreadRowProps & {
+  summary?: PullReplySummary;
+  nested?: boolean;
+  last?: boolean;
+}) {
+  if (nested)
+    return <NestedReply {...row} headerAction={headerAction} last={last} />;
   if (!summary) return <ThreadRow {...row} headerAction={headerAction} />;
   const review = (
     <ReviewSummary

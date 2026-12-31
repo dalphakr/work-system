@@ -83,6 +83,9 @@ import {
   tabOffset,
   threadFirstLine,
 } from "./timeline-state";
+import { SpeakerNotice, useTranscriptActions } from "./transcription-dialog";
+import { RecordedAncestor, RecordingRoot, Topic } from "./transcription-rows";
+import { PendingRecording, useProcessing } from "./transcription-status";
 import {
   Avatar,
   Empty,
@@ -847,6 +850,7 @@ export function Conversation({
       view.bottom();
     }
   };
+  useProcessing(visiblePosts, id);
   const canPost =
     !denied && (channel ? channel.canPost && !channel.archived : !!first);
   const edits = useMessageEdits(view.el, canPost, (key) => {
@@ -998,6 +1002,9 @@ export function Conversation({
             </Fragment>
           );
         })}
+        {canPost && ordinary && (
+          <PendingRecording channelId={id} rows={visiblePosts} move={move} />
+        )}
         {!denied && later && (
           <More pending={busy} label="Later messages" load={loadLater} />
         )}
@@ -1204,6 +1211,11 @@ function Replies({
     threadId = post.id,
     summary = useSummary();
   const ui = useApp();
+  useProcessing([post]);
+  const recording = post.transcription;
+  const meeting =
+    recording?.status === "ready" && !recording.turn && !post.deletedAt;
+  const { jump, reveal } = useTranscriptActions();
   const ios = ui.api.platform === "ios";
   const fullSections = ios || size !== "compact";
   const wideOriginal = size === "regular" || (!ios && size === "large");
@@ -1227,7 +1239,8 @@ function Replies({
   const [entry] = useScreenState("reply-entry", detail.firstUnreadReplyId);
   const [divider, setDivider] = useScreenState("reply-divider", entry);
   const [latest, setLatest] = useScreenState("latest-replies", false);
-  const target = route.target ?? entry;
+  const openRecording = meeting && !route.reply && !route.target;
+  const target = route.target ?? (openRecording ? undefined : entry);
   const replies = useInfiniteQuery({
     ...replyPages(ui.api, threadId, latest ? null : target),
     placeholderData: keepPreviousData,
@@ -1337,7 +1350,7 @@ function Replies({
   const view = useReadingPosition(
     ready,
     reading ? last : undefined,
-    "top",
+    reading && openRecording && jump?.rootId !== threadId ? "recording" : "top",
     ready && reading && !replies.hasPreviousPage ? list : undefined,
     reading ? route.target : undefined,
   );
@@ -1406,7 +1419,8 @@ function Replies({
     }
     if (!ready || opened.current) return;
     opened.current = true;
-    if (ui.scroll.has(ui.entryId) || section !== "Replies") return;
+    if (ui.scroll.has(ui.entryId) || section !== "Replies" || openRecording)
+      return;
     const linked = port.querySelector<HTMLElement>("[data-target]");
     const line = port.querySelector<HTMLElement>(".m-new");
     const marker = linked ?? line;
@@ -1421,7 +1435,7 @@ function Replies({
         ? top - 96
         : 0;
     view.remember(port);
-  }, [view, ready, section, ui.entryId, ui.scroll]);
+  }, [view, ready, section, ui.entryId, ui.scroll, openRecording]);
   function showLatest() {
     if (target && replies.hasPreviousPage) setLatest(true);
     select("Replies", true);
@@ -1466,7 +1480,10 @@ function Replies({
     post.type === "thread" &&
     !post.parentThreadId &&
     !parent;
-  const originalVisible = useOriginalInView(view.el, plainOriginal);
+  const originalVisible = useOriginalInView(
+    view.el,
+    plainOriginal && !recording,
+  );
   const identifier =
     post.isIssue &&
     issue.isSuccess &&
@@ -1481,6 +1498,7 @@ function Replies({
   );
   const title = useMemo(() => {
     if (deleted) return "Deleted thread";
+    if (recording) return "Thread";
     if (post.type === "pr") return pullSummary?.pull?.name ?? "Pull request";
     if (identifier) return identifier;
     if (originalVisible || post.isIssue) return "Thread";
@@ -1491,6 +1509,7 @@ function Replies({
     return Array.from(description).slice(0, 80).join("");
   }, [
     deleted,
+    recording,
     pullSummary?.pull?.name,
     identifier,
     originalVisible,
@@ -1510,11 +1529,15 @@ function Replies({
   );
   const head = (
     <Header
-      menu={deleted ? undefined : messageMenu.nativeGroups}
+      menu={
+        deleted || recording?.status === "ready"
+          ? undefined
+          : messageMenu.nativeGroups
+      }
       menuTitle={post.isPrivate ? "Private" : undefined}
       title={title}
       context={
-        parent
+        parent && !recording
           ? parentIssue.isSuccess
             ? [address, parentIssue.data.identifier].filter(Boolean).join(" › ")
             : `Reply in ${address}`
@@ -1576,6 +1599,34 @@ function Replies({
     post.replyCount,
     direct.length - loaded + privateCount,
   );
+  const topics = meeting ? list.filter((item) => item.transcription?.turn) : [];
+  const nestedCount = topics.reduce((sum, item) => sum + item.replyCount, 0);
+  useLayoutEffect(() => {
+    if (!meeting || jump?.rootId !== threadId) return;
+    if (section !== "Replies") {
+      tab("Replies");
+      return;
+    }
+    if (ready && !list.some((row) => row.id === jump.parentId)) {
+      if (route.target !== jump.parentId)
+        ui.go({ kind: "thread", id: threadId, target: jump.parentId }, true);
+      else {
+        ui.go({ kind: "thread", id: jump.threadId });
+        reveal(undefined);
+      }
+    }
+  }, [
+    meeting,
+    jump,
+    threadId,
+    section,
+    tab,
+    ready,
+    list,
+    route.target,
+    ui,
+    reveal,
+  ]);
   const noShares = !shared.length && !post.shareCount;
   const noIssues = !linked.length && !issues.hasNextPage;
   const showIssueState = wideOriginal;
@@ -1591,22 +1642,32 @@ function Replies({
           {view.newer && section === "Replies" && (
             <ArrivalJump label="New replies" move={showLatest} />
           )}
+          <SpeakerNotice rootId={recording?.rootId} />
           <PublicationReceipt key={post.id} post={post} />
           <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
         </>
       }
     >
       <div
+        data-transcript={recording ? "" : undefined}
         className="m-stream m-thread-stream"
         data-file-thread={sourceFile && !deleted ? "" : undefined}
       >
-        {detail.ancestors.map((ancestor, index) => (
-          <Ancestor
-            key={ancestor.id}
-            post={ancestor}
-            target={detail.ancestors[index + 1]?.id ?? post.id}
-          />
-        ))}
+        {detail.ancestors.map((ancestor, index) =>
+          ancestor.transcription && !ancestor.deletedAt ? (
+            <RecordedAncestor
+              key={ancestor.id}
+              post={ancestor}
+              target={detail.ancestors[index + 1]?.id ?? post.id}
+            />
+          ) : (
+            <Ancestor
+              key={ancestor.id}
+              post={ancestor}
+              target={detail.ancestors[index + 1]?.id ?? post.id}
+            />
+          ),
+        )}
         <Post
           post={post}
           edits={edits}
@@ -1630,7 +1691,11 @@ function Replies({
             label="Thread sections"
             reserveCounts
             options={[
-              { value: "Replies", label: "Replies", count: directCount },
+              {
+                value: "Replies",
+                label: "Replies",
+                count: directCount + nestedCount,
+              },
               {
                 value: "Shares",
                 label: "Shares",
@@ -1725,42 +1790,65 @@ function Replies({
                     title="No replies yet"
                   />
                 )}
+              {!unavailable(replies.error) && meeting && (
+                <>
+                  {topics.map((head, index) => (
+                    <Topic
+                      key={head.id}
+                      head={head}
+                      number={index + 1}
+                      render={(item) => (
+                        <Post
+                          post={item}
+                          channel={channel}
+                          unread={unread.has(item.id)}
+                        />
+                      )}
+                    />
+                  ))}
+                  {list.some((item) => !item.transcription?.turn) && (
+                    <div className="tx-later">Later replies</div>
+                  )}
+                </>
+              )}
               {!unavailable(replies.error) &&
-                list.map((row, index) => (
-                  <Fragment key={row.id}>
-                    {row.id === divider ? (
-                      <NewDivider
-                        day={replyDay(
-                          postedAt(list[index - 1] ?? post),
-                          postedAt(row),
-                        )}
-                      />
-                    ) : (
-                      <ReplyDay
-                        previous={postedAt(list[index - 1] ?? post)}
-                        current={postedAt(row)}
-                      />
-                    )}
-                    <div
-                      data-target={
-                        (!latest && ready && row.id === route.target) ||
-                        undefined
-                      }
-                      data-skip-read={
-                        row.isPrivate || row.parentThreadId !== threadId
-                          ? ""
-                          : undefined
-                      }
-                    >
-                      <Post
-                        post={row}
-                        edits={deleted ? undefined : edits}
-                        channel={channel}
-                        unread={unread.has(row.id)}
-                      />
-                    </div>
-                  </Fragment>
-                ))}
+                list.map((row, index) =>
+                  meeting && row.transcription?.turn ? null : (
+                    <Fragment key={row.id}>
+                      {row.id === divider ? (
+                        <NewDivider
+                          day={replyDay(
+                            postedAt(list[index - 1] ?? post),
+                            postedAt(row),
+                          )}
+                        />
+                      ) : (
+                        <ReplyDay
+                          previous={postedAt(list[index - 1] ?? post)}
+                          current={postedAt(row)}
+                        />
+                      )}
+                      <div
+                        data-target={
+                          (!latest && ready && row.id === route.target) ||
+                          undefined
+                        }
+                        data-skip-read={
+                          row.isPrivate || row.parentThreadId !== threadId
+                            ? ""
+                            : undefined
+                        }
+                      >
+                        <Post
+                          post={row}
+                          edits={deleted ? undefined : edits}
+                          channel={channel}
+                          unread={unread.has(row.id)}
+                        />
+                      </div>
+                    </Fragment>
+                  ),
+                )}
               {replies.hasPreviousPage && (
                 <More
                   pending={replies.isFetching}
@@ -1998,13 +2086,17 @@ export function ThreadDetail({ route }: { route: DetailRoute }) {
     !unavailable(channel.error)
   )
     return (
-      <Replies
-        key={route.id}
-        route={route}
-        size={size}
-        detail={detail.data}
-        channel={channel.data}
-      />
+      <RecordingRoot.Provider
+        value={detail.data.ancestors[0] ?? detail.data.thread}
+      >
+        <Replies
+          key={route.id}
+          route={route}
+          size={size}
+          detail={detail.data}
+          channel={channel.data}
+        />
+      </RecordingRoot.Provider>
     );
   const waiting =
     !!route.id &&

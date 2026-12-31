@@ -285,13 +285,14 @@ function followingOffset(port: HTMLDivElement) {
 export function useReadingPosition(
   ready: boolean,
   last: string | undefined,
-  start: "top" | "end",
+  start: "top" | "end" | "recording",
   live: readonly TimelinePost[] | undefined,
   target?: string | null,
 ) {
   const { scroll, entryId, me, screens } = useApp();
   const el = useRef<HTMLDivElement>(null);
   const stick = useRef(false);
+  const openingTopics = useRef(false);
   const saved = useRef<Position | undefined>(undefined);
   const composerAnchor = useRef<Position | undefined>(undefined);
   const liveWindow = live !== undefined;
@@ -333,6 +334,17 @@ export function useReadingPosition(
         port,
         stick.current && composerAnchor.current === before,
       );
+      // A fresh recording can fit until its first topic replies arrive.
+      // Once they settle or the reader moves, use normal scroll anchoring.
+      if (openingTopics.current) {
+        const atStart = !target && !port.scrollTop && !before.top;
+        openingTopics.current =
+          atStart && !!port.querySelector('.tx-topic[aria-busy="true"]');
+        if (atStart && change === "resize") {
+          remember(port);
+          return;
+        }
+      }
       if (change === "none") return;
       if (change === "scroll") {
         if (scrolled) remember(port);
@@ -354,7 +366,7 @@ export function useReadingPosition(
       else if (!editing) reflow(port, before);
       remember(port);
     },
-    [last, remember],
+    [last, remember, target],
   );
   function onScroll(port: HTMLDivElement) {
     // Correct a clamp before history paging reads the direction of travel.
@@ -448,7 +460,12 @@ export function useReadingPosition(
         port.scrollTop = screens.get(entryId)?.get("reading.following")
           ? followingOffset(port)
           : prior;
-      else if (marker)
+      else if (start === "recording" && !target) {
+        port.scrollTop = 0;
+        openingTopics.current = !!port.querySelector(
+          '.tx-topic[aria-busy="true"]',
+        );
+      } else if (marker)
         port.scrollTop +=
           marker.getBoundingClientRect().top -
           port.getBoundingClientRect().top -

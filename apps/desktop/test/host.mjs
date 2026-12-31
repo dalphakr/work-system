@@ -1139,3 +1139,23 @@ test("a failed address cleanup can be retried twice without losing a peer or inh
     /cookie|slot|documentDeviceKey|session=/,
   );
 });
+
+test("transcription authority survives offline only for an already bound registration", {
+  timeout: 20000,
+  skip: Boolean(app),
+}, async (t) => {
+  const { session, origin, ask, post, cookiePrefix } = await sessionHost(t);
+  const scope = () => ask({ type: "transcriptionScope" }).then((r) => r.result);
+  assert.equal(await scope(), null);
+  session.active = true;
+  const cookie = `${cookiePrefix}session=test`;
+  const registration = await ask({ type: "register", cookie });
+  assert.equal(registration.result.memberId, "member-1");
+  session.meUnavailable = true;
+  assert.deepEqual(await scope(), {
+    workspaceId: "workspace-1",
+    memberId: "member-1",
+  });
+  await post("auth.signOut", origin, cookie);
+  assert.equal(await scope(), null);
+});

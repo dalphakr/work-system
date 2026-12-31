@@ -811,6 +811,20 @@ async function handle(message) {
     write({ event: "unread-changed" });
     return {};
   }
+  // Only an authenticated bind or a verified restored shell can identify
+  // this gateway offline. Never use a peer subscription or a menu row alone.
+  if (message.type === "transcriptionScope") {
+    const registered = registrations.rows.get(activeKey)?.record;
+    const key =
+      registered?.slot === slot && registered.origin === upstream.origin
+        ? activeKey
+        : opening?.confirmed
+          ? opening.key
+          : undefined;
+    const active = menu.get(key);
+    if (!active?.signedIn || active.origin !== upstream.origin) return null;
+    return { workspaceId: active.workspaceId, memberId: active.memberId };
+  }
   if (message.type === "snapshot") {
     const cookie = gatewayServer.cookies(message.cookie);
     const record = registrations.rows.get(activeKey)?.record;

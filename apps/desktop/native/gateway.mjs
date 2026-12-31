@@ -12,6 +12,8 @@ import { GitHubAppSetup, setupPath } from "./github-app-setup.mjs";
 const types = {
   ".html": "text/html",
   ".js": "text/javascript",
+  ".mjs": "text/javascript",
+  ".wasm": "application/wasm",
   ".css": "text/css",
   ".svg": "image/svg+xml",
   ".png": "image/png",
@@ -477,7 +479,11 @@ export async function gateway(
           file === path.join(assets, "index.html") ? "no-store" : "private",
         "content-type": types[path.extname(file)] ?? "application/octet-stream",
         "x-content-type-options": "nosniff",
-        "content-security-policy": `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*; frame-src ${origin}${proxyPath}; frame-ancestors 'none'; object-src 'none'; base-uri 'none'`,
+        "content-security-policy": /^speech-worker-[A-Za-z0-9_-]+\.js$/.test(
+          path.basename(file),
+        )
+          ? "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' blob:; worker-src 'none'"
+          : `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:*; frame-src ${origin}${proxyPath}; frame-ancestors 'none'; object-src 'none'; base-uri 'none'`,
       });
       if (file === path.join(assets, "index.html")) {
         const saved = await restoreShell(cookies(req.headers.cookie));

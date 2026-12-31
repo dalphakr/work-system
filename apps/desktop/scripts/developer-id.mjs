@@ -154,7 +154,7 @@ export async function signForDistribution(identity, team, app) {
     for (const name of await entries(folder))
       codesign(identity, join(contents, folder, name));
   }
-  codesign(identity, app, entitlements);
+  codesign(identity, app, join(native, "Workspace.entitlements"));
   execFileSync("/usr/bin/codesign", [
     "--verify",
     "--deep",

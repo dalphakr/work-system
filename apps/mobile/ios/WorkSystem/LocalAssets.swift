@@ -21,12 +21,23 @@ final class LocalAssets: NSObject, WKURLSchemeHandler {
             urlSchemeTask.didFailWithError(URLError(.unsupportedURL))
             return
         }
-        let folder = resource.appendingPathComponent("dist", isDirectory: true).standardizedFileURL
+        do {
+            let (response, content) = try Self.read(url, root: resource.appendingPathComponent("dist", isDirectory: true))
+            urlSchemeTask.didReceive(response)
+            urlSchemeTask.didReceive(content)
+            urlSchemeTask.didFinish()
+        } catch {
+            urlSchemeTask.didFailWithError(error)
+        }
+    }
+
+    static func read(_ url: URL, root: URL) throws -> (HTTPURLResponse, Data) {
+        guard allows(url) else { throw URLError(.unsupportedURL) }
+        let folder = root.standardizedFileURL
         let file = folder.appendingPathComponent(url.path).standardizedFileURL
         guard file.path.hasPrefix(folder.path + "/"),
               let content = try? Data(contentsOf: file, options: .mappedIfSafe) else {
-            urlSchemeTask.didFailWithError(URLError(.fileDoesNotExist))
-            return
+            throw URLError(.fileDoesNotExist)
         }
         let mime: String
         switch file.pathExtension {
@@ -34,6 +45,7 @@ final class LocalAssets: NSObject, WKURLSchemeHandler {
         case "html": mime = "text/html"
         case "css": mime = "text/css"
         case "json": mime = "application/json"
+        case "bin", "onnx": mime = "application/octet-stream"
         case "wasm": mime = "application/wasm"
         case "woff2": mime = "font/woff2"
         default: mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
@@ -47,12 +59,9 @@ final class LocalAssets: NSObject, WKURLSchemeHandler {
                                                 "Access-Control-Allow-Origin": "*",
                                                 "X-Content-Type-Options": "nosniff"
                                             ]) else {
-            urlSchemeTask.didFailWithError(URLError(.badServerResponse))
-            return
+            throw URLError(.badServerResponse)
         }
-        urlSchemeTask.didReceive(response)
-        urlSchemeTask.didReceive(content)
-        urlSchemeTask.didFinish()
+        return (response, content)
     }
 
     func webView(_ webView: WKWebView, stop urlSchemeTask: WKURLSchemeTask) { }

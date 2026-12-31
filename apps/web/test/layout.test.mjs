@@ -25,11 +25,13 @@ import {
   openSidebar,
   oppositeSplitLocation,
   otherFloatingFrames,
+  paneRatio,
   pinPreview,
   placeFrame,
   placeInDrawer,
   placeInFloatingList,
   reopen,
+  resizePanes,
   restore,
   selectApp,
   serialize,
@@ -39,6 +41,60 @@ import {
 
 const channel = { kind: "channel", id: "general" };
 const thread = (id) => ({ kind: "thread", id });
+
+test("A recording opens for reading in its own channel without changing other navigation", (t) => {
+  const recording = {
+    ...thread("meeting"),
+    transcriptionChannelId: channel.id,
+  };
+  const oldWindow = globalThis.window;
+  t.after(() => {
+    if (oldWindow === undefined) delete globalThis.window;
+    else globalThis.window = oldWindow;
+  });
+  globalThis.window = { innerWidth: 1180 };
+  const defaults = { element: "thread" };
+  const tablet = fresh(channel);
+  const source = tablet.focus;
+  navigate(tablet, source, recording, defaults);
+  assert.equal(tablet.tabs.length, 2);
+  assert.deepEqual(activeTab(tablet).panes, [tablet.focus]);
+  assert.equal(current(tablet.frames[tablet.focus]).id, recording.id);
+  assert.equal(current(tablet.frames[source]).id, channel.id);
+  assert.equal(tablet.collapsed, false);
+  for (const [location, options, preferences] of [
+    [thread("ordinary"), defaults, {}],
+    [{ ...recording, transcriptionChannelId: "elsewhere" }, defaults, {}],
+    [recording, defaults, { "main.thread": "split" }],
+    [recording, { ...defaults, target: "split" }, {}],
+  ]) {
+    const state = fresh(channel);
+    navigate(state, state.focus, location, options, preferences);
+    assert.equal(activeTab(state).panes.length, 2);
+    assert.equal(paneRatio(state), 0.5);
+  }
+  const drawer = fresh(channel);
+  const owner = drawer.focus;
+  navigate(drawer, owner, recording, defaults, { "main.thread": "drawer" });
+  assert.equal(drawer.drawers[owner], drawer.focus);
+
+  window.innerWidth = 1280;
+  const desktop = fresh(channel);
+  const left = desktop.focus;
+  navigate(desktop, left, recording, defaults);
+  const right = desktop.focus;
+  assert.deepEqual(activeTab(desktop).panes, [left, right]);
+  assert.equal(paneRatio(desktop), 4 / 9);
+  assert.equal(paneRatio(restore(serialize(desktop))), 4 / 9);
+  navigate(desktop, left, thread("ordinary"), defaults);
+  assert.equal(paneRatio(desktop), 0.5);
+  jump(desktop, right, 0);
+  assert.equal(paneRatio(desktop), 4 / 9);
+  resizePanes(desktop, 0.5);
+  assert.equal(paneRatio(desktop), 0.5);
+  resizePanes(desktop, 0.42);
+  assert.equal(paneRatio(desktop), 0.42);
+});
 
 test("an explicitly closed Drawer reopens last as a main tab with both history directions", () => {
   for (const placement of ["main", "floating"]) {

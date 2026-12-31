@@ -54,6 +54,7 @@ public final class MainActivity extends Activity {
     private WorkspaceClient workspace;
     private JavaScriptReplyProxy bridge;
     private AttachmentPicker picker;
+    private RoomTranscription room;
     private boolean useDeviceTheme = true;
     private boolean dark;
     private int keyboard;
@@ -65,6 +66,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        RoomVault.shared(this).foreground();
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             showFailure("Update Android System WebView, then reopen Work System.");
             return;
@@ -120,7 +122,24 @@ public final class MainActivity extends Activity {
         CookieManager.getInstance().setAcceptCookie(false);
         WebViewAssetLoader assets = new WebViewAssetLoader.Builder()
                 .addPathHandler("/assets/",new WebViewAssetLoader.AssetsPathHandler(this)).build();
+        room = new RoomTranscription(this, web, workspace);
+        room.install(SITE, START);
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
+                room.reset();
+            }
+            @Override public void onPageFinished(WebView view, String url) {
+                if (view == web && START.equals(url) && START.equals(view.getUrl())) room.documentReady();
+            }
+            @Override public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                room.reset();
+                bridge = null;
+                container.removeView(view);
+                view.destroy();
+                web = null;
+                recreate();
+                return true;
+            }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
                 // Only the app's renderer can claim an outstanding read. A link,
@@ -131,6 +150,17 @@ public final class MainActivity extends Activity {
                         if (!header.getKey().equalsIgnoreCase("X-Work-System-Transfer")) continue;
                         WebResourceResponse response = workspace.openTransfer(header.getValue());
                         if (response != null) return response;
+                    }
+                }
+                if (request.getMethod().equals("GET") && !request.isForMainFrame()) {
+                    String model = RoomAssets.path(SITE, uri.toString());
+                    if (model != null) {
+                        try {
+                            return new WebResourceResponse("application/octet-stream", null, getAssets().open(model));
+                        } catch (java.io.IOException unavailable) {
+                            return new WebResourceResponse("text/plain", "UTF-8", 404, "Missing model",
+                                    Collections.emptyMap(), new ByteArrayInputStream(new byte[0]));
+                        }
                     }
                 }
                 if (request.getMethod().equals("GET") && uri.toString().startsWith(SITE + "/assets/")) {
@@ -185,6 +215,7 @@ public final class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(code, permissions, results);
+        if (code == RoomTranscription.REQUEST && room != null) room.permissionResult(results);
         if (code == AndroidPush.REQUEST && workspace != null) workspace.push.permissionResult();
     }
 
@@ -478,6 +509,7 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         foreground = true;
+        if (room != null) room.resumed();
         if (workspace != null) {
             workspace.push.resumed = true;
             workspace.push.controller.checkAccess();
@@ -488,6 +520,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         foreground=false;
+        if (room != null) room.paused();
         if (workspace != null) {
             workspace.push.resumed = false;
             workspace.pause();
@@ -495,7 +528,12 @@ public final class MainActivity extends Activity {
         send(WorkspaceClient.object("event","pause"));
         super.onPause();
     }
+    @Override protected void onStop() {
+        if (room != null) room.background();
+        super.onStop();
+    }
     @Override protected void onDestroy() {
+        if (room != null) room.reset();
         bridge=null;
         if (picker != null) picker.clear();
         if (workspace!=null) workspace.close();

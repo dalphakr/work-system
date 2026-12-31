@@ -1,5 +1,9 @@
 import { user } from "@work-system/db/schema/account";
-import { channels, threads } from "@work-system/db/schema/conversations";
+import {
+  channels,
+  threads,
+  transcriptTurns,
+} from "@work-system/db/schema/conversations";
 import { dataOnlyPulls } from "@work-system/db/schema/data-pulls";
 import {
   projectIssues,
@@ -37,6 +41,10 @@ import type { CommandContext } from "../../registry.ts";
 import { visiblePost } from "../conversations/access.ts";
 import { cloudAgentAuthors } from "../conversations/cloud-agent-access.ts";
 import { channelLocationTarget } from "../conversations/location.ts";
+import {
+  transcriptionReceipt,
+  transcriptionViews,
+} from "../conversations/transcript-views.ts";
 import { rowAnchorViews } from "../structured-data/table-comments.ts";
 import {
   cappedCount,
@@ -141,6 +149,7 @@ export async function findThreads(
       .from(threads)
       .innerJoin(channels, eq(channels.id, threads.channelId))
       .leftJoin(user, eq(user.id, threads.authorId))
+      .leftJoin(transcriptTurns, eq(transcriptTurns.threadId, threads.id))
       .leftJoin(projects, eq(projects.id, channels.projectId))
       .leftJoin(projectIssues, eq(projectIssues.threadId, threads.id))
       .leftJoin(projectPulls, eq(projectPulls.threadId, threads.id))
@@ -162,7 +171,17 @@ export async function findThreads(
           visiblePost(ctx.actor.memberId),
           isNull(threads.deletedAt),
           ne(threads.type, "activity"),
-          author ? eq(threads.authorId, author) : undefined,
+          // Match a spoken line only to its explicitly linked speaker.
+          // The post owner and the original receipt stay with the recorder.
+          author
+            ? or(
+                and(
+                  isNull(transcriptTurns.threadId),
+                  eq(threads.authorId, author),
+                ),
+                eq(transcriptTurns.memberId, author),
+              )
+            : undefined,
           type === "top_level" ? isNull(threads.parentThreadId) : undefined,
           type === "issue" ? isNotNull(projectIssues.threadId) : undefined,
           type === "pr" ? eq(threads.type, "pr") : undefined,
@@ -313,6 +332,11 @@ export async function findThreads(
     ctx,
     page.map((result) => ({ id: result.id, channelId: result.channelId })),
   );
+  const transcripts = await transcriptionViews(
+    ctx,
+    page.map((row) => row.id),
+    "search",
+  );
   const descriptions = new Map<string, Promise<string>>();
   const targets = new Map<string, ReturnType<typeof channelLocationTarget>>();
   const results: Output["results"] = [];
@@ -347,8 +371,19 @@ export async function findThreads(
     access?.record(result.id, result.rawBody);
     if (result.rawParentBody !== null)
       access?.record(result.parentId, result.rawParentBody);
+    const preview = excerpt(
+      displayBody,
+      [result.issueId, result.issueTitle, result.pullTitle],
+      query,
+    );
+    const transcription = transcripts.get(result.id);
+    // A tag or a private conversation label stripped from the preview must
+    // not reappear through the transcript metadata of the search hit.
+    if (transcription?.turn)
+      transcription.turn.text = preview.snippet || transcriptionReceipt;
     results.push({
       id: result.id,
+      ...(transcription && { transcription }),
       authorId: result.authorId,
       githubAuthor: result.authorId ? null : result.githubAuthor,
       authorName: result.authorName,
@@ -391,11 +426,7 @@ export async function findThreads(
                 result.pullState === "files_merged" ? "open" : result.pullState,
             }
           : null,
-      ...excerpt(
-        displayBody,
-        [result.issueId, result.issueTitle, result.pullTitle],
-        query,
-      ),
+      ...preview,
     });
   }
   return {

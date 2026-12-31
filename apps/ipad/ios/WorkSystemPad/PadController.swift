@@ -24,6 +24,7 @@ import WebKit
 
 @MainActor final class PadController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private(set) var session: PadSession?
+    private let room = RoomTranscription(device: AppleRoomDevice())
     private(set) var browser: WKWebView?
     private(set) var port: UInt16 = 0
     private var listener: PadLoopback?
@@ -154,6 +155,11 @@ import WebKit
         config.allowsInlineMediaPlayback = true
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         let scripts = config.userContentController
+        await current.observeRecordingSession { [weak self, weak current] in
+            guard let self, let current, self.session === current else { return }
+            self.room.closeSession()
+        }
+        room.install(in: scripts)
         let receiver = PadReceiver()
         receiver.owner = self
         scripts.addScriptMessageHandler(receiver, contentWorld:.page, name:"tablet")
@@ -185,6 +191,10 @@ import WebKit
         web.translatesAutoresizingMaskIntoConstraints = false
         browser?.removeFromSuperview()
         browser = web
+        room.attach(web, trusted: { [weak self] url in
+            guard let url else { return false }
+            return self?.allows(url) == true && PadSession.clientPath(url.path)
+        }, session: { [weak current] in await current?.recordingOwner() })
         view.insertSubview(web, at:0)
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
@@ -214,6 +224,17 @@ import WebKit
         guard let url else { return false }
         return url.scheme == "http" && url.host == "127.0.0.1" && url.port == Int(port)
             && url.user == nil && url.password == nil && port != 0
+    }
+
+    // Native capture owns microphone permission. Web content, including
+    // embedded readers, cannot acquire a separate media stream.
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        .deny
+    }
+
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if browser === webView { room.reset() }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -281,6 +302,7 @@ import WebKit
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === browser else { return }
+        room.reset()
         TabletNotices.shared.detach(self)
         showOpening()
         recoveryNeeded = true
@@ -318,11 +340,13 @@ import WebKit
     }
 
     func pause() {
+        room.background()
         active = false
         Task { await session?.pauseEvents(notify:true) }
     }
 
     func resume() {
+        room.foreground()
         active = true
         guard let browser else { return }
         if recoveryNeeded || (browser.url == nil && !browser.isLoading) {
@@ -347,6 +371,7 @@ import WebKit
     }
 
     func disconnect() {
+        room.reset()
         TabletNotices.shared.detach(self)
         endOpening()
         launchRequest = nil
@@ -357,6 +382,7 @@ import WebKit
         listener = nil
         let current = session
         Task { await current?.stop() }
+        browser?.configuration.userContentController.removeScriptMessageHandler(forName:"roomCapture")
         browser?.configuration.userContentController.removeScriptMessageHandler(forName:"tablet", contentWorld:.page)
         browser?.removeFromSuperview()
         browser = nil
@@ -439,5 +465,13 @@ extension PadController: SFSafariViewControllerDelegate {
                 "window.dispatchEvent(new CustomEvent('work-system:ipad-github-close',{detail:attempt}))",
                 arguments:["attempt":id],in:nil,contentWorld:.page)
         }
+    }
+}
+
+private extension PadSession {
+    func recordingOwner() -> RoomOwner? {
+        guard !authTransition, let row = active, row.signedIn, let account = row.account else { return nil }
+        return RoomOwner(registration: row.id.uuidString + "/" + row.localScope,
+                         workspaceId: account.workspaceId, memberId: account.memberId)
     }
 }

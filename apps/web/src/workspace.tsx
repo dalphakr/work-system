@@ -83,6 +83,7 @@ import type {
 import { AccountSettingsSection, isAccountSection } from "./features/account";
 import type { ShellStorage } from "./features/account/shell-storage";
 import { key as conversationKey } from "./features/conversations/data";
+import { CaptureOwner } from "./features/conversations/transcription/owner";
 import {
   confirmQuitWithRunningAgents,
   signOutOfWorkspace,
@@ -144,11 +145,13 @@ import {
   openSidebar,
   otherFloatingFrames,
   otherMainFrames,
+  paneRatio,
   pinPreview,
   placeFrame,
   placeInDrawer,
   placeInFloatingList,
   reopen,
+  resizePanes,
   restore,
   selectApp,
   separate,
@@ -1659,7 +1662,7 @@ export function Workspace({
               }
               key={id}
               index={tab.panes.indexOf(id)}
-              ratio={tab.ratio}
+              ratio={paneRatio(state)}
               split={tab.panes.length === 2 && !tablet?.singlePane}
               frameId={id}
               displacesDrawer={tab.panes.some(
@@ -1670,7 +1673,7 @@ export function Workspace({
               target={drag.preview?.target}
               onResize={(ratio) =>
                 edit((s) => {
-                  activeTab(s).ratio = ratio;
+                  resizePanes(s, ratio);
                 })
               }
             >
@@ -1848,6 +1851,33 @@ export function Workspace({
           </Button>
         </Alert>
       )}
+      <CaptureOwner
+        onError={(message) =>
+          mergeNotices.add({ type: "error", title: message })
+        }
+        session={session}
+        command={callCommand}
+        visible={(id) =>
+          [state.focus, ...tab.panes].some((frameId) => {
+            const target = state.frames[frameId];
+            return (
+              target &&
+              current(target).kind === "channel" &&
+              current(target).id === id
+            );
+          })
+        }
+        onOpen={(id) =>
+          edit((s) =>
+            navigate(
+              s,
+              s.focus,
+              { kind: "channel", id },
+              { target: "current" },
+            ),
+          )
+        }
+      />
       <FrameHosts.Provider value={hosts}>
         {/* Sidebar actions share the workspace toaster. FrameNotices overrides it in each tab. */}
         <FrameToast.Provider value={mergeNotices}>{shell}</FrameToast.Provider>

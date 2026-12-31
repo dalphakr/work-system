@@ -4,6 +4,7 @@ import {
   threadFollows,
   threads,
   threadTeamMentions,
+  transcriptTurns,
 } from "@work-system/db/schema/conversations";
 import {
   projectIssues,
@@ -12,6 +13,7 @@ import {
   repositoryGrants,
 } from "@work-system/db/schema/projects";
 import { isDataChannel } from "@work-system/protocol/data-channels";
+import type { TranscriptionSpeaker } from "@work-system/protocol/transcriptions";
 import {
   and,
   count,
@@ -41,6 +43,7 @@ import { cloudAgentAuthors } from "./cloud-agent-access.ts";
 import { readableFileMentions } from "./file-mention-records.ts";
 import { threadReactionGroups } from "./reactions.ts";
 import type { InboxFilter } from "./scope.ts";
+import { recordingSpeakers, transcriptionViews } from "./transcript-views.ts";
 
 export async function threadViews(
   ctx: CommandContext,
@@ -81,7 +84,15 @@ export async function threadViews(
   const repliers = ctx.db
     .select({
       parentId: threads.parentThreadId,
-      authorId: threads.authorId,
+      // A guest has no account. Group by local speaker ID, never by name.
+      authorId: sql<string | null>`case when ${transcriptTurns.threadId} is null
+        then ${threads.authorId} else ${transcriptTurns.memberId} end`.as(
+        "reply_author_id",
+      ),
+      speaker:
+        sql<TranscriptionSpeaker | null>`case when ${transcriptTurns.speakerId} is not null then
+        jsonb_strip_nulls(jsonb_build_object('id', ${transcriptTurns.speakerId}, 'name', ${transcriptTurns.speakerName}, 'memberId', ${transcriptTurns.memberId}))
+        end`.as("reply_speaker"),
       cloudAgentId: threads.authorCloudAgentId,
       githubAuthor: sql<Thread["githubAuthor"]>`(array_agg(
         ${threads.githubAuthor} order by coalesce(${threads.publishedAt}, ${threads.createdAt}) desc, ${threads.id} desc
@@ -97,6 +108,7 @@ export async function threadViews(
       total: count().as("reply_total"),
     })
     .from(threads)
+    .leftJoin(transcriptTurns, eq(transcriptTurns.threadId, threads.id))
     .where(
       and(
         inArray(threads.parentThreadId, ids),
@@ -110,6 +122,10 @@ export async function threadViews(
     .groupBy(
       threads.parentThreadId,
       threads.authorId,
+      transcriptTurns.speakerId,
+      transcriptTurns.memberId,
+      transcriptTurns.speakerName,
+      sql`(${transcriptTurns.threadId} is null)`,
       threads.authorCloudAgentId,
       sql`${threads.githubAuthor}->>'id'`,
     )
@@ -118,6 +134,7 @@ export async function threadViews(
     .select({
       parentId: repliers.parentId,
       authorId: repliers.authorId,
+      speaker: repliers.speaker,
       cloudAgentId: repliers.cloudAgentId,
       githubAuthor: repliers.githubAuthor,
       alias: repliers.alias,
@@ -135,6 +152,7 @@ export async function threadViews(
     cloudAgentId: Thread["authorCloudAgentId"];
     githubAuthor: Thread["githubAuthor"];
     alias: string | null;
+    speaker: TranscriptionSpeaker | null;
   };
   const replies = await ctx.db
     .select({
@@ -145,10 +163,10 @@ export async function threadViews(
         order by ${ranked.latest} desc, ${ranked.authorId})
         filter (where ${ranked.authorId} is not null and ${ranked.memberRank} = 1))[1:3])`,
       authors: sql<ReplyAuthor[]>`array_to_json((array_agg(json_build_object(
-        'authorId', ${ranked.authorId}, 'cloudAgentId', ${ranked.cloudAgentId},
+        'authorId', ${ranked.authorId}, 'speaker', ${ranked.speaker}, 'cloudAgentId', ${ranked.cloudAgentId},
         'githubAuthor', ${ranked.githubAuthor}, 'alias', ${ranked.alias}
       ) order by ${ranked.latest} desc, ${ranked.authorId}, ${ranked.cloudAgentId},
-        ${ranked.githubAuthor}) filter (where ${ranked.authorId} is not null
+        ${ranked.githubAuthor}, ${ranked.speaker}) filter (where ${ranked.authorId} is not null or ${ranked.speaker} is not null
           or ${ranked.githubAuthor} is not null))[1:3])`,
     })
     .from(ranked)
@@ -268,6 +286,18 @@ export async function threadViews(
       (authors ?? []).map(({ cloudAgentId }) => cloudAgentId),
     ),
   ]);
+  const transcripts = await transcriptionViews(ctx, [
+    ...visibleRows.map((post) => post.id),
+    ...originals.flatMap(({ post }) =>
+      locations.has(post.channelId) && !post.deletedAt ? [post.id] : [],
+    ),
+  ]);
+  const faces = await recordingSpeakers(
+    ctx,
+    visibleRows.flatMap(({ id, parentThreadId }) =>
+      !parentThreadId && transcripts.get(id)?.status === "ready" ? [id] : [],
+    ),
+  );
   const results = [];
   for (const row of rows) {
     const originalRecord =
@@ -295,6 +325,8 @@ export async function threadViews(
     const designation = issueByThread.get(row.id);
     const times = postTimes(row);
     const replyActivity = replyByThread.get(row.id);
+    const voices = faces.get(row.id);
+    const authors = replyActivity?.authors ?? [];
     const selected = mentions.get(row.id);
     const teams = row.deletedAt
       ? []
@@ -315,6 +347,7 @@ export async function threadViews(
       ...(teams.length > 0 && { teamMentions: teams }),
       isIssue: !!designation?.issueId,
       canCreateIssue:
+        !transcripts.has(row.id) &&
         !!designation?.member &&
         designation.access === "granted" &&
         !designation.issueId &&
@@ -331,6 +364,7 @@ export async function threadViews(
       savedState,
       isFollowing: follows.some((f) => f.threadId === closest && f.following),
       ...row,
+      transcription: transcripts.get(row.id),
       ...(access?.hidden(row.parentThreadId) && { parentThreadId: null }),
       ...(access?.hidden(row.rootId) && { rootId: row.id }),
       ...cloudAgentAuthor(row.authorCloudAgentId, row.authorAgent),
@@ -349,6 +383,7 @@ export async function threadViews(
         source && !source.deletedAt
           ? {
               id: source.id,
+              transcription: transcripts.get(source.id),
               channelId: source.channelId,
               body: source.body,
               location,
@@ -367,20 +402,32 @@ export async function threadViews(
         lastReplyAt: replyActivity?.latest ?? null,
       }),
       replyAuthorIds: replyActivity?.authorIds ?? [],
-      replyAuthors: (replyActivity?.authors ?? []).map(
-        ({ authorId, cloudAgentId, githubAuthor, alias }) => ({
-          authorId,
-          githubAuthor,
-          ...cloudAgentAuthor(cloudAgentId, alias),
-        }),
-      ),
+      replyAuthors: [
+        ...(voices ?? []).map((speaker) => ({
+          authorId: speaker.memberId ?? null,
+          speaker,
+          githubAuthor: null,
+          authorAgent: null,
+          authorCloudAgent: null,
+        })),
+        ...authors
+          .filter((a) => !voices || !a.speaker)
+          .map(({ authorId, cloudAgentId, githubAuthor, alias, speaker }) => ({
+            authorId,
+            ...(speaker && { speaker }),
+            githubAuthor,
+            ...cloudAgentAuthor(cloudAgentId, alias),
+          })),
+      ],
       shareCount: shares.find((r) => r.id === row.id)?.total ?? 0,
       reactions: reactions(row.id),
     });
   }
   const states = await bodyAttachmentStates(ctx, [
-    ...visibleRows,
-    ...results.flatMap((row) => (row.source ? [row.source] : [])),
+    ...visibleRows.filter((row) => !transcripts.has(row.id)),
+    ...results.flatMap((row) =>
+      row.source && !row.source.transcription ? [row.source] : [],
+    ),
   ]);
   return results.map((row) => ({
     ...row,
