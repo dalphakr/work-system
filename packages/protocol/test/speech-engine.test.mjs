@@ -124,7 +124,17 @@ test("speaker profiles bridge clips but are cleared between meetings", async () 
     rows.flat().map((t) => t.speaker),
     ["s1", "s2", "s1"],
   );
+  // A final pass starts at speaker 1 even if the same voice had another
+  // number during live recognition. Reset waits for the last pending clip.
+  const last = first.recognize("mic", tone(800), 6000, false);
+  await first.resetForFinal();
+  assert.equal((await last)[0].speaker, "s2");
+  assert.equal(
+    (await first.recognize("mic", tone(800), 0, true))[0].speaker,
+    "s1",
+  );
   first.dispose();
+  await assert.rejects(first.resetForFinal(), { name: "AbortError" });
   const next = await prepareSpeech(options);
   assert.equal(
     (await next.recognize("mic", tone(800), 0, true))[0].speaker,

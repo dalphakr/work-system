@@ -50,7 +50,8 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
     { meta: string; chunks: Record<string, unknown>[] }
   >();
   const calls: string[] = [];
-  let finalPasses = 0,
+  let preparations = 0,
+    finalPasses = 0,
     stops = 0,
     starts = 0,
     connected = true;
@@ -59,7 +60,9 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
   let id = "";
   const host = {
     async prepareSpeech() {
-      return true;
+      preparations++;
+      // A new worker would have to contact the web host to load its code.
+      return connected;
     },
     async recognize(input: { final: boolean }) {
       if (input.final) finalPasses++;
@@ -195,6 +198,7 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
   assert.equal(calls.includes("transcription.create"), false);
 
   await start();
+  const preparedAtStop = preparations;
   connected = false;
   await client.stop();
   await settle(() => finalPasses === 1);
@@ -205,6 +209,7 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
   connected = true;
   await client.retry();
   assert.equal(finalPasses, 1);
+  assert.equal(preparations, preparedAtStop);
   assert.equal(vault.size, 0);
   assert.equal(calls.filter((c) => c === "transcription.complete").length, 1);
   assert.ok(

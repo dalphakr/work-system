@@ -25,6 +25,7 @@ export interface NativeSpeech {
 }
 
 export interface SpeechEngine {
+  resetForFinal(): Promise<void>;
   recognize(
     track: "mic" | "app",
     pcm: Int16Array,
@@ -190,6 +191,17 @@ export async function prepareSpeech(options: {
   // keep their input order without ever summing the waveforms.
   let tail = Promise.resolve();
   return {
+    async resetForFinal() {
+      // Finish any in-flight inference before clearing the per-pass profiles.
+      // Keep the already verified decoder for this recording only. Starting
+      // another module worker at Stop would require connectivity in a browser.
+      await tail;
+      check();
+      voices.clear();
+      echoes?.clear();
+      if (processor) await processor.run({ reset: true });
+      check();
+    },
     recognize(track, pcm, startMs, final) {
       const job = tail.then(() => recognize(track, pcm, startMs, final));
       tail = job.then(

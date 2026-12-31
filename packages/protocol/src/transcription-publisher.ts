@@ -1,3 +1,4 @@
+import type { SpeechEngine } from "./speech-engine.ts";
 import type { TranscriptionOptions } from "./transcription-client.ts";
 import { recognizeMeeting } from "./transcription-processing.ts";
 import {
@@ -147,16 +148,16 @@ export class DevicePublisher {
       throw new Error(localOnly);
     return this.publish(row, true);
   }
-  async publish(row: LocalMeeting, manual = false) {
+  async publish(row: LocalMeeting, manual = false, prepared?: SpeechEngine) {
     if (this.disposed) return;
     if (this.inFlight.has(row.id)) return this.inFlight.get(row.id);
-    const task = this.open(row, manual).finally(() =>
+    const task = this.open(row, manual, prepared).finally(() =>
       this.inFlight.delete(row.id),
     );
     this.inFlight.set(row.id, task);
     return task;
   }
-  private async offline(row: LocalMeeting) {
+  private async offline(row: LocalMeeting, prepared?: SpeechEngine) {
     if (this.disposed || this.waiting.has(row.id) || row.expires <= Date.now())
       return;
     // Offline recognition never needs a transport. Keep the local pending
@@ -167,6 +168,7 @@ export class DevicePublisher {
           row,
           this.abort.signal,
           async () => {},
+          prepared,
         );
         if (!this.disposed && result.turns.length)
           this.waiting.set(row.id, {
@@ -182,7 +184,11 @@ export class DevicePublisher {
     this.waiting.delete(row.id);
     return forgetMeeting(row.id, row.scope);
   }
-  private async open(row: LocalMeeting, manual = false) {
+  private async open(
+    row: LocalMeeting,
+    manual = false,
+    prepared?: SpeechEngine,
+  ) {
     const key = {
       ...identity(this.options),
       rootId: row.privateRootId ?? row.id,
@@ -230,7 +236,7 @@ export class DevicePublisher {
           : "This recording is still on your device. Try posting again.",
       );
       if (row.state === "pending") this.receipt(row, error);
-      if (offline) await this.offline(row);
+      if (offline) await this.offline(row, prepared);
       this.later();
       if (manual) throw error;
       return;
@@ -245,9 +251,9 @@ export class DevicePublisher {
     row.state = "processing";
     await saveMeeting(row);
     // Keep only one final decoder in memory. Other receipts remain interactive.
-    await this.enqueue(() => this.process(row));
+    await this.enqueue(() => this.process(row, prepared));
   }
-  private async process(row: LocalMeeting) {
+  private async process(row: LocalMeeting, prepared?: SpeechEngine) {
     if (this.disposed) return;
     const local = new AbortController();
     const cancel = () => local.abort();
@@ -298,7 +304,7 @@ export class DevicePublisher {
       if (previouslyRecognized) await organize();
       const result =
         previouslyRecognized?.result ??
-        (await recognizeMeeting(row, local.signal, organize));
+        (await recognizeMeeting(row, local.signal, organize, prepared));
       local.signal.throwIfAborted();
       if (!result.turns.length) throw new NoSpeech();
       const validated = transcriptionResult.parse(result);

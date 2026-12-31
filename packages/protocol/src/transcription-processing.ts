@@ -42,9 +42,14 @@ export async function recognizeMeeting(
   row: LocalMeeting,
   signal: AbortSignal,
   organizing: () => Promise<void>,
+  prepared?: SpeechEngine,
 ) {
-  const engine = await localEngine(row, signal);
+  const engine = prepared ?? (await localEngine(row, signal));
+  const cancel = () => engine.dispose();
+  if (prepared) signal.addEventListener("abort", cancel, { once: true });
   try {
+    signal.throwIfAborted();
+    if (prepared) await engine.resetForFinal();
     const turns: SpeechTurn[] = [];
     for (const track of meetingTracks(row)) {
       let from = 0;
@@ -67,6 +72,7 @@ export async function recognizeMeeting(
     await organizing();
     return await engine.organize(turns.sort((a, b) => a.startMs - b.startMs));
   } finally {
+    signal.removeEventListener("abort", cancel);
     engine.dispose();
   }
 }
@@ -101,10 +107,14 @@ export class LiveSpeech {
     private update: (rows: LiveTurn[]) => void,
     private interrupted: (reason: unknown) => void,
   ) {}
-  stop() {
+  takeForFinal(): SpeechEngine | undefined {
+    if (this.closed) return;
     this.closed = true;
-    this.engine.dispose();
     this.rows.clear();
+    return this.engine;
+  }
+  stop() {
+    this.takeForFinal()?.dispose();
   }
   tick() {
     if (this.closed || this.running || this.row.durationMs - this.cursor < 2200)

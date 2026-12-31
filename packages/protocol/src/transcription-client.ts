@@ -894,7 +894,10 @@ class Controller implements TranscriptionClient {
     const row = s.row;
     if (!row) return this.drop(s);
     this.set({ phase: "stopping", turns: [] });
-    s.live?.stop();
+    // The paired host may be waiting for confirmation indefinitely. It
+    // already has a local application bundle and can rebuild its decoder.
+    if (s.role === "host") s.live?.stop();
+    const prepared = s.live?.takeForFinal();
     await this.stopInput(s);
     await s.writes;
     if (s.closed || this.disposed) return;
@@ -939,9 +942,9 @@ class Controller implements TranscriptionClient {
       }
     }
     s.closed = true;
-    s.abort.abort();
     this.session = undefined;
     if (!row.durationMs) {
+      s.abort.abort();
       await forgetMeeting(row.id, row.scope);
       this.set({
         phase: "error",
@@ -952,10 +955,16 @@ class Controller implements TranscriptionClient {
     try {
       await endRecording(row);
     } catch (e) {
+      s.abort.abort();
       this.set({ phase: "error", error: safeDeviceError(e) });
       throw e;
     }
-    void this.publisher.publish(row).catch(() => {});
+    // The processing thread can appear before the queued decoder drains.
+    // An already-delivered receipt or lost access may skip recognition.
+    void this.publisher
+      .publish(row, false, prepared)
+      .finally(() => s.abort.abort())
+      .catch(() => {});
   }
   async retry(rootId?: string) {
     if (this.session?.role === "remote") return this.stop();

@@ -15,6 +15,7 @@ import { filterBank, Speakers } from "./speech-features.ts";
 
 export type Task =
   | { prepare: true; native: boolean }
+  | { reset: true }
   | { pcm: Int16Array; language: string; final: boolean; local: boolean };
 export type Analysis = { speech?: Phrase[]; spans: Span[] };
 
@@ -287,6 +288,10 @@ async function diarize(samples: Float32Array, local: boolean) {
 }
 
 async function analyze(task: Task): Promise<Analysis> {
+  if ("reset" in task) {
+    voices.clear();
+    return { spans: [] };
+  }
   if ("prepare" in task) {
     await prepare(task.native);
     return { spans: [] };
