@@ -79,9 +79,10 @@ export async function capture(
   input: DeviceInput,
   write: Sink,
   interrupted: Interrupted,
+  purpose: "transcription" | "attachment" = "transcription",
 ): Promise<Recorder> {
   const native = nativeRecorder();
-  if (!native) return webCapture(input, write, interrupted);
+  if (!native) return webCapture(input, write, interrupted, purpose);
   const id = crypto.randomUUID();
   let ended = false;
   function listen(event: Event) {
@@ -139,10 +140,29 @@ export async function capture(
   };
 }
 
+export function microphoneConstraints(
+  input: DeviceInput,
+  purpose: "transcription" | "attachment",
+): MediaTrackConstraints {
+  // Speech enhancement for a close microphone can erase the person across
+  // the table. Keep the browser's call echo cancellation for calls and clips.
+  const room = input.source === "room" && purpose === "transcription";
+  return {
+    channelCount: 1,
+    echoCancellation: !room,
+    ...(room && { noiseSuppression: false, autoGainControl: false }),
+    ...(input.microphoneId &&
+      input.microphoneId !== "default" && {
+        deviceId: { exact: input.microphoneId },
+      }),
+  };
+}
+
 async function webCapture(
   input: DeviceInput,
   write: Sink,
   interrupted: Interrupted,
+  purpose: "transcription" | "attachment",
 ): Promise<Recorder> {
   const devices = navigator.mediaDevices;
   if (!devices?.getUserMedia)
@@ -229,14 +249,7 @@ async function webCapture(
       for (const video of source.getVideoTracks()) video.stop();
     }
     const source = await devices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        ...(input.microphoneId &&
-          input.microphoneId !== "default" && {
-            deviceId: { exact: input.microphoneId },
-          }),
-      },
+      audio: microphoneConstraints(input, purpose),
     });
     streams.push({ source, track: "mic" });
     watch(source, "mic");

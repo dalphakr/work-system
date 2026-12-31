@@ -1242,6 +1242,7 @@ class Controller implements TranscriptionClient {
         () => {
           void finish().catch(() => {});
         },
+        "attachment",
       );
       if (ended) await recorder.stop();
       return { finish, cancel };

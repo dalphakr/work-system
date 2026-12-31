@@ -7,6 +7,7 @@ import {
   type TranscriptionOptions,
   transcriptionClient,
 } from "@work-system/protocol/transcription-client";
+import { microphoneConstraints } from "@work-system/protocol/transcription-media";
 import { storageScope } from "@work-system/protocol/transcription-publisher";
 import { transcriptionCommands } from "@work-system/protocol/transcriptions";
 
@@ -455,4 +456,27 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   assert.equal(posts[2]?.source, "call");
   assert.equal(posts[2]?.isPrivate, true);
   assert.equal(stored, "");
+});
+
+test("room speech preserves far-field audio without changing the meeting or voice clip capture path", () => {
+  const mic = { source: "room" as const, microphoneId: "external" };
+  assert.deepEqual(microphoneConstraints(mic, "transcription"), {
+    channelCount: 1,
+    echoCancellation: false,
+    noiseSuppression: false,
+    autoGainControl: false,
+    deviceId: { exact: "external" },
+  });
+  assert.deepEqual(
+    microphoneConstraints({ ...mic, source: "call" }, "transcription"),
+    {
+      channelCount: 1,
+      echoCancellation: true,
+      deviceId: { exact: "external" },
+    },
+  );
+  assert.deepEqual(microphoneConstraints({ source: "room" }, "attachment"), {
+    channelCount: 1,
+    echoCancellation: true,
+  });
 });
