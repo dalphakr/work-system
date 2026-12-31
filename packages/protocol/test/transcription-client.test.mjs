@@ -576,6 +576,180 @@ for (const kind of ["workspace", "replacement adapter", "new registration"]) {
   });
 }
 
+test("a concurrent publisher yields the root and observes completion without disturbing the owner", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const f = await fixture(t, workspace);
+  const { reply, attempts } = meeting(f, 120);
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  f.controls.model = async (input) => {
+    if (organizerBatchStart(input.batch) === 40) {
+      entered.resolve();
+      await release.promise;
+    }
+    return reply(input);
+  };
+  const owner = f.publish();
+  await entered.promise;
+  let overlaps = 0;
+  const updates = [];
+  const other = new DevicePublisher(
+    {
+      ...f.options,
+      async command(def, input, signal) {
+        if (def === commands.organize) {
+          overlaps++;
+          throw Object.assign(new Error("Occupied"), {
+            code: "model_busy",
+            status: 409,
+          });
+        }
+        return f.options.command(def, input, signal);
+      },
+    },
+    () => {},
+    (row) => updates.push(row.id),
+  );
+  t.after(() => other.dispose());
+  try {
+    await other.publish({ ...f.row, state: "processing" }, false, f.engine);
+    const before = f.sent(commands.advance).length;
+    await other.retry(f.row.id);
+    t.mock.timers.tick(2000);
+    await setImmediate();
+    assert.equal(overlaps, 1);
+    assert.equal(f.sent(commands.advance).length, before);
+    assert.equal(
+      f.sent(commands.advance).some(({ status }) => status === "failed"),
+      false,
+    );
+    assert.equal(f.sent(commands.retry).length, 0);
+    assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "processing");
+    assert.deepEqual(attempts(), [0, 40]);
+  } finally {
+    release.resolve();
+  }
+  await owner;
+  const before = updates.length;
+  t.mock.timers.tick(5000);
+  await setImmediate();
+  assert.equal(updates.length, before + 1);
+  assert.deepEqual(attempts(), [0, 40, 80]);
+  assert.equal(f.sent(commands.complete).length, 1);
+  assert.equal(f.rows.size, 0);
+});
+
+test("busy observers use bounded receipt checks without heartbeats or automatic retries", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const f = await fixture(t, workspace);
+  f.controls.model = async () => {
+    throw Object.assign(new Error("Occupied"), {
+      code: "model_busy",
+      status: 409,
+    });
+  };
+  await f.publish();
+  f.controls.reopen = async () => {
+    throw new TypeError("Offline");
+  };
+  for (let i = 0; i < 10; i++) {
+    t.mock.timers.tick(180_000);
+    await setImmediate();
+  }
+  t.mock.timers.tick(3_600_000);
+  await setImmediate();
+  await f.publish();
+  assert.equal(f.sent(commands.create).length, 8);
+  assert.equal(f.calls.length, 1);
+  assert.deepEqual(
+    f.sent(commands.advance).map((r) => r.status),
+    ["separating", "organizing"],
+  );
+  assert.equal(f.sent(commands.retry).length, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "processing");
+  f.controls.reopen = async () => {};
+  f.controls.reset("ready");
+  await f.publisher.retry(f.row.id);
+  assert.equal(f.rows.size, 0);
+  assert.equal(f.calls.length, 1);
+});
+
+test("a pending personal grant cannot be invalidated by another client", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await fixture(t);
+  const { reply, attempts } = meeting(f);
+  f.controls.model = async (input) => {
+    if (organizerBatchStart(input.batch))
+      throw Object.assign(new Error("Another grant is pending"), {
+        code: "conflict",
+      });
+    return reply(input);
+  };
+  await f.publish();
+  f.controls.reset("failed");
+  t.mock.timers.tick(2000);
+  await setImmediate();
+  assert.deepEqual(attempts(), [0, 40]);
+  assert.equal(f.sent(commands.retry).length, 0);
+  assert.equal(
+    f.sent(commands.advance).some(({ status }) => status === "failed"),
+    false,
+  );
+  f.controls.model = reply;
+  await f.publisher.retry(f.row.id);
+  assert.equal(f.sent(commands.retry).length, 1);
+  assert.deepEqual(attempts(), [0, 40, 40]);
+  assert.equal(f.rows.size, 0);
+});
+
+test("a genuine model rejection with the same HTTP status still reports failure", async (t) => {
+  const f = await fixture(t, workspace);
+  f.controls.model = async () => {
+    throw Object.assign(new Error("Unavailable"), {
+      code: "model_unavailable",
+      status: 409,
+    });
+  };
+  await f.publish();
+  const failure = f.sent(commands.advance).at(-1);
+  assert.equal(failure.status, "failed");
+  assert.equal(failure.reason, "model");
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "failed");
+});
+
+test("a busy observer removes revoked work and stops checking", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await fixture(t);
+  f.controls.model = async () => {
+    throw Object.assign(new Error("Occupied"), { code: "model_busy" });
+  };
+  await f.publish();
+  f.controls.reopen = async () => {
+    throw Object.assign(new Error("Revoked"), { status: 403 });
+  };
+  t.mock.timers.tick(2000);
+  await setImmediate();
+  assert.equal(f.rows.size, 0);
+  assert.equal(f.sent(commands.create).length, 2);
+  t.mock.timers.tick(300_000);
+  await setImmediate();
+  assert.equal(f.sent(commands.create).length, 2);
+});
+
+test("disposing a busy observer cancels checks and leaves the job on the recorder", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = await fixture(t);
+  f.controls.model = async () => {
+    throw Object.assign(new Error("Occupied"), { code: "model_busy" });
+  };
+  await f.publish();
+  f.publisher.dispose();
+  t.mock.timers.tick(300_000);
+  await setImmediate();
+  assert.equal(f.sent(commands.create).length, 1);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "processing");
+});
+
 test("browser storage keeps model consent sealed and restores it only in the original scope", async (t) => {
   // Exercise the real Web Crypto and structured-clone paths with an in-memory
   // stand-in for the two metadata store operations used here.

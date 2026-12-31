@@ -83,6 +83,7 @@ type PersonalPrefix = {
   registrationId?: string;
   batches: AcceptedBatch[];
 };
+type OwnerWatch = { timer?: ReturnType<typeof setTimeout> };
 type Checkpoint = {
   until: number;
   binding: string;
@@ -90,7 +91,11 @@ type Checkpoint = {
   result?: TranscriptionResult;
   prefix?: PersonalPrefix;
   expiry: ReturnType<typeof setTimeout>;
+  ownerWatch?: OwnerWatch;
 };
+// Cover the five-minute device watchdog and its next one-minute sweep.
+// A contender never keeps the owner's progress timestamp alive.
+const ownerCheckDelays = [2, 5, 15, 30, 60, 120, 150];
 function checkpointBinding(row: LocalMeeting) {
   return JSON.stringify([
     row.scope,
@@ -244,6 +249,7 @@ export class DevicePublisher {
       throw new Error("The saved recording changed. Reopen this workspace.");
     }
     if (this.inFlight.has(row.id)) return this.inFlight.get(row.id);
+    if (cached?.ownerWatch && !manual) return;
     const task = this.open(job, manual, prepared).finally(() =>
       this.inFlight.delete(job.id),
     );
@@ -290,52 +296,97 @@ export class DevicePublisher {
     const checkpoint = this.waiting.get(id);
     if (!checkpoint) return;
     clearTimeout(checkpoint.expiry);
+    clearTimeout(checkpoint.ownerWatch?.timer);
     this.waiting.delete(id);
   }
   private async remove(row: LocalMeeting) {
     this.forgetCheckpoint(row.id);
     return forgetMeeting(row.id, row.scope);
   }
+  private readReceipt(row: LocalMeeting) {
+    // Create is idempotent for the original recording. Reopening it checks
+    // the current actor, channel, audience and model without a heartbeat.
+    return this.options.command(
+      commands.create,
+      {
+        ...identity(this.options),
+        rootId: row.privateRootId ?? row.id,
+        channelId: row.channelId,
+        model: row.model,
+        isPrivate: row.privateRootId ? true : row.isPrivate,
+        source: row.privateRootId ? "call" : row.source,
+        durationMs: row.durationMs,
+        recordedAt: row.recordedAt,
+        stopPermit: row.stopPermit,
+        ...(row.incomplete && { incomplete: true }),
+      },
+      AbortSignal.any([this.abort.signal, AbortSignal.timeout(8000)]),
+    );
+  }
+  private followOwner(row: LocalMeeting) {
+    const checkpoint = this.waiting.get(row.id);
+    if (!checkpoint || checkpoint.ownerWatch) return;
+    // Retain the passive state after the final poll. Only a confirmed
+    // failure and an explicit retry can take over from this owner.
+    const watch: OwnerWatch = {};
+    checkpoint.ownerWatch = watch;
+    const current = () =>
+      !this.disposed &&
+      checkpoint.ownerWatch === watch &&
+      this.waiting.get(row.id) === checkpoint &&
+      Date.now() < checkpoint.until &&
+      storageScope(this.options) === row.scope;
+    let next = 0;
+    const schedule = () => {
+      const seconds = ownerCheckDelays[next++];
+      if (seconds !== undefined)
+        watch.timer = setTimeout(() => void poll(), seconds * 1000);
+    };
+    const poll = async () => {
+      watch.timer = undefined;
+      if (!current()) return;
+      if (this.inFlight.has(row.id)) return schedule();
+      try {
+        const { status } = await this.readReceipt(row);
+        if (!current()) return;
+        if (status !== "ready" && status !== "failed") return schedule();
+        this.changed(row);
+        if (status === "ready") await this.remove(row);
+      } catch (error) {
+        if (!current()) return;
+        if (accessLost(error)) await this.remove(row).catch(() => {});
+        else if (networkFailure(error)) schedule();
+        else checkpoint.prefix = undefined;
+      }
+    };
+    schedule();
+  }
   private async open(
     row: LocalMeeting,
     manual = false,
     prepared?: SpeechEngine,
   ) {
-    const key = {
-      ...identity(this.options),
-      rootId: row.privateRootId ?? row.id,
-    };
+    const cached = this.waiting.get(row.id);
     let status: TranscriptionStatus;
     try {
-      const reply = await this.options.command(
-        commands.create,
-        {
-          ...key,
-          channelId: row.channelId,
-          model: row.model,
-          isPrivate: row.privateRootId ? true : row.isPrivate,
-          source: row.privateRootId ? "call" : row.source,
-          durationMs: row.durationMs,
-          recordedAt: row.recordedAt,
-          stopPermit: row.stopPermit,
-          ...(row.incomplete && { incomplete: true }),
-        },
-        AbortSignal.any([this.abort.signal, AbortSignal.timeout(8000)]),
-      );
+      const reply = await this.readReceipt(row);
       status = reply.status;
       if (this.disposed) return;
+      if (cached?.ownerWatch && status !== "failed" && status !== "ready")
+        return;
       // A live attempt cannot move backwards from organizing. An earlier
       // phase means another device already reset the failed attempt.
-      if (status !== "organizing") {
-        const cached = this.waiting.get(row.id);
-        if (cached) cached.result = undefined;
-      }
+      if (cached && status !== "organizing") cached.result = undefined;
       if (manual && status === "failed") {
         await this.options.command(
           commands.retry,
-          { rootId: key.rootId },
+          { rootId: row.privateRootId ?? row.id },
           this.abort.signal,
         );
+        if (cached) {
+          clearTimeout(cached.ownerWatch?.timer);
+          cached.ownerWatch = undefined;
+        }
         status = "receiving";
       }
     } catch (e) {
@@ -358,7 +409,7 @@ export class DevicePublisher {
       );
       if (row.state === "pending") this.receipt(row, error);
       if (offline) await this.offline(row, prepared);
-      this.later();
+      if (!cached?.ownerWatch) this.later();
       if (manual) throw error;
       return;
     }
@@ -369,8 +420,10 @@ export class DevicePublisher {
       row.state = "failed";
       return saveMeeting(row);
     }
-    row.state = "processing";
-    await saveMeeting(row);
+    if (row.state !== "processing") {
+      row.state = "processing";
+      await saveMeeting(row);
+    }
     await this.process(row, prepared);
   }
   private async invoke(
@@ -594,6 +647,15 @@ export class DevicePublisher {
       if (interrupted) {
         row.state = "failed";
         return saveMeeting(row);
+      }
+      // A competing model window or personal preflight owns this attempt.
+      // Reporting a failure here would invalidate its in-flight response.
+      if (
+        stage === "model" &&
+        ["model_busy", "conflict"].includes(errorCode(e))
+      ) {
+        this.followOwner(row);
+        return;
       }
       if (stage === "delivery" && networkFailure(e)) {
         this.later();
