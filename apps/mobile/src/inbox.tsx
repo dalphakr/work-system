@@ -102,7 +102,7 @@ import {
 import { SentFileLink } from "./sent-chips";
 import { sentPreview } from "./sent-files";
 import { tabOffset } from "./timeline-state";
-import { spokenTime } from "./transcription";
+import { processingRecording } from "./transcription";
 import { SpeakerFace } from "./transcription-dialog";
 import { TranscriptBadge } from "./transcription-status";
 import {
@@ -604,9 +604,7 @@ function FeedRow({
       post.githubAuthor?.login ||
       member?.name ||
       "Former member";
-  const time = post.transcription?.turn
-    ? spokenTime(post.transcription, post.transcription.turn.startMs)
-    : postDate(post.publishedAt ?? post.createdAt);
+  const time = postDate(post.publishedAt ?? post.createdAt);
   const threadId = post.id;
   const saved = useMemo(
     () =>
@@ -944,7 +942,7 @@ function FeedRow({
               <span className="nameline">
                 <b>{name}</b>
                 <time>{time}</time>
-                {post.transcription && <TranscriptBadge />}
+                {processingRecording(post) && <TranscriptBadge />}
                 {post.isPrivate && <PrivateBadge />}
               </span>
               {item}
@@ -2424,14 +2422,7 @@ export function Search({
                   >
                     <span className="where">
                       <span>{locationLabel(v.location)}</span>
-                      <time>
-                        {v.transcription?.turn
-                          ? spokenTime(
-                              v.transcription,
-                              v.transcription.turn.startMs,
-                            )
-                          : postDate(v.publishedAt ?? v.createdAt)}
-                      </time>
+                      <time>{postDate(v.publishedAt ?? v.createdAt)}</time>
                       {v.isPrivate && <PrivateBadge />}
                     </span>
                     <span className="who">
@@ -2451,7 +2442,7 @@ export function Search({
                         <Avatar size={24} name={author} url={person?.avatar} />
                       )}
                       <span>{author}</span>
-                      {v.transcription && <TranscriptBadge />}
+                      {processingRecording(v) && <TranscriptBadge />}
                     </span>
                     {v.parent && (
                       <span className="ctx">

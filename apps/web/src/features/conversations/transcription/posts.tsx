@@ -6,42 +6,21 @@ import type {
 } from "@work-system/protocol/transcriptions";
 import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
-import {
-  type ThreadSize,
-  ThreadStackAvatar,
-} from "@work-system/ui/patterns/thread/thread-parts";
+import type { ThreadSize } from "@work-system/ui/patterns/thread/thread-parts";
 import { ThreadRow } from "@work-system/ui/patterns/thread/thread-row";
-import {
-  duration,
-  timeRange,
-} from "@work-system/ui/patterns/transcription/format";
-import {
-  AudioLines,
-  CircleAlert,
-  FileText,
-  LoaderCircle,
-  RotateCw,
-} from "lucide-react";
+import { duration } from "@work-system/ui/patterns/transcription/format";
+import { AudioLines, CircleAlert, LoaderCircle, RotateCw } from "lucide-react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ScreenProps } from "../../../feature";
 import { postTimestamp } from "../../timestamps";
 import { key } from "../data";
-import { type PostMember, postAuthor } from "../post-author";
+import { postAuthor } from "../post-author";
 import { captureError, useCaptureClient, useCaptureState } from "./client";
-import { useMeetingReader } from "./reader";
+import { recordingRoot } from "./native";
 
 type Access = Pick<ScreenProps, "command" | "session">;
 export function inProgress(post?: TranscriptionPost) {
   return !!post && post.status !== "failed" && post.status !== "ready";
-}
-
-// The count opens a recording for reading. A zero-count Reply button
-// and actions on individual speech posts still request the editor.
-export function isRecordingCount(row: ConversationThread) {
-  return (
-    row.transcription?.rootId === row.id &&
-    (row.transcription.postCount ?? row.replyCount) > 0
-  );
 }
 
 export function TranscriptBadge() {
@@ -161,60 +140,16 @@ function Processing({
   );
 }
 
-export function Recording({
+export function RecordingProgress({
   p,
   row,
-  members,
 }: {
   p: Access;
   row: ConversationThread;
-  members?: readonly PostMember[];
 }) {
-  const reader = useMeetingReader();
   const meta = row.transcription;
-  if (!meta || row.deletedAt || meta.turn) return null;
-  if (meta.status !== "ready")
-    return <Processing key={meta.status} p={p} {...meta} />;
-  return (
-    <div className="@container relative">
-      <div className="flex min-h-[50px] items-center gap-2.5 rounded-[10px] border border-input py-2 pr-2 pl-3 text-sm">
-        <AudioLines className="size-4 shrink-0 text-muted-foreground" />
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">Recorded conversation</div>
-          <div className="text-xs text-muted-foreground">
-            {timeRange(meta.recordedAt, meta.durationMs)} · {meta.speakerCount}{" "}
-            {meta.speakerCount === 1 ? "speaker" : "speakers"}
-          </div>
-        </div>
-        <div className="flex -space-x-1 @max-[460px]:hidden">
-          {row.replyAuthors
-            ?.filter((a) => a.speaker)
-            .slice(0, 4)
-            .map((a) => (
-              <ThreadStackAvatar
-                key={a.speaker?.id}
-                person={postAuthor(a, members, p.session.member)}
-              />
-            ))}
-        </div>
-        {reader && (
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => reader.open(row, "original")}
-          >
-            <FileText />
-            Transcript
-          </Button>
-        )}
-      </div>
-      {meta.incomplete && (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Part of the conversation may be missing.
-        </p>
-      )}
-    </div>
-  );
+  if (!recordingRoot(row) || !meta || meta.status === "ready") return null;
+  return <Processing key={meta.status} p={p} {...meta} />;
 }
 
 type Receipt = {

@@ -159,8 +159,6 @@ export function RootPost({
         isGitHub={author.isGitHub}
         cloudAgent={author.cloudAgent}
         viaPlugin={author.viaPlugin}
-        timestampContent={author.timestampContent}
-        transcribed={author.transcribed}
         timestamp={timestamp}
         timestampTitle={timestampTitle}
         afterTimestamp={afterTimestamp}

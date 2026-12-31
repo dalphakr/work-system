@@ -5,6 +5,8 @@ import {
   notifications,
   threadReactions,
   threads,
+  transcriptPosts,
+  transcriptTopics,
 } from "@work-system/db/schema/conversations";
 import { dataOnlyPulls } from "@work-system/db/schema/data-pulls";
 import {
@@ -473,7 +475,16 @@ async function listPage(
     swaps && cursor
       ? sql`coalesce((select ${swaps.orderId} from ${swaps} where ${swaps.postId} = ${cursor.id}), ${cursor.id})`
       : cursor?.id;
-  const rowKey = sql`(${postedAt}, ${threads.createdAt}, ${orderId})`;
+  // Only recording roots can have human replies before their topics appear.
+  // The uncorrelated parent check runs once per query. Ordinary windows skip
+  // the topic lookup, and the cursor uses exactly the same key as the rows.
+  const afterTopics = (id: typeof threads.id | string) => sql<boolean>`case
+    when exists (select from ${transcriptPosts} where ${transcriptPosts.rootId} = ${parentId})
+    then not exists (select from ${transcriptTopics} where ${transcriptTopics.threadId} = ${id})
+    else true end`;
+  const replyOrder = parentId ? afterTopics(threads.id) : undefined;
+  const replyPrefix = replyOrder ? sql`${replyOrder},` : sql``;
+  const rowKey = sql`(${replyPrefix} ${postedAt}, ${threads.createdAt}, ${orderId})`;
   const bound = (side: TimelineSide) => {
     if (!side) return undefined;
     if (at)
@@ -488,7 +499,8 @@ async function listPage(
         : sql`${rowKey} >= ${anchor}`;
     }
     if (!cursor) return undefined;
-    const anchor = sql`(${cursor.publishedAt ?? cursor.createdAt}::timestamptz, ${cursor.createdAt}::timestamptz, ${cursorOrderId})`;
+    const prefix = replyOrder ? sql`${afterTopics(cursor.id)},` : sql``;
+    const anchor = sql`(${prefix} ${cursor.publishedAt ?? cursor.createdAt}::timestamptz, ${cursor.createdAt}::timestamptz, ${cursorOrderId})`;
     if (side === "before") return sql`${rowKey} < ${anchor}`;
     return side === "after"
       ? sql`${rowKey} > ${anchor}`
@@ -511,10 +523,13 @@ async function listPage(
       .$dynamic();
     if (children) query.leftJoin(children, eq(children.id, threads.channelId));
     if (swaps) query.leftJoin(swaps, eq(swaps.postId, threads.id));
-    const order =
-      side === "after" || side === "from"
-        ? [asc(postedAt), asc(threads.createdAt), asc(orderId)]
-        : [desc(postedAt), desc(threads.createdAt), desc(orderId)];
+    const direction = side === "after" || side === "from" ? asc : desc;
+    const order = [
+      ...(replyOrder ? [direction(replyOrder)] : []),
+      direction(postedAt),
+      direction(threads.createdAt),
+      direction(orderId),
+    ];
     const rows = await query
       .where(
         and(

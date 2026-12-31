@@ -37,7 +37,7 @@ import { notificationViews } from "./notification-views.ts";
 import { markThreadRead } from "./reply-reads.ts";
 import { accessibleChannels, type InboxFilter, scope } from "./scope.ts";
 import { postedAt } from "./threads.ts";
-import { notTranscriptTurn } from "./transcript-views.ts";
+import { notTranscriptReply } from "./transcript-views.ts";
 import { countsForUnread, unreadThreads } from "./unread.ts";
 
 const ok = { ok: true } as const;
@@ -132,7 +132,7 @@ async function sentScope(ctx: CommandContext, view: InboxFilter) {
     await scope(ctx, view),
     eq(threads.authorId, ctx.actor.memberId),
     isNull(threads.authorAgent),
-    notTranscriptTurn,
+    notTranscriptReply,
     // A cloud Agent's posts aren't its connector's sent posts (P-249).
     isNull(threads.authorCloudAgentId),
     ne(threads.type, "activity"),

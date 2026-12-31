@@ -11,6 +11,7 @@ import {
   liveVersions,
   requested,
 } from "./modules/agent-runs/context-sources.ts";
+import { allowedLinks } from "./modules/context/excerpt-links.ts";
 import { findThread, visibleChannel } from "./modules/conversations/access.ts";
 import type { CommandContext } from "./registry.ts";
 
@@ -42,9 +43,15 @@ async function hiddenLinks(
   const access = delegatedRead(ctx);
   const hidden = new Set<string>();
   if (!access) {
+    // Plugin previews must use the same range as their Markdown bodies.
+    // Check the page's distinct targets together, including shared posts.
+    const allowed =
+      ctx.pluginPosts && found.size
+        ? await allowedLinks(ctx, found.values())
+        : undefined;
     for (const [key, target] of found)
       if (
-        !(await visible(ctx, target)) ||
+        !(allowed ? allowed(target) : await visible(ctx, target)) ||
         (inScope && !(await inScope(target)))
       )
         hidden.add(key);

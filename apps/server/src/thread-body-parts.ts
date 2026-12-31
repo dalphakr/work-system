@@ -62,14 +62,33 @@ function pieces(body: string): Part[] {
   return result;
 }
 
+function bodyIndex(id: string, body: string) {
+  return {
+    threadId: id,
+    bodyHash: createHash("sha256").update(body).digest("hex"),
+    parts: pieces(body),
+  };
+}
+
+// Newly inserted posts cannot have an earlier index. Build their SQL link
+// masks in the same bounded batch as the native replies.
+export async function indexNewThreadBodies(
+  tx: Transaction,
+  posts: readonly { id: string; body: string }[],
+) {
+  const rows = posts
+    .filter(({ body }) => body.includes("["))
+    .map(({ id, body }) => bodyIndex(id, body));
+  if (rows.length) await tx.insert(threadBodyParts).values(rows);
+}
+
 export async function indexThreadBody(
   tx: Transaction,
   id: string,
   body: string,
 ) {
   if (!body.includes("[")) return;
-  const bodyHash = createHash("sha256").update(body).digest("hex");
-  const parts = pieces(body);
+  const { bodyHash, parts } = bodyIndex(id, body);
   await tx
     .insert(threadBodyParts)
     .values({ threadId: id, bodyHash, parts })

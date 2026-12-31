@@ -112,9 +112,6 @@ export function SharedThreadCard(props: SharedThreadCardProps) {
         <span className="truncate text-paragraph-small text-muted-foreground">
           {location}
         </span>
-        {author.transcribed && (
-          <span className="text-xs text-muted-foreground">Transcribed</span>
-        )}
         <ThreadTimestamp
           label={timestamp}
           exact={timestampTitle}

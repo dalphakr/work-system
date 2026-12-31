@@ -179,6 +179,15 @@ test("empty database runs all migrations and places product tables in work_syste
   assert.equal(rows[76].compat, "additive");
   assert.equal(rows[77].id, transcriptPostsId);
   assert.equal(rows[77].compat, "breaking");
+  assert.equal(
+    rows[77].checksum,
+    sha(
+      await readFile(
+        join(repoMigrationsDir, `${transcriptPostsId}.sql`),
+        "utf8",
+      ),
+    ),
+  );
   assert.equal(rows[58].id, privateTargetsId);
   assert.equal(rows[59].id, dataPullActivityId);
   assert.equal(rows[60].id, privateTitleId);
@@ -260,6 +269,15 @@ test("empty database runs all migrations and places product tables in work_syste
     )
   ).map((row) => row.table_name);
   assert.equal(internalTables.includes("ws_schema_version"), false);
+  assert.deepEqual(
+    internalTables.filter((name) => name.startsWith("transcript_")),
+    [
+      "transcript_corrections",
+      "transcript_posts",
+      "transcript_topics",
+      "transcript_turns",
+    ],
+  );
   assert.equal(
     internalTables.length,
     Object.keys(generateDrizzleJson(schema).tables).filter((t) =>

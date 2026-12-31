@@ -71,10 +71,10 @@ import {
 } from "./thread-preferences";
 import { useDisplayedThreadReactions } from "./thread-reactions";
 import { threadRowGutter } from "./thread-row-open";
+import { recordingRoot } from "./transcription/native";
 import {
   inProgress,
-  isRecordingCount,
-  Recording,
+  RecordingProgress,
   TranscriptBadge,
 } from "./transcription/posts";
 import { MeetingReader } from "./transcription/reader";
@@ -349,7 +349,7 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
             size={feedSize}
             summary={prSummary(post)}
             editor={
-              editing === post.id && !post.deletedAt ? (
+              editing === post.id && !post.deletedAt && !post.transcription ? (
                 <>
                   <InlineThreadEdit
                     {...p}
@@ -376,7 +376,7 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
             withAgent={agentBadge(post)}
             {...threadTimestamp(post, feedSize)}
             afterTimestamp={
-              !post.deletedAt &&
+              recordingRoot(post) &&
               inProgress(post.transcription) && <TranscriptBadge />
             }
             saved={!!savedState}
@@ -410,7 +410,7 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
                   unreadReplies={post.unread}
                   onAction={(action) => {
                     if (action === "reply") {
-                      if (!isRecordingCount(post)) requestReplyFocus(post.id);
+                      requestReplyFocus(post.id);
                       open();
                     } else if (action === "react") reactOrOpen(post, open);
                     else if (action === "share")
@@ -435,10 +435,8 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
               </ThreadBodyLink>
             }
             attachments={
-              post.transcription &&
-              !post.transcription.turn &&
-              !post.deletedAt ? (
-                <Recording p={p} row={post} members={people.data?.members} />
+              recordingRoot(post) && post.transcription?.status !== "ready" ? (
+                <RecordingProgress p={p} row={post} />
               ) : post.isIssue && !post.deletedAt ? (
                 <ProjectThreadIssue p={p} threadId={post.id} />
               ) : undefined

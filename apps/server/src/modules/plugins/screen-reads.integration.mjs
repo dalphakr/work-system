@@ -396,6 +396,160 @@ test("plugin screens read lists and records only inside their PB-07 range (07 PB
     room.id,
   );
 
+  await t.test(
+    "recording links and direct reply authors respect the active plugin view",
+    async () => {
+      async function record(isPrivate, topicTitle, body) {
+        const rootId = randomUUID();
+        const identity = {
+          rootId,
+          memberId: jinsu.id,
+          workspaceId: workspace.id,
+        };
+        await jinsu.run("transcription.create", {
+          ...identity,
+          channelId: room.id,
+          isPrivate,
+          source: "room",
+          durationMs: 1000,
+        });
+        await jinsu.run("transcription.complete", {
+          ...identity,
+          result: {
+            title: "Discussion",
+            turns: [
+              {
+                speaker: "s1",
+                topic: 0,
+                topicTitle,
+                text: "Original filler",
+                body,
+                startMs: 0,
+                endMs: 500,
+              },
+            ],
+          },
+        });
+        const {
+          turns: [turn],
+        } = await jinsu.run("transcription.get", { rootId });
+        return { rootId, ...turn };
+      }
+      const secret = await record(true, "RestrictedTopic", "RestrictedWords");
+      const { viewId: child } = await jinsu.openView({
+        entrypoint: "thread",
+        threadId: secret.id,
+      });
+      for (const threadId of [secret.rootId, secret.topicThreadId])
+        await assert.rejects(
+          jinsu.host(child, "thread.get", { threadId }),
+          missing,
+        );
+      await jinsu.run("later.save", { threadId: secret.id });
+      const narrow = [
+        (await jinsu.host(child, "thread.get", { threadId: secret.id })).thread,
+        (
+          await jinsu.host(child, "search.threads", {
+            query: "RestrictedWords",
+          })
+        ).results[0],
+        (await jinsu.host(child, "later.list")).find((r) => r.id === secret.id),
+      ];
+      for (const row of narrow) {
+        assert.equal(row.id, secret.id);
+        assert.equal(row.transcription, undefined);
+        for (const value of [
+          secret.rootId,
+          secret.topicThreadId,
+          secret.topicTitle,
+          secret.text,
+        ])
+          assert.equal(JSON.stringify(row).includes(value), false);
+      }
+      const label = `[RestrictedTopic](thread://${secret.topicThreadId})`;
+      const line = await record(false, label, "FindPublicWords");
+      const read = async (threadId) =>
+        (await jinsu.host(view, "thread.get", { threadId })).thread;
+      const normal = await jinsu.run("thread.create", {
+        channelId: room.id,
+        body: `Ordinary ${label} [Visible](thread://${shared.id})`,
+      });
+      const topic = await read(line.topicThreadId);
+      assert.equal(topic.body, "Private conversation");
+      assert.deepEqual(topic.replyAuthors[0].speaker, line.speaker);
+      assert.equal(
+        (await jinsu.run("thread.get", { threadId: line.topicThreadId })).thread
+          .body,
+        label,
+      );
+      assert.match(
+        (await read(normal.id)).body,
+        /Ordinary Private conversation \[Visible\]/,
+      );
+      const hit = (
+        await jinsu.host(view, "search.threads", { query: "FindPublicWords" })
+      ).results[0];
+      assert.equal(hit.parent.firstLine, "Private conversation");
+      assert.deepEqual(hit.transcription.turn.speaker, line.speaker);
+      await jinsu.run("later.save", { threadId: line.id });
+      const saved = (await jinsu.host(view, "later.list")).find(
+        (r) => r.id === line.id,
+      );
+      assert.equal(saved.parentFirstLine, "Private conversation");
+      const preview = await jinsu.run("plugin.resolveLinks", {
+        viewId: view,
+        targets: [{ kind: "thread", id: line.topicThreadId }],
+      });
+      assert.equal(preview.items[0].name, "Private conversation");
+      const sources = [];
+      for (const threadId of [normal.id, line.topicThreadId, line.id]) {
+        const share = await jinsu.run("thread.share", {
+          threadId,
+          channelId: room.id,
+          body: "Shared reference",
+        });
+        const { source } = await read(share.id);
+        assert.equal(source.id, threadId);
+        sources.push(source);
+      }
+      const payload = JSON.stringify([
+        hit,
+        saved,
+        await read(line.id),
+        ...sources,
+      ]);
+      assert.doesNotMatch(payload, /RestrictedTopic|Original filler/);
+      assert.equal(payload.includes(secret.topicThreadId), false);
+      for (const parentThreadId of [line.id, normal.id]) {
+        const reply = await jinsu.run("thread.create", {
+          parentThreadId,
+          body: "Personal note",
+          visibility: "private",
+        });
+        await assert.rejects(read(reply.id), missing);
+        const plain = (
+          await jinsu.run("thread.get", { threadId: parentThreadId })
+        ).thread;
+        assert.deepEqual(plain.replyAuthorIds, [jinsu.id]);
+        const hidden = await read(parentThreadId);
+        assert.equal(hidden.replyCount, 0);
+        assert.deepEqual(hidden.replyAuthors, []);
+        assert.deepEqual(hidden.replyAuthorIds, []);
+        await anna.run("thread.create", {
+          parentThreadId,
+          body: "Visible reply",
+        });
+        const visible = await read(parentThreadId);
+        assert.equal(visible.replyCount, 1);
+        assert.deepEqual(visible.replyAuthorIds, [anna.id]);
+        assert.deepEqual(
+          visible.replyAuthors.map((a) => a.authorId),
+          [anna.id],
+        );
+      }
+    },
+  );
+
   // A repair can replace the bytes without changing the release ID.
   const replacement = "<!doctype html><title>Repaired</title>";
   await db

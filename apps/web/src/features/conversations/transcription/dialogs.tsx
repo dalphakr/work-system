@@ -19,7 +19,6 @@ import {
   duration,
   offset,
   postCount,
-  spokenAt,
   unidentified,
   unknownSpeakerName,
 } from "@work-system/ui/patterns/transcription/format";
@@ -73,6 +72,8 @@ function highlighted(text: string, query: string) {
   );
 }
 
+export type OriginalPosition = { query: string; index: number };
+
 export function Original({
   transcript,
   started,
@@ -80,6 +81,9 @@ export function Original({
   recorder,
   members,
   initial,
+  position: previous,
+  jumping,
+  error,
   focusSearch,
   durationMs,
   incomplete,
@@ -87,19 +91,22 @@ export function Original({
   onJump,
 }: Details & {
   initial?: string;
+  position?: OriginalPosition;
+  jumping?: boolean;
+  error?: string;
   focusSearch?: boolean;
   durationMs: number;
   incomplete?: boolean;
-  onIdentify?: (turn: TranscriptTurn) => void;
+  onIdentify?: (turn: TranscriptTurn, position: OriginalPosition) => void;
   onJump: (turn: TranscriptTurn) => void;
 }) {
   const searchBox = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     if (focusSearch) searchBox.current?.focus({ preventScroll: true });
   }, [focusSearch]);
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(previous?.query ?? "");
   const [selected, setSelected] = useState(initial);
-  const [position, setPosition] = useState(0);
+  const [position, setPosition] = useState(previous?.index ?? 0);
   const selectedRow = useRef<HTMLLIElement>(null);
   const turns = useMemo(
     () => transcript.turns.slice().sort((a, b) => a.startMs - b.startMs),
@@ -214,12 +221,18 @@ export function Original({
         {turns.map((turn) => {
           const active = current === turn.id;
           const voice = turn.speaker;
+          const unknown = unidentified(voice);
+          const identify = () =>
+            onIdentify?.(turn, {
+              query: search,
+              index: matches.includes(turn) ? matches.indexOf(turn) : index,
+            });
           return (
             <li
               key={turn.id}
               ref={active ? selectedRow : null}
               className={cn(
-                "group/turn grid grid-cols-[52px_minmax(0,1fr)_auto] items-start gap-2 rounded-[10px] px-2 py-2.5 max-[460px]:grid-cols-[52px_minmax(0,1fr)]",
+                "grid grid-cols-[52px_minmax(0,1fr)] items-start gap-2 rounded-[10px] px-2 py-2.5",
                 active && "bg-muted",
               )}
             >
@@ -238,36 +251,72 @@ export function Original({
               </button>
               <div className="min-w-0">
                 <div className="flex min-h-6 flex-wrap items-center gap-1.5">
-                  <ThreadStackAvatar
-                    person={postAuthor(
-                      { authorId: null, speaker: voice },
-                      members,
-                    )}
-                  />
-                  <span
-                    className="min-w-0 truncate font-medium"
-                    title={voice.name}
-                  >
-                    {highlighted(voice.name, search.trim())}
+                  <span className="flex min-w-0 max-w-full items-center gap-1.5">
+                    <ThreadStackAvatar
+                      className={
+                        active
+                          ? "[&_[data-slot=avatar-fallback]]:bg-background"
+                          : undefined
+                      }
+                      person={postAuthor(
+                        { authorId: null, speaker: voice },
+                        members,
+                      )}
+                    />
+                    <span
+                      className="min-w-0 truncate font-medium"
+                      title={voice.name}
+                    >
+                      {highlighted(voice.name, search.trim())}
+                    </span>
                   </span>
-                  {!voice.memberId && !unidentified(voice) && (
-                    <Badge variant="secondary">Guest</Badge>
+                  {!voice.memberId && !unknown && (
+                    <Badge
+                      variant="secondary"
+                      className={active ? "bg-background" : undefined}
+                    >
+                      Guest
+                    </Badge>
                   )}
-                  <span className="truncate text-xs text-muted-foreground">
+                  <span className="wrap-anywhere text-xs text-muted-foreground">
                     {turn.topicTitle ?? `Topic ${topics.get(turn.topic)}`}
                   </span>
-                  {onIdentify &&
-                    !voice.memberId &&
-                    unknownSpeakerName(voice.name) && (
+                  {onIdentify && unknown && (
+                    <Button
+                      size="xs"
+                      variant="outline"
+                      className="relative min-h-6! before:absolute before:inset-x-0 before:-inset-y-2.5"
+                      disabled={jumping}
+                      onClick={identify}
+                    >
+                      Identify
+                    </Button>
+                  )}
+                  {active && (
+                    <span className="ml-auto flex items-center gap-0.5">
+                      {onIdentify && !unknown && (
+                        <Button
+                          className="relative min-h-6! before:absolute before:inset-x-0 before:-inset-y-2.5"
+                          variant="ghost"
+                          size="xs"
+                          onClick={identify}
+                          disabled={jumping}
+                        >
+                          Change speaker
+                        </Button>
+                      )}
                       <Button
-                        size="xs"
-                        variant="outline"
                         className="relative min-h-6! before:absolute before:inset-x-0 before:-inset-y-2.5"
-                        onClick={() => onIdentify(turn)}
+                        variant="ghost"
+                        size="xs"
+                        disabled={jumping}
+                        onClick={() => onJump(turn)}
                       >
-                        Identify
+                        Go to post
+                        <CornerDownRight />
                       </Button>
-                    )}
+                    </span>
+                  )}
                 </div>
                 <div className="mt-0.5 wrap-anywhere whitespace-pre-wrap break-keep">
                   {highlighted(turn.text, search.trim())}
@@ -278,23 +327,15 @@ export function Original({
                   </p>
                 )}
               </div>
-              <Button
-                className={cn(
-                  "relative h-6 min-h-6! self-start before:absolute before:inset-x-0 before:-inset-y-2.5 max-[460px]:col-start-2 max-[460px]:justify-self-end",
-                  !active &&
-                    "pointer-fine:opacity-0 group-hover/turn:opacity-100 focus-visible:opacity-100",
-                )}
-                variant="ghost"
-                size="xs"
-                onClick={() => onJump(turn)}
-              >
-                Go to post
-                <CornerDownRight />
-              </Button>
             </li>
           );
         })}
       </ol>
+      {error && (
+        <p role="alert" className="px-4 pb-2 text-destructive">
+          {error}
+        </p>
+      )}
       <div className="flex shrink-0 items-start gap-2 border-t bg-muted/50 px-4 py-3 text-xs text-muted-foreground">
         <AudioLines className="mt-px size-3.5 shrink-0" />
         <span>
@@ -314,8 +355,7 @@ export type Correction = {
 };
 export function Identify({
   transcript,
-  started,
-  recorder,
+  back,
   members,
   viewer,
   turn,
@@ -325,6 +365,7 @@ export function Identify({
   error,
 }: Details & {
   viewer: string;
+  back?: boolean;
   turn: TranscriptTurn;
   onCancel: () => void;
   onSubmit: (value: Correction) => void;
@@ -340,12 +381,13 @@ export function Identify({
     ? [turn]
     : transcript.turns.filter((item) => item.speaker.id === speaker.id);
   const [scope, setScope] = useState<Correction["scope"]>(
-    turnOnly ? "turn" : unknown || same.length === 1 ? "speaker" : "turn",
+    !turnOnly && unknown && same.length > 1 ? "speaker" : "turn",
   );
   const affected = scope === "turn" ? [turn] : same;
   const [selection, setSelection] = useState("");
   const [guest, setGuest] = useState("");
   const guestField = useRef<HTMLInputElement>(null);
+  const unlink = selection === "unlink" && !unknown;
   const name =
     selection === "guest"
       ? guest.trim()
@@ -360,11 +402,13 @@ export function Identify({
       className="flex min-h-0 flex-col"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!name || saving) return;
+        if ((!name && !unlink) || saving) return;
         onSubmit(
-          selection === "guest"
-            ? { scope, name }
-            : { scope, memberId: selection },
+          unlink
+            ? { scope }
+            : selection === "guest"
+              ? { scope, name }
+              : { scope, memberId: selection },
         );
       }}
     >
@@ -390,6 +434,11 @@ export function Identify({
                 person={postAuthor({ authorId: null, speaker }, members)}
               />
               <b className="wrap-anywhere">{speaker.name}</b>
+              {!speaker.memberId && !unknown && (
+                <Badge variant="secondary" className="bg-background">
+                  Guest
+                </Badge>
+              )}
               <span className="text-muted-foreground">
                 {unknown
                   ? `${postCount(affected.length)} in this conversation`
@@ -399,7 +448,7 @@ export function Identify({
             {(unknown ? affected : [turn]).map((row) => (
               <div key={row.id} className="flex gap-2.5">
                 <span className="min-w-16 shrink-0 font-mono text-[13px] text-muted-foreground">
-                  {spokenAt(started, row.startMs)}
+                  {offset(row.startMs)}
                 </span>
                 <span className="wrap-anywhere">{row.text}</span>
               </div>
@@ -408,8 +457,8 @@ export function Identify({
           <p className="flex items-start gap-2 text-xs text-muted-foreground">
             <AudioLines className="mt-px size-3.5 shrink-0" />
             <span>
-              Posts stay marked as transcribed from {recorder}'s recording and
-              won't count as messages {name || "this person"} sent.
+              Only the name on the post changes. It won't count as a message{" "}
+              {name || "this person"} sent.
             </span>
           </p>
         </div>
@@ -487,6 +536,12 @@ export function Identify({
               </span>
               Someone outside the workspace
             </label>
+            {!unknown && (
+              <label htmlFor={`${entryId}-unlink`} className={person}>
+                <RadioGroupItem id={`${entryId}-unlink`} value="unlink" />
+                Unlink speaker
+              </label>
+            )}
           </RadioGroup>
           {selection === "guest" && (
             <Input
@@ -513,9 +568,9 @@ export function Identify({
           disabled={saving}
           onClick={onCancel}
         >
-          Cancel
+          {back ? "Back" : "Cancel"}
         </Button>
-        <Button type="submit" disabled={!name || saving}>
+        <Button type="submit" disabled={(!name && !unlink) || saving}>
           Apply to {postCount(scope === "speaker" ? same.length : 1)}
         </Button>
       </div>

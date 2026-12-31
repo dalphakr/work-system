@@ -9,6 +9,7 @@ import {
   threadReactions,
   threads,
   transcriptPosts,
+  transcriptTopics,
   transcriptTurns,
 } from "@work-system/db/schema/conversations";
 import { deletedAttachments } from "@work-system/db/schema/deleted-attachments";
@@ -29,7 +30,13 @@ async function withdrawTranscript(
   const ids = ctx.db
     .select({ id: transcriptTurns.threadId })
     .from(transcriptTurns)
-    .where(eq(transcriptTurns.rootId, rootId));
+    .where(eq(transcriptTurns.rootId, rootId))
+    .unionAll(
+      ctx.db
+        .select({ id: transcriptTopics.threadId })
+        .from(transcriptTopics)
+        .where(eq(transcriptTopics.rootId, rootId)),
+    );
   // Keep the native path intact for later human replies. Only the generated
   // rows are tombstoned. The original and correction history cascade together.
   await ctx.db

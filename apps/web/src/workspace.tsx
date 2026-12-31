@@ -145,13 +145,11 @@ import {
   openSidebar,
   otherFloatingFrames,
   otherMainFrames,
-  paneRatio,
   pinPreview,
   placeFrame,
   placeInDrawer,
   placeInFloatingList,
   reopen,
-  resizePanes,
   restore,
   selectApp,
   separate,
@@ -1662,7 +1660,7 @@ export function Workspace({
               }
               key={id}
               index={tab.panes.indexOf(id)}
-              ratio={paneRatio(state)}
+              ratio={tab.ratio}
               split={tab.panes.length === 2 && !tablet?.singlePane}
               frameId={id}
               displacesDrawer={tab.panes.some(
@@ -1673,7 +1671,7 @@ export function Workspace({
               target={drag.preview?.target}
               onResize={(ratio) =>
                 edit((s) => {
-                  resizePanes(s, ratio);
+                  activeTab(s).ratio = ratio;
                 })
               }
             >

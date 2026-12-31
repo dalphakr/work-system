@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { conversationThread } from "@work-system/protocol/conversations";
 import {
+  type TranscriptionPost,
   type TranscriptTurn,
   transcriptionCommands,
 } from "@work-system/protocol/transcriptions";
@@ -12,26 +13,38 @@ import {
   readableBranch,
   restrictDraft,
 } from "../src/private-threads.ts";
+import { replyPages } from "../src/reply-pages.ts";
 import {
   canTranscribe,
   duration,
   exchange,
   fitSpeech,
+  followupBoundary,
   inputLevel,
+  isRecordingRoot,
   offset,
-  recordingSpan,
+  processingRecording,
   recordingStart,
   restoreSpeaker,
-  spokenTime,
   topicLabel,
   topicNames,
   transcriptMatches,
+  turnLocation,
   unclearSpeech,
   unidentified,
   wallTime,
 } from "../src/transcription.ts";
 
 const speaker = { id: "unknown", name: "Speaker 1" };
+const ready: TranscriptionPost = {
+  rootId: "meeting",
+  source: "room",
+  status: "ready",
+  durationMs: 1200000,
+  speakerCount: 3,
+  revision: 1,
+  canManage: true,
+};
 function line(
   id: string,
   topic: number,
@@ -41,6 +54,7 @@ function line(
   return {
     id,
     threadId: id,
+    topicThreadId: `topic-${topic}`,
     topic,
     text,
     startMs,
@@ -209,24 +223,115 @@ test("the recorder owns a private turn even when its speaker is linked to a diff
   assert.equal(reply.mirror, false);
 });
 
-test("speech times are relative to capture start, never to posting or an imported file's timestamp", () => {
+test("only the recording root shows processing, including when the first topic has index zero", () => {
+  const root = { id: "meeting", transcription: ready };
+  const topic = { id: "topic-0", transcription: { ...ready, topic: 0 } };
+  assert.ok(isRecordingRoot(root));
+  assert.ok(!isRecordingRoot(topic));
+  assert.ok(!isRecordingRoot({ id: "human" }));
+  assert.equal(processingRecording(root), undefined);
+  assert.equal(processingRecording(topic), undefined);
+  for (const status of [
+    "receiving",
+    "separating",
+    "organizing",
+    "failed",
+  ] as const) {
+    const record = { ...ready, status };
+    assert.equal(
+      processingRecording({ ...root, transcription: record }),
+      record,
+    );
+    assert.equal(
+      processingRecording({ ...topic, transcription: { ...record, topic: 0 } }),
+      undefined,
+    );
+  }
+});
+
+test("visible generated siblings and later manual replies share one boundary at each level", () => {
+  const root = { id: "meeting", transcription: ready };
+  const topic = {
+    id: "topic-0",
+    parentThreadId: root.id,
+    deletedAt: null,
+    transcription: { ...ready, topic: 0 },
+  };
+  const other = {
+    ...topic,
+    id: "topic-1",
+    transcription: { ...ready, topic: 1 },
+  };
+  const opening = line("first", 0, "Question", 0);
+  const turn = {
+    id: opening.threadId,
+    parentThreadId: topic.id,
+    deletedAt: null,
+    transcription: { ...ready, turn: opening },
+  };
+  const human = { id: "reply", parentThreadId: topic.id, deletedAt: null };
+  const second = { ...human, id: "next" };
+  const rootReply = { ...human, parentThreadId: root.id };
+  assert.equal(followupBoundary(root, [topic, other]), undefined);
+  assert.equal(followupBoundary(root, [topic, other, rootReply]), rootReply.id);
+  assert.equal(followupBoundary(topic, [turn]), undefined);
+  assert.equal(followupBoundary(topic, [human, second]), undefined);
+  assert.equal(followupBoundary(topic, [turn, human, second]), human.id);
+  assert.equal(
+    followupBoundary(topic, [turn, { ...human, deletedAt: "removed" }, second]),
+    second.id,
+  );
+  assert.equal(
+    followupBoundary(topic, [{ ...turn, deletedAt: "removed" }, human]),
+    undefined,
+  );
+  assert.equal(followupBoundary(topic, [turn, rootReply]), undefined);
+  assert.equal(
+    followupBoundary(turn, [{ ...human, parentThreadId: turn.id }]),
+    undefined,
+  );
+  assert.equal(followupBoundary({ id: topic.id }, [turn, human]), undefined);
+});
+
+test("Go to post anchors the first utterance and a later correction to their actual topic page", () => {
+  const opening = line("one", 0, "Question", 0);
+  const later = line("last", 0, "Correction", 1142000);
+  for (const turn of [opening, later]) {
+    const route = turnLocation("meeting", turn);
+    assert.deepEqual(route, {
+      kind: "thread",
+      id: "topic-0",
+      target: turn.threadId,
+    });
+    assert.ok(route);
+    const query = replyPages(
+      {
+        call: async () => {
+          throw Error("Unexpected request");
+        },
+      },
+      route.id,
+      route.target,
+    );
+    assert.deepEqual(query.initialPageParam, {
+      around: { threadId: turn.threadId },
+    });
+  }
+  for (const topicThreadId of ["", "meeting", "last"])
+    assert.equal(
+      turnLocation("meeting", { ...later, topicThreadId }),
+      undefined,
+    );
+});
+
+test("the original retains capture time and file imports only have offsets", () => {
   const recordedAt = new Date(2026, 11, 31, 10, 0, 0).toISOString();
   const postedAt = new Date(2026, 11, 31, 10, 44, 0).toISOString();
-  const meeting = { recordedAt, durationMs: 1180000, source: "mac" } as const;
-  assert.equal(recordingStart(meeting), recordedAt);
-  assert.equal(spokenTime(meeting, 1142000), "10:19 AM");
+  assert.equal(recordingStart({ source: "mac", recordedAt }), recordedAt);
   assert.equal(wallTime(postedAt), "10:44 AM");
-  assert.equal(recordingSpan(meeting), "10:00–10:19 AM");
-  const imported = { ...meeting, source: "file" } as const;
-  assert.equal(recordingStart(imported), undefined);
-  assert.equal(spokenTime(imported, 1142000), "19:02");
-  assert.equal(recordingSpan(imported), "19 min 40 s");
-  assert.equal(spokenTime({ source: "room" }, 1142000), "19:02");
-  const noon = {
-    ...meeting,
-    recordedAt: new Date(2026, 11, 31, 11, 55, 0).toISOString(),
-  };
-  assert.equal(recordingSpan(noon), "11:55 AM–12:14 PM");
+  assert.equal(recordingStart({ source: "file", recordedAt }), undefined);
+  assert.equal(recordingStart({ source: "room" }), undefined);
+  assert.equal(offset(1142000), "19:02");
 });
 
 test("topic names stay intact across branches and retain the existing numbering for untitled topics", () => {

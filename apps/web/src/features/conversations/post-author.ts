@@ -1,6 +1,7 @@
 import { cloudAgentServiceNames } from "@work-system/protocol/cloud-agent-author";
 import type { ConversationThread } from "@work-system/protocol/conversations";
 import type { TranscriptionSpeaker } from "@work-system/protocol/transcriptions";
+import { unknownSpeakerName } from "@work-system/ui/patterns/transcription/format";
 
 export { cloudAgentServiceNames };
 
@@ -19,8 +20,7 @@ export type PostMember = {
 };
 
 export interface PostAuthor {
-  unlinked?: boolean;
-  transcribed?: boolean;
+  unknownSpeaker?: boolean;
   name: string;
   avatarName?: string;
   avatarSrc?: string;
@@ -43,8 +43,7 @@ export function postAuthor(
       name: speaker.name,
       avatarName: speaker.name,
       avatarSrc: linked?.avatar ?? undefined,
-      unlinked: !speaker.memberId,
-      transcribed: true,
+      unknownSpeaker: !speaker.memberId && unknownSpeakerName(speaker.name),
     };
   }
   const member =
@@ -99,7 +98,7 @@ function reactorAuthor(
 export function threadActivities(
   thread: Pick<
     ConversationThread,
-    "replyCount" | "replyAuthors" | "replyAuthorIds" | "transcription"
+    "replyCount" | "replyAuthors" | "replyAuthorIds"
   >,
   reactions: ConversationThread["reactions"],
   members?: readonly PostMember[],
@@ -117,7 +116,7 @@ export function threadActivities(
     [];
   return {
     replies: {
-      count: thread.transcription?.postCount ?? thread.replyCount,
+      count: thread.replyCount,
       people: authors.map((author) => ({
         id:
           author.speaker?.id ??

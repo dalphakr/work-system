@@ -28,6 +28,7 @@ import {
 import { delegatedRead } from "../../delegated-posts.ts";
 import { postTimes } from "../../post-times.ts";
 import type { CommandContext } from "../../registry.ts";
+import { projectLinks } from "../context/excerpt-links.ts";
 import { threadPluginOrigins } from "../plugins/thread-origins.ts";
 import { threadLinkCounts } from "../projects/thread-link-counts.ts";
 import { rowAnchorViews } from "../structured-data/table-comments.ts";
@@ -43,7 +44,7 @@ import { cloudAgentAuthors } from "./cloud-agent-access.ts";
 import { readableFileMentions } from "./file-mention-records.ts";
 import { threadReactionGroups } from "./reactions.ts";
 import type { InboxFilter } from "./scope.ts";
-import { recordingSpeakers, transcriptionViews } from "./transcript-views.ts";
+import { transcriptionViews } from "./transcript-views.ts";
 
 export async function threadViews(
   ctx: CommandContext,
@@ -113,6 +114,7 @@ export async function threadViews(
       and(
         inArray(threads.parentThreadId, ids),
         allowed,
+        ctx.pluginPosts,
         visiblePost(ctx.actor.memberId),
         sharedBranch(filter?.excludePrivateThreads),
         isNull(threads.deletedAt),
@@ -179,6 +181,7 @@ export async function threadViews(
       and(
         inArray(threads.sourceThreadId, ids),
         allowed,
+        ctx.pluginPosts,
         sharedBranch(filter?.excludePrivateThreads),
         isNotNull(threads.publishedAt),
         isNull(threads.deletedAt),
@@ -268,6 +271,7 @@ export async function threadViews(
         .where(
           and(
             inArray(threads.id, originalIds),
+            ctx.pluginPosts,
             visiblePost(ctx.actor.memberId),
             sharedBranch(filter?.excludePrivateThreads),
           ),
@@ -292,12 +296,21 @@ export async function threadViews(
       locations.has(post.channelId) && !post.deletedAt ? [post.id] : [],
     ),
   ]);
-  const faces = await recordingSpeakers(
-    ctx,
-    visibleRows.flatMap(({ id, parentThreadId }) =>
-      !parentThreadId && transcripts.get(id)?.status === "ready" ? [id] : [],
-    ),
-  );
+  // A plugin's range can be narrower than the signed-in member's. Use
+  // the same batch of authorized link targets for posts and shared sources.
+  const shown = ctx.pluginPosts
+    ? await projectLinks(ctx, [
+        ...visibleRows.map((row) => row.body),
+        ...originals.flatMap(({ post }) =>
+          !post.deletedAt && locations.has(post.channelId) ? [post.body] : [],
+        ),
+      ])
+    : undefined;
+  if (shown) {
+    for (const post of transcripts.values()) {
+      if (post?.turn) post.turn.text = shown(post.turn.text).text;
+    }
+  }
   const results = [];
   for (const row of rows) {
     const originalRecord =
@@ -325,8 +338,6 @@ export async function threadViews(
     const designation = issueByThread.get(row.id);
     const times = postTimes(row);
     const replyActivity = replyByThread.get(row.id);
-    const voices = faces.get(row.id);
-    const authors = replyActivity?.authors ?? [];
     const selected = mentions.get(row.id);
     const teams = row.deletedAt
       ? []
@@ -364,7 +375,10 @@ export async function threadViews(
       savedState,
       isFollowing: follows.some((f) => f.threadId === closest && f.following),
       ...row,
-      transcription: transcripts.get(row.id),
+      body: shown ? shown(row.body).text : row.body,
+      ...(transcripts.has(row.id) && {
+        transcription: transcripts.get(row.id),
+      }),
       ...(access?.hidden(row.parentThreadId) && { parentThreadId: null }),
       ...(access?.hidden(row.rootId) && { rootId: row.id }),
       ...cloudAgentAuthor(row.authorCloudAgentId, row.authorAgent),
@@ -383,9 +397,11 @@ export async function threadViews(
         source && !source.deletedAt
           ? {
               id: source.id,
-              transcription: transcripts.get(source.id),
+              ...(transcripts.has(source.id) && {
+                transcription: transcripts.get(source.id),
+              }),
               channelId: source.channelId,
-              body: source.body,
+              body: shown ? shown(source.body).text : source.body,
               location,
               postedAt: new Date(
                 source.publishedAt ?? source.createdAt,
@@ -402,23 +418,14 @@ export async function threadViews(
         lastReplyAt: replyActivity?.latest ?? null,
       }),
       replyAuthorIds: replyActivity?.authorIds ?? [],
-      replyAuthors: [
-        ...(voices ?? []).map((speaker) => ({
-          authorId: speaker.memberId ?? null,
-          speaker,
-          githubAuthor: null,
-          authorAgent: null,
-          authorCloudAgent: null,
-        })),
-        ...authors
-          .filter((a) => !voices || !a.speaker)
-          .map(({ authorId, cloudAgentId, githubAuthor, alias, speaker }) => ({
-            authorId,
-            ...(speaker && { speaker }),
-            githubAuthor,
-            ...cloudAgentAuthor(cloudAgentId, alias),
-          })),
-      ],
+      replyAuthors: (replyActivity?.authors ?? []).map(
+        ({ authorId, cloudAgentId, githubAuthor, alias, speaker }) => ({
+          authorId,
+          ...(speaker && { speaker }),
+          githubAuthor,
+          ...cloudAgentAuthor(cloudAgentId, alias),
+        }),
+      ),
       shareCount: shares.find((r) => r.id === row.id)?.total ?? 0,
       reactions: reactions(row.id),
     });
@@ -426,7 +433,7 @@ export async function threadViews(
   const states = await bodyAttachmentStates(ctx, [
     ...visibleRows.filter((row) => !transcripts.has(row.id)),
     ...results.flatMap((row) =>
-      row.source && !row.source.transcription ? [row.source] : [],
+      row.source && !transcripts.has(row.source.id) ? [row.source] : [],
     ),
   ]);
   return results.map((row) => ({

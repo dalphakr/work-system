@@ -68,13 +68,10 @@ import {
   useThreadPreference,
 } from "./thread-preferences";
 import { useThreadRowOpen } from "./thread-row-open";
-import { TranscriptMenu, useMeetingReader } from "./transcription/reader";
+import { recordingRoot } from "./transcription/native";
+import { TranscriptMenu } from "./transcription/reader";
 
-const Items = createContext<{
-  full: ReactNode;
-  more?: ReactNode;
-  root?: boolean;
-} | null>(null);
+const Items = createContext<ReactNode>(null);
 export function ThreadMore({
   author,
   header,
@@ -113,16 +110,16 @@ export function ThreadMore({
         side={isIPad() ? "left" : "bottom"}
         align={isIPad() ? "center" : "end"}
         sideOffset={isIPad() ? 8 : 4}
-        className={items?.root ? "w-56" : "w-64"}
+        className="w-64"
       >
-        {items?.more ?? items?.full}
+        {items}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
 export function ThreadBodyLink(p: Parameters<typeof LocationLink>[0]) {
-  const contextMenuItems = useContext(Items)?.full;
+  const contextMenuItems = useContext(Items);
   return (
     <LocationLink
       {...p}
@@ -372,10 +369,13 @@ function ActionSurface(
     thread.subChannel?.type ?? (room.isSuccess ? room.data.type : undefined);
   const canCreateIssueInProject =
     visibleThread && !!sourceType && isDataChannel(sourceType);
+  // Attribution never grants account actions. Only the recorder can
+  // withdraw the whole recording. Topic titles and speech are generated.
   const isAuthor =
     thread.authorId === p.session.member.id &&
     writable &&
-    !thread.transcription?.turn;
+    (!thread.transcription ||
+      (recordingRoot(thread) && thread.transcription.canManage));
   // Matches the menu's Delete: an Issue with pull requests can't be deleted (03 IS-18).
   const deleteBlocked = !!thread.isIssue && p.issueHasPullRequests !== false;
   const loc = threadLocation(thread);
@@ -494,21 +494,8 @@ function ActionSurface(
     }
     if (invalidate) void client.invalidateQueries({ queryKey: key(p) });
   }
-  const copyLink = () =>
-    void copyText(locationUrl(loc).href).catch(() =>
-      setError("Couldn't copy link."),
-    );
-  const reader = useMeetingReader();
-  const compact =
-    !!reader &&
-    p.enabled !== false &&
-    visibleThread &&
-    thread.transcription?.status === "ready";
   const items = (
     <>
-      {p.enabled !== false && thread.transcription && (
-        <TranscriptMenu row={thread} />
-      )}
       {p.enabled !== false && (
         <BoundThreadMenuItems
           binding={p.statusBinding}
@@ -519,7 +506,11 @@ function ActionSurface(
               target: target === "default" ? undefined : target,
             })
           }
-          onCopyLink={copyLink}
+          onCopyLink={() =>
+            void copyText(locationUrl(loc).href).catch(() =>
+              setError("Couldn't copy link."),
+            )
+          }
           canReply={writable}
           canReact={writable}
           inChannelFeed={p.channelFeed && writable && !thread.isPrivate}
@@ -528,6 +519,11 @@ function ActionSurface(
           canViewContext={visibleThread}
           isAuthor={isAuthor}
           generated={!!thread.transcription}
+          transcriptActions={
+            visibleThread && thread.transcription?.status === "ready" ? (
+              <TranscriptMenu row={thread} />
+            ) : undefined
+          }
           followed={displayed.isFollowing}
           saved={!!displayed.savedState}
           parentIsPrivate={p.parentPrivate && thread.type !== "pr"}
@@ -590,19 +586,7 @@ function ActionSurface(
     !!p.agentReply?.onStop;
   if (p.enabled === false && !hasLocalActions) return p.children;
   return (
-    <Items.Provider
-      value={{
-        full: items,
-        root: compact && !thread.transcription?.turn,
-        more: compact ? (
-          <TranscriptMenu
-            row={thread}
-            onCopy={copyLink}
-            onReply={writable ? () => void action("reply") : undefined}
-          />
-        ) : undefined,
-      }}
-    >
+    <Items.Provider value={items}>
       <ContextMenu
         onOpenChange={(open, details) => {
           // Let the row hold open the configured destination. The ellipsis
@@ -623,6 +607,7 @@ function ActionSurface(
           ref={row}
           render={
             <div
+              data-transcript-turn={thread.transcription?.turn?.id}
               data-visible-reply={p.visibleReplyId}
               data-thread-row-focus={p.rowFocusable ? thread.id : undefined}
               tabIndex={p.rowFocusable ? 0 : undefined}

@@ -78,8 +78,6 @@ export function ParentThread({
           isGitHub={author.isGitHub}
           cloudAgent={author.cloudAgent}
           viaPlugin={author.viaPlugin}
-          timestampContent={author.timestampContent}
-          transcribed={author.transcribed}
           timestamp={timestamp}
           timestampTitle={timestampTitle}
           status={status}

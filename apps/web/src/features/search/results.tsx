@@ -297,10 +297,7 @@ export function ThreadRow({
         }
         author={
           row.transcription?.turn
-            ? {
-                ...postAuthor(row, people.data?.members, access.session.member),
-                name: `${row.transcription.turn.speaker.name} (transcribed)`,
-              }
+            ? postAuthor(row, people.data?.members, access.session.member)
             : row.authorCloudAgent
               ? postAuthor(row, [
                   author ?? {

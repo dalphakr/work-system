@@ -2,6 +2,7 @@ import { user } from "@work-system/db/schema/account";
 import {
   threads,
   transcriptPosts,
+  transcriptTopics,
   transcriptTurns,
 } from "@work-system/db/schema/conversations";
 import type {
@@ -11,12 +12,11 @@ import type {
 } from "@work-system/protocol/transcriptions";
 import {
   and,
-  asc,
   eq,
   getTableColumns,
   inArray,
   isNull,
-  lte,
+  not,
   or,
   sql,
 } from "drizzle-orm";
@@ -27,22 +27,25 @@ import {
   CommandError,
   isAgentActor,
 } from "../../registry.ts";
+import { hasAddress } from "../context/conversation-content.ts";
 import { requireChannel, visiblePost } from "./access.ts";
 
 type Turn = typeof transcriptTurns.$inferSelect;
 export const transcriptionReceipt = "Transcribed conversation";
 export const unknownSpeaker = "Unknown speaker";
 
-export const notTranscriptTurn = sql`not exists (
+// Marker rows, never the author or ancestry, distinguish generated replies.
+export const notTranscriptReply = sql<boolean>`(not exists (
+  select from ${transcriptTopics} where ${transcriptTopics.threadId} = ${threads.id}
+) and not exists (
   select from ${transcriptTurns} where ${transcriptTurns.threadId} = ${threads.id}
-)`;
+))`;
 
 // File mention fallback must not interpret a spoken filename or a pasted
 // command in the generated title or utterances as a user-created link.
-export const notTranscriptPost = and(
-  notTranscriptTurn,
-  sql`not exists (select from ${transcriptPosts} where ${transcriptPosts.rootId} = ${threads.id})`,
-);
+export const notTranscriptPost = sql<boolean>`(${notTranscriptReply} and not exists (
+  select from ${transcriptPosts} where ${transcriptPosts.rootId} = ${threads.id}
+))`;
 
 export const transcriptByline = sql<string | null>`case
   when ${transcriptTurns.threadId} is null then ${user.name}
@@ -72,10 +75,14 @@ export function speaker(
   };
 }
 
-export function originalTurn(turn: Turn): TranscriptTurn {
+export function originalTurn(
+  turn: Turn,
+  topicThreadId: string,
+): TranscriptTurn {
   return {
     id: turn.threadId,
     threadId: turn.threadId,
+    topicThreadId,
     startMs: turn.startMs,
     endMs: turn.endMs,
     topic: turn.topic,
@@ -103,7 +110,9 @@ export async function transcriptionViews(
   ids: string[],
   surface: "thread" | "search" = "thread",
 ) {
-  const views = new Map<string, TranscriptionPost>();
+  // A suppressed projection still marks an inert generated post. It must
+  // never fall back to attachment parsing or ordinary author actions.
+  const views = new Map<string, TranscriptionPost | undefined>();
   if (!ids.length) return views;
   const root = alias(threads, "recording_root");
   // Scoped plugin search runs the same registered command as the workspace
@@ -115,6 +124,8 @@ export async function transcriptionViews(
       authorId: root.authorId,
       channelId: root.channelId,
       post: transcriptPosts,
+      topic: transcriptTopics.topic,
+      parentId: threads.parentThreadId,
       // The byline and posted words are visible with the post. Delegated
       // reads never select the private recognition text from the database.
       turn: {
@@ -127,6 +138,7 @@ export async function transcriptionViews(
     .from(threads)
     .innerJoin(transcriptPosts, eq(transcriptPosts.rootId, threads.rootId))
     .innerJoin(root, eq(root.id, transcriptPosts.rootId))
+    .leftJoin(transcriptTopics, eq(transcriptTopics.threadId, threads.id))
     .leftJoin(transcriptTurns, eq(transcriptTurns.threadId, threads.id))
     .where(
       and(
@@ -138,35 +150,57 @@ export async function transcriptionViews(
         eq(root.authorId, threads.authorId),
         eq(root.isPrivate, transcriptPosts.isPrivate),
         eq(threads.isPrivate, transcriptPosts.isPrivate),
-        or(eq(threads.id, root.id), eq(transcriptTurns.rootId, root.id)),
+        or(
+          eq(threads.id, root.id),
+          eq(transcriptTopics.rootId, root.id),
+          eq(transcriptTurns.rootId, root.id),
+        ),
       ),
     );
-  // The channel card counts every visible post under the meeting. Keep
-  // replyCount scoped to direct children for native cursor pagination.
-  const roots = personal
-    ? rows
-        .filter(
-          (row) => row.id === row.post.rootId && row.post.status === "ready",
-        )
-        .map((row) => row.id)
-    : [];
-  const totals = roots.length
-    ? await ctx.db
-        .select({ root: threads.rootId, n: sql<number>`count(*)::int` })
-        .from(threads)
-        .where(
-          and(
-            inArray(threads.rootId, roots),
-            sql`${threads.id} <> ${threads.rootId}`,
-            isNull(threads.deletedAt),
-            visiblePost(ctx.actor.memberId),
+  if (!rows.length) return views;
+  // A private plugin may start at a single utterance. Check the actual
+  // range of the root and topic in one batch, including shared sources.
+  const access = delegatedRead(ctx);
+  const references =
+    access || ctx.pluginPosts
+      ? [
+          ...new Set(
+            rows.flatMap(({ id, post, parentId }) =>
+              parentId ? [id, post.rootId, parentId] : [id, post.rootId],
+            ),
           ),
-        )
-        .groupBy(threads.rootId)
-    : [];
-  const postCounts = new Map(totals.map(({ root, n }) => [root, n]));
+        ]
+      : [];
+  await access?.check(references);
+  const scoped = ctx.pluginPosts
+    ? new Set(
+        (
+          await ctx.db
+            .select({ id: threads.id })
+            .from(threads)
+            .where(
+              and(
+                inArray(threads.id, references),
+                isNull(threads.deletedAt),
+                ctx.pluginPosts,
+              ),
+            )
+        ).map((row) => row.id),
+      )
+    : undefined;
+  const hidden = (id: string) =>
+    access?.hidden(id) || (scoped && !scoped.has(id));
   const writable = new Map<string, boolean>();
-  for (const { id, authorId, channelId, post, turn } of rows) {
+  for (const { id, authorId, channelId, post, topic, parentId, turn } of rows) {
+    if (hidden(id) || hidden(post.rootId) || (parentId && hidden(parentId))) {
+      views.set(id, undefined);
+      continue;
+    }
+    access?.record(post.rootId);
+    if (parentId) access?.record(parentId);
+    // A plain topic name may accompany the byline. A Markdown address
+    // belongs to the authorized topic body, never a second raw preview.
+    if (turn?.topicTitle && hasAddress(turn.topicTitle)) turn.topicTitle = null;
     if (authorId === ctx.actor.memberId && personal && !writable.has(channelId))
       writable.set(channelId, await canWrite(ctx, channelId));
     const canManage =
@@ -180,12 +214,12 @@ export async function transcriptionViews(
         recordedAt: new Date(post.recordedAt).toISOString(),
       }),
       speakerCount: post.speakerCount,
-      ...(postCounts.has(id) && { postCount: postCounts.get(id) }),
+      ...(topic !== null && { topic }),
       revision: post.revision,
       canManage,
       ...(post.error && { error: post.error }),
       ...(post.incomplete && { incomplete: true }),
-      ...(turn?.threadId && { turn: originalTurn(turn) }),
+      ...(turn?.threadId && parentId && { turn: originalTurn(turn, parentId) }),
     });
   }
   return views;
@@ -195,17 +229,7 @@ export async function isTranscriptPost(ctx: CommandContext, threadId: string) {
   const [row] = await ctx.db
     .select({ id: threads.id })
     .from(threads)
-    .innerJoin(transcriptPosts, eq(transcriptPosts.rootId, threads.rootId))
-    .leftJoin(transcriptTurns, eq(transcriptTurns.threadId, threads.id))
-    .where(
-      and(
-        eq(threads.id, threadId),
-        or(
-          eq(threads.id, transcriptPosts.rootId),
-          eq(transcriptTurns.rootId, transcriptPosts.rootId),
-        ),
-      ),
-    );
+    .where(and(eq(threads.id, threadId), not(notTranscriptPost)));
   return !!row;
 }
 
@@ -215,56 +239,3 @@ export const countedSpeaker = sql<string | null>`case
   when ${transcriptTurns.memberId} is not null then 'member:' || ${transcriptTurns.memberId}
   when ${transcriptTurns.uncertain} and ${transcriptTurns.speakerName} = ${unknownSpeaker} then null
   else ${transcriptTurns.speakerId} end`;
-
-// The recording card shows people from all topics. Keep ordinary reply counts
-// and pagination scoped to the direct children and never load the original text.
-export async function recordingSpeakers(
-  ctx: CommandContext,
-  rootIds: string[],
-) {
-  const faces = new Map<string, TranscriptionSpeaker[]>();
-  if (!rootIds.length || !personalSession(ctx)) return faces;
-  const voices = ctx.db
-    .select({
-      rootId: transcriptTurns.rootId,
-      first: sql<number>`min(${transcriptTurns.ordinal})`.as("first_turn"),
-      rank: sql<number>`row_number() over (
-      partition by ${transcriptTurns.rootId} order by min(${transcriptTurns.ordinal})
-    )`.as("voice_rank"),
-    })
-    .from(transcriptTurns)
-    .innerJoin(threads, eq(threads.id, transcriptTurns.threadId))
-    .where(
-      and(
-        inArray(transcriptTurns.rootId, rootIds),
-        visiblePost(ctx.actor.memberId),
-        isNull(threads.deletedAt),
-        sql`(${countedSpeaker}) is not null`,
-      ),
-    )
-    .groupBy(transcriptTurns.rootId, countedSpeaker)
-    .as("recording_voices");
-  const rows = await ctx.db
-    .select({
-      rootId: transcriptTurns.rootId,
-      speakerId: transcriptTurns.speakerId,
-      speakerName: transcriptTurns.speakerName,
-      memberId: transcriptTurns.memberId,
-    })
-    .from(voices)
-    .innerJoin(
-      transcriptTurns,
-      and(
-        eq(transcriptTurns.rootId, voices.rootId),
-        eq(transcriptTurns.ordinal, voices.first),
-      ),
-    )
-    .where(lte(voices.rank, 4))
-    .orderBy(asc(voices.rank));
-  for (const row of rows) {
-    const list = faces.get(row.rootId) ?? [];
-    list.push(speaker(row));
-    faces.set(row.rootId, list);
-  }
-  return faces;
-}

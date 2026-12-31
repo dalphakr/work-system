@@ -17,7 +17,12 @@ import {
 import { messageOf, refreshChat, type Thread } from "./api";
 import { isForeground } from "./native";
 import { PrivateBadge } from "./private-badge";
-import { countLabel, duration, wallTime } from "./transcription";
+import {
+  countLabel,
+  duration,
+  processingRecording,
+  wallTime,
+} from "./transcription";
 import { useCapturePhase, useClient } from "./transcription-session";
 import { Avatar } from "./ui";
 import { useApp, useTask } from "./workspace";
@@ -113,13 +118,10 @@ export function Status({
 
 export function useProcessing(rows: Thread[], channelId?: string) {
   const cache = useQueryClient();
-  const processing = rows.find(
-    (row) =>
-      row.transcription &&
-      !row.deletedAt &&
-      row.transcription.status !== "ready" &&
-      row.transcription.status !== "failed",
-  );
+  const processing = rows.find((row) => {
+    const record = processingRecording(row);
+    return record && !row.deletedAt && record.status !== "failed";
+  });
   const id = processing?.id;
   useEffect(() => {
     if (!id) return;

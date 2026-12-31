@@ -3,12 +3,14 @@ import {
   type AnyPgColumn,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -402,6 +404,20 @@ export const transcriptPosts = internalSchema.table("transcript_posts", {
   progressAt: instant("progress_at").notNull().defaultNow(),
 });
 
+export const transcriptTopics = internalSchema.table(
+  "transcript_topics",
+  {
+    threadId: text("thread_id")
+      .primaryKey()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    rootId: text("root_id")
+      .notNull()
+      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    topic: integer("topic").notNull(),
+  },
+  (t) => [unique("transcript_topic_number").on(t.rootId, t.topic)],
+);
+
 // The native reply ID is also the immutable original span ID. Speaker IDs
 // are local to this recording and never derived from names or account IDs.
 export const transcriptTurns = internalSchema.table(
@@ -410,9 +426,7 @@ export const transcriptTurns = internalSchema.table(
     threadId: text("thread_id")
       .primaryKey()
       .references(() => threads.id, { onDelete: "cascade" }),
-    rootId: text("root_id")
-      .notNull()
-      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    rootId: text("root_id").notNull(),
     ordinal: integer("ordinal").notNull(),
     startMs: integer("start_ms").notNull(),
     endMs: integer("end_ms").notNull(),
@@ -425,7 +439,14 @@ export const transcriptTurns = internalSchema.table(
     speakerName: text("speaker_name").notNull(),
     memberId: text("member_id"),
   },
-  (t) => [uniqueIndex("transcript_turn_order").on(t.rootId, t.ordinal)],
+  (t) => [
+    uniqueIndex("transcript_turn_order").on(t.rootId, t.ordinal),
+    foreignKey({
+      name: "transcript_turn_topic_fk",
+      columns: [t.rootId, t.topic],
+      foreignColumns: [transcriptTopics.rootId, transcriptTopics.topic],
+    }).onDelete("cascade"),
+  ],
 );
 
 type TranscriptIdentity = {

@@ -12,7 +12,6 @@ import {
   CalendarXIcon,
   CornerDownRightIcon,
   CornerUpRightIcon,
-  EllipsisVerticalIcon,
   GitMergeIcon,
   GitPullRequestDraftIcon,
   GitPullRequestIcon,
@@ -63,9 +62,8 @@ import { keepDraftFocus, useHold } from "./press";
 import { PrivateBadge } from "./private-badge";
 import { PublicationShortcut } from "./private-publication";
 import { visibleTo } from "./private-threads";
-import { spokenTime } from "./transcription";
-import { RecordingMenu, SpeakerFace } from "./transcription-dialog";
-import { RecordedRow, RecordingCard } from "./transcription-rows";
+import { processingRecording } from "./transcription";
+import { SpeakerFace } from "./transcription-dialog";
 import { Status, TranscriptBadge } from "./transcription-status";
 import { Avatar, IconButton, Problem, State } from "./ui";
 import {
@@ -154,12 +152,6 @@ export function usePostMenu(
 ) {
   const { show } = useApp(),
     { people } = usePeople();
-  if (post.transcription?.status === "ready" && !post.deletedAt)
-    return () =>
-      show(
-        "Thread menu",
-        <RecordingMenu post={post} channel={channel} onReply={onReply} />,
-      );
   const author = byline(post, people).name;
   return () =>
     show(
@@ -382,7 +374,7 @@ function Actions({
     (post.linkCounts?.draftPullRequests ?? 0) +
     (post.linkCounts?.openPullRequests ?? 0) +
     (post.linkCounts?.mergedPullRequests ?? 0);
-  const replyCount = post.transcription?.postCount ?? post.replyCount;
+  const replyCount = post.replyCount;
   const replies = replyCount > 0 && !root;
   if (
     !replies &&
@@ -771,7 +763,8 @@ function Message({
     if (root) onReply?.();
     else ui.go({ kind: "thread", id: post.id });
   };
-  const author = post.authorId;
+  const speaker = post.transcription?.turn?.speaker;
+  const author = speaker ? speaker.memberId : post.authorId;
   const active = !post.deletedAt;
   if (!active) {
     return (
@@ -814,20 +807,7 @@ function Message({
     (post.subChannel?.canPost ?? channel?.canPost) === true;
   const own = writable && canEdit(post, ui.me.member.id);
   const editing = own && edits?.editing === post.id;
-  if (post.transcription && (root || post.transcription.turn)) {
-    return (
-      <RecordedRow
-        post={post}
-        record={post.transcription}
-        channel={channel}
-        focused={root}
-        onReply={onReply}
-        open={open}
-        location={location}
-        actions={<ReactionBar post={post} root={root} writable={writable} />}
-      />
-    );
-  }
+  const processing = processingRecording(post);
   if (post.type === "activity" && post.activity) {
     const names =
       post.activity.type === "added"
@@ -850,9 +830,6 @@ function Message({
       </div>
     );
   }
-  const recording =
-    post.transcription?.status === "ready" &&
-    post.transcription.rootId === post.id;
   const button = (
     <button
       type="button"
@@ -863,7 +840,7 @@ function Message({
         else menu();
       }}
     >
-      <Face who={post} people={people} size={recording ? 32 : undefined} />
+      <Face who={post} people={people} />
       <strong className="m-ellipsis">{name}</strong>
     </button>
   );
@@ -916,15 +893,9 @@ function Message({
           <small>
             <Face who={source} size={20} people={people} />
             <strong>{byline(source, people).name}</strong>
-            {source.transcription && <TranscriptBadge />}
+            {processingRecording(source) && <TranscriptBadge />}
             <span className="m-ellipsis">
-              {source.location} ·{" "}
-              {source.transcription?.turn
-                ? spokenTime(
-                    source.transcription,
-                    source.transcription.turn.startMs,
-                  )
-                : postDate(source.postedAt)}
+              {source.location} · {postDate(source.postedAt)}
             </span>
           </small>
           <span className="m-share-snippet">{firstLine(source.body)}</span>
@@ -943,7 +914,6 @@ function Message({
     <article
       data-post={post.id}
       className="m-post"
-      data-recording={recording || undefined}
       onPointerDownCapture={keepDraftFocus}
       onMouseDownCapture={keepDraftFocus}
       data-root={root || undefined}
@@ -1030,9 +1000,20 @@ function Message({
         <button
           className="m-when"
           type="button"
+          data-transcript={
+            (!root && post.transcription?.status === "ready") || undefined
+          }
           data-apple-trigger={root ? undefined : system?.token}
           onClick={(e) => {
             if (root) return open();
+            // Otherwise the closing sheet restores the extended touch target
+            // as a keyboard focus ring over the first line of speech.
+            if (
+              post.transcription?.status === "ready" &&
+              document.documentElement.dataset.input === "touch" &&
+              e.detail > 0
+            )
+              e.currentTarget.blur();
             if (system) {
               system.present(e.currentTarget);
               const draft = document.activeElement;
@@ -1047,9 +1028,7 @@ function Message({
           aria-label={
             root
               ? `Reply to ${name} at ${displayTime(when)}`
-              : recording
-                ? `All message actions for ${name}`
-                : `Message actions for ${name}`
+              : `Message actions for ${name}`
           }
           aria-description={displayTime(when)}
         >
@@ -1064,27 +1043,7 @@ function Message({
           )}
         </button>
         {post.isPrivate && <PrivateBadge />}
-        {post.transcription && !recording && <TranscriptBadge />}
-        {recording && (
-          <button
-            type="button"
-            className="tx-more"
-            aria-label={`Message actions for ${name}`}
-            aria-haspopup="dialog"
-            onClick={() =>
-              ui.show(
-                "Thread menu",
-                <RecordingMenu
-                  post={post}
-                  channel={channel}
-                  onReply={onReply}
-                />,
-              )
-            }
-          >
-            <EllipsisVerticalIcon size={16} />
-          </button>
-        )}
+        {processing && <TranscriptBadge />}
         {editing && (
           <span className="m-edit-marker">
             <PencilIcon size={14} aria-hidden />
@@ -1110,18 +1069,12 @@ function Message({
             <GitPullRequestIcon size={14} /> Pull request
           </small>
         )}
-        {post.transcription ? (
+        {processing ? (
           <>
             <button type="button" className="tx-feed-title" onClick={open}>
-              {post.transcription.status === "ready"
-                ? post.body
-                : "Transcribed conversation"}
+              Transcribed conversation
             </button>
-            {recording ? (
-              <RecordingCard post={post} />
-            ) : (
-              <Status post={post.transcription} />
-            )}
+            <Status post={processing} />
           </>
         ) : root && post.type === "pr" ? (
           <PullDiscussion post={post} summary={pullSummary}>

@@ -9,7 +9,6 @@ import { Badge } from "@work-system/ui/components/ui/badge";
 
 import { nameInitials } from "@work-system/ui/lib/initials";
 import { cn } from "@work-system/ui/lib/utils";
-import { unknownSpeakerName } from "@work-system/ui/patterns/transcription/format";
 import {
   BookmarkIcon,
   BotIcon,
@@ -35,10 +34,8 @@ import { ThreadTimestamp } from "./thread-timestamp";
 export type ThreadSize = "standard" | "compact" | "floating";
 
 export interface ThreadPerson {
-  /** An unlinked speaker has no workspace profile. */
-  unlinked?: boolean;
-  timestampContent?: React.ReactNode;
-  transcribed?: boolean;
+  /** An unassigned speaker has no initials or member profile. */
+  unknownSpeaker?: boolean;
   id?: string;
   name: string;
   /** Member name used for initials when the displayed name includes a status. */
@@ -115,13 +112,10 @@ export function ThreadAuthorName({
 }
 
 function avatarFallback(person: ThreadPerson) {
-  const name = person.avatarName ?? person.name;
-  if (person.unlinked && unknownSpeakerName(name))
-    return <UserRoundIcon aria-hidden />;
-  if (person.unlinked && /^Speaker \d+$/i.test(name)) return name.slice(8);
+  if (person.unknownSpeaker) return <UserRoundIcon aria-hidden />;
   return person.isGitHub
     ? person.name.charAt(0).toUpperCase()
-    : nameInitials(name);
+    : nameInitials(person.avatarName ?? person.name);
 }
 
 /** Badge after the timestamp. Review results come from PR threads. */
@@ -198,15 +192,7 @@ export function ThreadAvatar({
   }
 
   const avatar = (
-    <Avatar
-      size={avatarSize}
-      className={cn(
-        person.unlinked &&
-          "border border-dashed border-muted-foreground bg-background [&_[data-slot=avatar-fallback]]:bg-transparent",
-        className,
-      )}
-      {...avatarProps}
-    >
+    <Avatar size={avatarSize} className={className} {...avatarProps}>
       {person.avatarSrc ? (
         <AvatarImage src={person.avatarSrc} alt={person.name} />
       ) : null}
@@ -241,14 +227,7 @@ export function ThreadStackAvatar({
   className?: string;
 }) {
   return (
-    <Avatar
-      size={size}
-      className={cn(
-        person.unlinked &&
-          "border border-dashed border-muted-foreground bg-background [&_[data-slot=avatar-fallback]]:bg-transparent",
-        className,
-      )}
-    >
+    <Avatar size={size} className={className}>
       {person.avatarSrc ? (
         <AvatarImage src={person.avatarSrc} alt={person.name} />
       ) : null}
@@ -306,15 +285,7 @@ export function ThreadStatusBadge({
 }
 
 export interface ThreadHeaderProps
-  extends Pick<
-    ThreadPerson,
-    | "name"
-    | "isGitHub"
-    | "viaPlugin"
-    | "cloudAgent"
-    | "timestampContent"
-    | "transcribed"
-  > {
+  extends Pick<ThreadPerson, "name" | "isGitHub" | "viaPlugin" | "cloudAgent"> {
   timestamp: string;
   /** Exact local date and time for the Tooltip (01 T-08). */
   timestampTitle?: string;
@@ -342,8 +313,6 @@ export function ThreadHeader({
   cloudAgent,
   viaPlugin,
   timestamp,
-  timestampContent,
-  transcribed,
   timestampTitle,
   afterTimestamp,
   location,
@@ -370,17 +339,12 @@ export function ThreadHeader({
         viaPlugin={viaPlugin}
         className="line-clamp-2 min-w-0 text-paragraph font-semibold wrap-anywhere whitespace-normal text-foreground"
       />
-      {timestampContent ?? (
-        <ThreadTimestamp
-          label={timestamp}
-          exact={timestampTitle}
-          className="shrink-0 text-paragraph-small text-muted-foreground"
-        />
-      )}
+      <ThreadTimestamp
+        label={timestamp}
+        exact={timestampTitle}
+        className="shrink-0 text-paragraph-small text-muted-foreground"
+      />
       {afterTimestamp}
-      {transcribed && !timestampContent && (
-        <Badge variant="secondary">Transcribed</Badge>
-      )}
       {notSynced ? <NotSyncedMark /> : null}
       {saved ? (
         <BookmarkIcon

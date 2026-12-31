@@ -6,6 +6,7 @@ import {
   threads,
   transcriptCorrections,
   transcriptPosts,
+  transcriptTopics,
   transcriptTurns,
 } from "@work-system/db/schema/conversations";
 import {
@@ -27,7 +28,10 @@ import {
   CommandError,
   type Registry,
 } from "../../registry.ts";
-import { indexThreadBody } from "../../thread-body-parts.ts";
+import {
+  indexNewThreadBodies,
+  indexThreadBody,
+} from "../../thread-body-parts.ts";
 import {
   denied,
   emitThread,
@@ -314,8 +318,10 @@ function prepareTurns(
   }
   // A single publication time keeps all timestamps real. The native timeline
   // breaks ties by ID, so allocate the IDs in speech order before grouping.
-  const ids = ordered.map(() => crypto.randomUUID()).sort();
-  const topics = new Map<number, string>();
+  const topicNumbers = new Set(ordered.map((item) => item.topic));
+  const ids = Array.from({ length: ordered.length + topicNumbers.size }, () =>
+    crypto.randomUUID(),
+  ).sort();
   const titles = new Map<number, string>();
   for (const { topic, topicTitle } of ordered) {
     if (!topicTitle) continue;
@@ -323,8 +329,22 @@ function prepareTurns(
       throw new CommandError("invalid_input", "Use one title for each topic.");
     titles.set(topic, topicTitle);
   }
+  const topics = new Map<
+    number,
+    { threadId: string; topic: number; body: string }
+  >();
+  let nextId = 0;
+  for (const topic of topicNumbers) {
+    const threadId = ids[nextId++];
+    if (!threadId) throw new Error("Missing native topic ID.");
+    topics.set(topic, {
+      topic,
+      threadId,
+      body: titles.get(topic) ?? `Topic ${topics.size + 1}`,
+    });
+  }
   const replies = ordered.map((item, ordinal) => {
-    const threadId = ids[ordinal];
+    const threadId = ids[nextId++];
     if (
       !threadId ||
       !item.text.trim() ||
@@ -364,8 +384,8 @@ function prepareTurns(
       };
       speakers.set(key, identity);
     }
-    const opener = topics.get(item.topic);
-    if (!opener) topics.set(item.topic, threadId);
+    const topic = topics.get(item.topic);
+    if (!topic) throw new Error("Missing native topic.");
     const turn: Turn = {
       rootId: post.rootId,
       threadId,
@@ -373,14 +393,22 @@ function prepareTurns(
       startMs: item.startMs,
       endMs: item.endMs,
       topic: item.topic,
-      topicTitle: titles.get(item.topic) ?? null,
+      topicTitle: topic.body,
       original: item.text,
       uncertain,
       ...identity,
     };
-    return { turn, opener, body: item.body?.trim() || item.text };
+    return {
+      turn,
+      topicThreadId: topic.threadId,
+      body: item.body?.trim() || item.text,
+    };
   });
-  return { replies, speakerCount: confirmed.size };
+  return {
+    topics: [...topics.values()],
+    replies,
+    speakerCount: confirmed.size,
+  };
 }
 
 export async function completeTranscriptionPost(
@@ -407,29 +435,54 @@ export async function completeTranscriptionPost(
   }
   if (post.status === "failed")
     conflict("Retry this transcription before posting it.");
-  const { replies, speakerCount } = prepareTurns(result, post, owner);
+  const { topics, replies, speakerCount } = prepareTurns(result, post, owner);
   const now = new Date().toISOString();
-  // Keep the statement parameter count bounded even for long meetings. All
-  // batches and both representations become visible in the same transaction.
-  for (let offset = 0; offset < replies.length; offset += 500) {
-    const batch = replies.slice(offset, offset + 500);
-    await ctx.db.insert(threads).values(
-      batch.map(({ turn, opener, body }) => ({
-        id: turn.threadId,
-        channelId: root.channelId,
-        rootId,
-        authorId: root.authorId,
-        parentThreadId: opener ?? rootId,
-        path: opener ? [rootId, opener] : [rootId],
-        body,
-        isPrivate: root.isPrivate,
-        createdAt: now,
-        publishedAt: root.isPrivate ? null : now,
-      })),
-    );
-    await ctx.db.insert(transcriptTurns).values(batch.map(({ turn }) => turn));
-    for (const { turn, body } of batch)
-      await indexThreadBody(ctx.db, turn.threadId, body);
+  const common = {
+    channelId: root.channelId,
+    rootId,
+    authorId: root.authorId,
+    isPrivate: root.isPrivate,
+    createdAt: now,
+    publishedAt: root.isPrivate ? null : now,
+  };
+  // Insert parents first. Topic bodies and speech are inert, including text
+  // that resembles a mention, a widget, or an attachment reference.
+  const children = [
+    ...topics.map(({ threadId, body }) => ({
+      ...common,
+      id: threadId,
+      parentThreadId: rootId,
+      path: [rootId],
+      body,
+    })),
+    ...replies.map(({ turn, topicThreadId, body }) => ({
+      ...common,
+      id: turn.threadId,
+      parentThreadId: topicThreadId,
+      path: [rootId, topicThreadId],
+      body,
+    })),
+  ];
+  // Bound SQL parameters for long recordings without splitting the commit.
+  const limit = 500;
+  for (let offset = 0; offset < children.length; offset += limit) {
+    const batch = children.slice(offset, offset + limit);
+    await ctx.db.insert(threads).values(batch);
+    await indexNewThreadBodies(ctx.db, batch);
+  }
+  for (let offset = 0; offset < topics.length; offset += limit) {
+    await ctx.db
+      .insert(transcriptTopics)
+      .values(
+        topics
+          .slice(offset, offset + limit)
+          .map(({ threadId, topic }) => ({ rootId, threadId, topic })),
+      );
+  }
+  for (let offset = 0; offset < replies.length; offset += limit) {
+    await ctx.db
+      .insert(transcriptTurns)
+      .values(replies.slice(offset, offset + limit).map(({ turn }) => turn));
   }
   const [updated] = await ctx.db
     .update(threads)
@@ -457,9 +510,17 @@ async function original(
   revision: number,
 ): Promise<Transcript> {
   const rows = await ctx.db
-    .select({ turn: transcriptTurns })
+    .select({ turn: transcriptTurns, topicThreadId: transcriptTopics.threadId })
     .from(transcriptTurns)
     .innerJoin(threads, eq(threads.id, transcriptTurns.threadId))
+    .innerJoin(
+      transcriptTopics,
+      and(
+        eq(transcriptTopics.threadId, threads.parentThreadId),
+        eq(transcriptTopics.rootId, transcriptTurns.rootId),
+        eq(transcriptTopics.topic, transcriptTurns.topic),
+      ),
+    )
     .where(
       and(
         eq(transcriptTurns.rootId, root.id),
@@ -477,7 +538,9 @@ async function original(
     rootId: root.id,
     title: root.body,
     revision,
-    turns: rows.map(({ turn }) => originalTurn(turn)),
+    turns: rows.map(({ turn, topicThreadId }) =>
+      originalTurn(turn, topicThreadId),
+    ),
   };
 }
 

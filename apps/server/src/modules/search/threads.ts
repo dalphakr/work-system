@@ -169,6 +169,7 @@ export async function findThreads(
             rooms.map((room) => room.id),
           ),
           visiblePost(ctx.actor.memberId),
+          ctx.pluginPosts,
           isNull(threads.deletedAt),
           ne(threads.type, "activity"),
           // Match a spoken line only to its explicitly linked speaker.
@@ -379,8 +380,13 @@ export async function findThreads(
     const transcription = transcripts.get(result.id);
     // A tag or a private conversation label stripped from the preview must
     // not reappear through the transcript metadata of the search hit.
-    if (transcription?.turn)
+    if (transcription?.turn) {
       transcription.turn.text = preview.snippet || transcriptionReceipt;
+      // The topic title is also the parent post. A masked parent line must
+      // not be recoverable through the duplicate title on a speech hit.
+      if (!result.parentId || rewrittenParent !== undefined)
+        transcription.turn.topicTitle = undefined;
+    }
     results.push({
       id: result.id,
       ...(transcription && { transcription }),

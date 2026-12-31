@@ -12,15 +12,12 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   CornerDownRightIcon,
-  FileTextIcon,
-  LinkIcon,
-  MessageCircleIcon,
   SearchIcon,
   UserRoundIcon,
-  UserRoundPenIcon,
   XIcon,
 } from "lucide-react";
 import {
+  type CSSProperties,
   createContext,
   type ReactNode,
   useContext,
@@ -31,33 +28,28 @@ import {
   useState,
 } from "react";
 import {
-  type Channel,
   type CommandInput,
   messageOf,
   refreshChat,
   type Thread,
   unavailable,
 } from "./api";
-import { threadUrl } from "./links";
 import { readableBranch } from "./private-threads";
 import {
-  audioPrivacy,
   countLabel,
   duration,
+  isRecordingRoot,
   offset,
   recordingStart,
   restoreSpeaker,
-  spokenTime,
   topicNames,
   transcriptMatches,
-  unclearSpeech,
+  turnLocation,
   unidentified,
-  wallTime,
 } from "./transcription";
 import { Avatar, Loading, Problem } from "./ui";
 import {
   useApp,
-  useCopy,
   usePeople,
   useRead,
   useTask,
@@ -71,33 +63,24 @@ type Receipt = {
   threadId: string;
   entryId: number;
 };
-type Jump = { rootId: string; parentId: string; threadId: string };
 const Actions = createContext<{
   receipt?: Receipt;
   save: (value?: Receipt) => void;
-  jump?: Jump;
-  reveal: (value?: Jump) => void;
 } | null>(null);
 
 export function TranscriptActions({ children }: { children: ReactNode }) {
   const ui = useApp();
   const [receipt, save] = useState<Receipt>();
-  const [jump, reveal] = useState<Jump>();
   useEffect(() => {
     if (!receipt) return;
     const timer = setTimeout(() => save(undefined), 8000);
     return () => clearTimeout(timer);
   }, [receipt]);
   useLayoutEffect(() => {
-    if (ui.route.kind !== "thread") {
-      save(undefined);
-      reveal(undefined);
-    } else if (jump && ui.route.id !== jump.rootId) reveal(undefined);
-  }, [ui.route, jump]);
+    if (receipt && receipt.entryId !== ui.entryId) save(undefined);
+  }, [ui.entryId, receipt]);
   return (
-    <Actions.Provider value={{ receipt, save, jump, reveal }}>
-      {children}
-    </Actions.Provider>
+    <Actions.Provider value={{ receipt, save }}>{children}</Actions.Provider>
   );
 }
 
@@ -112,7 +95,12 @@ export function SpeakerNotice({ rootId }: { rootId?: string }) {
   const ui = useApp();
   const cache = useQueryClient();
   const task = useTask();
-  if (!receipt || receipt.undo.rootId !== rootId) return null;
+  if (
+    !receipt ||
+    receipt.entryId !== ui.entryId ||
+    receipt.undo.rootId !== rootId
+  )
+    return null;
   return (
     <div className="tx-notice" role="status">
       <span>{task.error ? messageOf(task.error) : receipt.message}</span>
@@ -145,32 +133,26 @@ export function SpeakerFace({
   size?: number;
   url?: string | null;
 }) {
-  if (speaker.memberId)
-    return <Avatar size={size} name={speaker.name} url={url} />;
-  return (
-    <span
-      className="tx-unlinked"
-      aria-hidden
-      style={{ width: size, height: size, fontSize: size === 20 ? 8 : 12 }}
-    >
-      {speaker.name.toLowerCase() === "unknown speaker" ? (
+  if (!speaker.memberId && speaker.name.toLowerCase() === "unknown speaker")
+    return (
+      <span
+        className="f-avatar person"
+        aria-hidden
+        style={{ "--size": `${size}px` } as CSSProperties}
+      >
         <UserRoundIcon size={size >= 32 ? 16 : 12} />
-      ) : unidentified(speaker) ? (
-        speaker.name.split(" ").at(-1)
-      ) : (
-        speaker.name
-          .trim()
-          .split(/\s+/)
-          .slice(0, 2)
-          .map((word) => Array.from(word)[0])
-          .join("")
-          .toUpperCase()
-      )}
-    </span>
+      </span>
+    );
+  return (
+    <Avatar
+      size={size}
+      name={speaker.name}
+      url={speaker.memberId ? url : null}
+    />
   );
 }
 
-export function Guest({ speaker }: { speaker: TranscriptionSpeaker }) {
+function Guest({ speaker }: { speaker: TranscriptionSpeaker }) {
   return !speaker.memberId && !unidentified(speaker) ? (
     <span className="tx-badge">Guest</span>
   ) : null;
@@ -186,7 +168,9 @@ export function showTranscript(
   if (
     post.deletedAt ||
     record?.status !== "ready" ||
-    (mode === "identify" && !record.canManage)
+    (mode === "search" && !isRecordingRoot(post)) ||
+    (mode === "identify" &&
+      (!record.turn || !record.canManage || post.authorId !== ui.me.member.id))
   )
     return;
   ui.show(
@@ -195,134 +179,12 @@ export function showTranscript(
       rootId={record.rootId}
       mode={mode}
       selected={record.turn?.id}
+      topicThreadId={
+        record.topic !== undefined && !isRecordingRoot(post)
+          ? post.id
+          : undefined
+      }
     />,
-  );
-}
-
-export function RecordingMenu({
-  post,
-  channel,
-  onReply,
-}: {
-  post: Thread;
-  channel?: Channel;
-  onReply?: () => void;
-}) {
-  const ui = useApp();
-  const copy = useCopy();
-  const { people } = usePeople();
-  const read = useRead(c.getThread, { threadId: post.id });
-  const current = read.data?.thread ?? post;
-  const record = current.transcription;
-  const denied =
-    unavailable(read.error) ||
-    !!current.deletedAt ||
-    record?.status !== "ready" ||
-    record.rootId !== post.transcription?.rootId ||
-    (read.data && !readableBranch(read.data, ui.me.member.id));
-  useLayoutEffect(() => {
-    if (denied) ui.close();
-  }, [denied, ui]);
-  if (denied || !record) return null;
-  const turn = record.turn;
-  const who = current.authorId ? people.get(current.authorId) : undefined;
-  const name = turn?.speaker.name ?? who?.name ?? "Former member";
-  const link = (
-    <button
-      type="button"
-      onClick={() => {
-        copy(threadUrl(ui.api.origin, current.id));
-        ui.close();
-      }}
-    >
-      <LinkIcon size={20} />
-      Copy link
-    </button>
-  );
-  return (
-    <div className="tx-menu tx-sheet">
-      <div>
-        <div className="tx-head">
-          {turn ? (
-            <SpeakerFace
-              speaker={turn.speaker}
-              size={20}
-              url={people.get(turn.speaker.memberId ?? "")?.avatar}
-            />
-          ) : (
-            <Avatar name={name} url={who?.avatar} size={20} />
-          )}
-          <b>{name}</b>
-          {turn && <Guest speaker={turn.speaker} />}
-          <time>
-            {turn
-              ? spokenTime(record, turn.startMs)
-              : wallTime(current.createdAt)}
-          </time>
-          {turn && <span className="tx-badge">Transcribed</span>}
-        </div>
-        <p>
-          {current.body}
-          {!turn && " · Recorded conversation"}
-        </p>
-        {turn && <small>{offset(turn.startMs)} into recording</small>}
-      </div>
-      {turn && (
-        <>
-          {channel?.canPost && !channel.archived && (
-            <button
-              type="button"
-              onClick={() => {
-                if (!onReply)
-                  ui.go({ kind: "thread", id: current.id, reply: true });
-                else {
-                  ui.close();
-                  requestAnimationFrame(onReply);
-                }
-              }}
-            >
-              <MessageCircleIcon size={20} />
-              Reply
-            </button>
-          )}
-          {link}
-          <hr />
-        </>
-      )}
-      <button type="button" onClick={() => showTranscript(ui, current)}>
-        <FileTextIcon size={20} />
-        View original transcript
-      </button>
-      {turn ? (
-        <>
-          {record.canManage && (
-            <button
-              type="button"
-              onClick={() => showTranscript(ui, current, "identify")}
-            >
-              <UserRoundPenIcon size={20} />
-              {unidentified(turn.speaker)
-                ? "Identify speaker…"
-                : "Change speaker…"}
-            </button>
-          )}
-          <small>
-            Transcribed from {who?.name ?? "a former member"}'s recording
-          </small>
-        </>
-      ) : (
-        <>
-          <button
-            type="button"
-            onClick={() => showTranscript(ui, current, "search")}
-          >
-            <SearchIcon size={20} />
-            Search transcript
-          </button>
-          {link}
-        </>
-      )}
-    </div>
   );
 }
 
@@ -333,10 +195,14 @@ function TranscriptDialog({
   rootId,
   mode,
   selected,
+  topicThreadId,
+  fromOriginal,
 }: {
   rootId: string;
   mode: Mode;
   selected?: string;
+  topicThreadId?: string;
+  fromOriginal?: boolean;
 }) {
   const ui = useApp();
   const { people } = usePeople();
@@ -355,10 +221,12 @@ function TranscriptDialog({
     unavailable(root.error) ||
     (root.data &&
       (!readableBranch(root.data, ui.me.member.id) ||
-        post?.deletedAt ||
+        post?.id !== rootId ||
+        post.deletedAt ||
         meta?.status !== "ready" ||
         meta.rootId !== rootId ||
-        (mode === "identify" && !meta.canManage))) ||
+        (mode === "identify" &&
+          (!meta.canManage || post.authorId !== ui.me.member.id)))) ||
     (read.data && read.data.rootId !== rootId);
   useLayoutEffect(() => {
     if (denied) ui.close();
@@ -378,15 +246,18 @@ function TranscriptDialog({
   if (!post || !meta || !read.data || !read.isFetchedAfterMount)
     return <Loading />;
   const recorder = people.get(post.authorId ?? "")?.name ?? "Former member";
-  const turn = read.data.turns.find((t) => t.id === selected);
+  const turn = read.data.turns.find((t) =>
+    selected
+      ? t.id === selected
+      : !!topicThreadId && t.topicThreadId === topicThreadId,
+  );
   if (mode === "identify") {
     if (!turn) return <p>This post is no longer available.</p>;
     return (
       <Identify
         transcript={read.data}
         turn={turn}
-        recorder={recorder}
-        record={meta}
+        fromOriginal={fromOriginal}
       />
     );
   }
@@ -395,7 +266,8 @@ function TranscriptDialog({
       transcript={read.data}
       recorder={recorder}
       record={meta}
-      selected={selected}
+      canIdentify={meta.canManage && post.authorId === ui.me.member.id}
+      selected={turn?.id}
       search={mode === "search"}
     />
   );
@@ -444,15 +316,16 @@ function Original({
   transcript,
   recorder,
   record,
+  canIdentify,
   selected,
   search,
 }: OriginalProps & {
+  canIdentify: boolean;
   selected?: string;
   search: boolean;
 }) {
   const ui = useApp();
   const { people } = usePeople();
-  const { reveal } = useTranscriptActions();
   const start = recordingStart(record);
   const [value, setValue] = useState("");
   const [active, setActive] = useState(selected);
@@ -485,18 +358,11 @@ function Original({
         : (matches.length + index + direction) % matches.length;
     setActive(matches[next]?.id);
   };
-  const goToPost = (turn: TranscriptTurn) => {
-    const parent = turns.find((t) => t.topic === turn.topic);
-    if (!parent) return;
-    const rootId = transcript.rootId;
-    ui.close();
-    reveal({ rootId, parentId: parent.threadId, threadId: turn.threadId });
-    if (ui.route.kind !== "thread" || ui.route.id !== rootId)
-      ui.go({ kind: "thread", id: rootId, target: parent.threadId });
-  };
+  const selectedTurn = turns.find((turn) => turn.id === active);
+  const destination =
+    selectedTurn && turnLocation(transcript.rootId, selectedTurn);
   return (
     <div className="tx-original tx-sheet">
-      <SpeakerNotice rootId={transcript.rootId} />
       <div className="tx-title">
         <div>
           <h2>Original transcript</h2>
@@ -587,25 +453,59 @@ function Original({
                     size={20}
                     url={people.get(turn.speaker.memberId ?? "")?.avatar}
                   />
-                  <b>
+                  <b title={turn.speaker.name}>
                     <Highlight text={turn.speaker.name} query={query} />
                   </b>
                   <Guest speaker={turn.speaker} />
                   <TopicCaption turn={turn} topics={topics} />
                 </span>
                 <Highlight text={turn.text} query={query} />
-                {turn.uncertain && <small>{unclearSpeech(turn.startMs)}</small>}
+                {turn.uncertain && (
+                  <small>Unclear speech · Some words may be missing</small>
+                )}
               </span>
             </button>
             {active === turn.id && (
-              <button
-                type="button"
-                className="tx-go"
-                onClick={() => goToPost(turn)}
-              >
-                Go to post
-                <CornerDownRightIcon size={12} />
-              </button>
+              <div className="tx-line-actions">
+                {destination && (
+                  <button
+                    type="button"
+                    className="tx-go"
+                    onClick={() =>
+                      ui.go(
+                        destination,
+                        ui.route.kind === "thread" &&
+                          ui.route.id === destination.id,
+                      )
+                    }
+                  >
+                    Go to post
+                    <CornerDownRightIcon size={12} />
+                  </button>
+                )}
+                {canIdentify && (
+                  <button
+                    type="button"
+                    className="tx-go"
+                    onClick={() =>
+                      ui.show(
+                        "Change speaker",
+                        <TranscriptDialog
+                          rootId={transcript.rootId}
+                          mode="identify"
+                          selected={turn.id}
+                          fromOriginal
+                        />,
+                        { nested: true },
+                      )
+                    }
+                  >
+                    {unidentified(turn.speaker)
+                      ? "Identify speaker…"
+                      : "Change speaker…"}
+                  </button>
+                )}
+              </div>
             )}
           </li>
         ))}
@@ -614,7 +514,8 @@ function Original({
         <AudioLinesIcon size={14} />
         <span>
           {record.incomplete && "Part of this recording is missing. "}Recognized
-          text before filler words were removed. {audioPrivacy}
+          text before filler words were removed. Audio stayed on the recording
+          device.
         </span>
       </div>
     </div>
@@ -623,9 +524,12 @@ function Original({
 function Identify({
   transcript,
   turn,
-  recorder,
-  record,
-}: OriginalProps & { turn: TranscriptTurn }) {
+  fromOriginal,
+}: {
+  transcript: Transcript;
+  turn: TranscriptTurn;
+  fromOriginal?: boolean;
+}) {
   const { speaker } = turn;
   const ui = useApp();
   const members = usePeople();
@@ -716,13 +620,14 @@ function Identify({
                 size={20}
               />
               <b>{speaker.name}</b>
+              <Guest speaker={speaker} />
               <span>
                 {all ? `${sameLabel} in this conversation` : "Selected post"}
               </span>
             </div>
             {(all ? same : [turn]).map((row) => (
               <p key={row.id}>
-                <time>{spokenTime(record, row.startMs)}</time>
+                <time>{offset(row.startMs)}</time>
                 <span className="tx-quote-context">
                   <TopicCaption turn={row} topics={topics} />
                   {row.text}
@@ -733,8 +638,8 @@ function Identify({
           <div className="tx-help">
             <AudioLinesIcon size={14} />
             <span>
-              Posts stay marked as transcribed from {recorder}'s recording and
-              won't count as messages {name || "this person"} sent.
+              Only the name on the post changes. It won't count as a message{" "}
+              {name || "this person"} sent.
             </span>
           </div>
         </div>
@@ -794,7 +699,11 @@ function Identify({
                 checked={choice === "guest"}
                 onChange={() => choose("guest")}
               />
-              <span className="tx-unlinked">
+              <span
+                className="f-avatar person"
+                aria-hidden
+                style={{ "--size": "24px" } as CSSProperties}
+              >
                 <UserRoundIcon size={12} />
               </span>
               Someone outside the workspace
@@ -835,8 +744,12 @@ function Identify({
           </span>
         )}
         <Problem error={task.error} />
-        <button className="tx-outline" type="button" onClick={ui.close}>
-          Cancel
+        <button
+          className="tx-outline"
+          type="button"
+          onClick={fromOriginal ? ui.back : ui.close}
+        >
+          {fromOriginal ? "Back" : "Cancel"}
         </button>
         <button
           className="tx-primary"

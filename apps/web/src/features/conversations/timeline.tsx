@@ -253,22 +253,18 @@ import {
 import { threadRowGutter } from "./thread-row-open";
 import { useThreadRunStatuses } from "./thread-run-status";
 import {
-  type BranchPart,
-  LaterReplies,
-  meetingOrder,
-  TopicBranch,
-  TurnGap,
-  topicCount,
-} from "./transcription/branch";
+  firstFollowUp,
+  recordingRoot,
+  topicPost,
+} from "./transcription/native";
 import {
   inProgress,
-  isRecordingCount,
   PendingRecording,
-  Recording,
+  RecordingProgress,
   TranscriptBadge,
   useReceipt,
 } from "./transcription/posts";
-import { MeetingReader, SpokenTime } from "./transcription/reader";
+import { MeetingReader } from "./transcription/reader";
 
 import { observeVisibleReplies } from "./visible-replies";
 
@@ -664,7 +660,9 @@ function Pane(p: TimelineProps) {
     enabled: detail,
     refetchOnMount: "always",
     refetchInterval: (query) =>
-      inProgress(query.state.data?.thread.transcription) && !query.state.error
+      recordingRoot(query.state.data?.thread) &&
+      inProgress(query.state.data?.thread.transcription) &&
+      !query.state.error
         ? 3000
         : localScreen &&
             localRoot.data?.rootSynced === false &&
@@ -965,7 +963,9 @@ function Pane(p: TimelineProps) {
     refetchInterval: (query) =>
       !query.state.error &&
       query.state.data?.pages.some((page) =>
-        page.threads.some((t) => inProgress(t.transcription)),
+        page.threads.some(
+          (t) => recordingRoot(t) && inProgress(t.transcription),
+        ),
       )
         ? 3000
         : false,
@@ -1305,14 +1305,8 @@ function Pane(p: TimelineProps) {
     post?.isPrivate && !post.deletedAt && agentRoot?.isPrivate
       ? projection?.replyPairs
       : undefined;
-  const meeting = !!post?.transcription && !post.deletedAt;
-  const meetingRoot =
-    meeting &&
-    !post?.transcription?.turn &&
-    post?.transcription?.status === "ready";
-  const rows = meeting
-    ? meetingOrder(serverRows)
-    : localReplies?.length || replyPairs?.length
+  const rows =
+    localReplies?.length || replyPairs?.length
       ? mergeAgentReplies(serverRows, localReplies ?? [], replyPairs)
       : serverRows;
   // A cloud Agent's answer to a mention may carry an approval card (P-134).
@@ -1659,16 +1653,24 @@ function Pane(p: TimelineProps) {
     root.isFetchedAfterMount,
     root.data,
   ]);
-  // Reply pages arrive newest first. An untargeted recording starts at the
-  // opening question even when the first topic is on an older page.
+  // Native deep links point at the topic's direct reply, which may be
+  // outside the latest page. The frame handles highlighting once it mounts.
+  const targetReply =
+    detail && topicPost(post) && !accessDenied && !missingLocation
+      ? p.location.replyId
+      : undefined;
+  const reveal = targetReply ? p.revealMark : undefined;
+  useEffect(() => {
+    if (targetReply) setSection("replies");
+  }, [targetReply, reveal]);
   const [positioned, setPositioned] = useState(false);
+  const openingReply =
+    targetReply ?? (!p.restoredScroll ? firstUnreadReplyId : undefined);
   const findingOpeningReply =
     detail &&
-    !p.restoredScroll &&
-    page.hasNextPage &&
-    (meetingRoot
-      ? !positioned && !p.location.replyId && !page.error
-      : !!firstUnreadReplyId && !serverRowsById.has(firstUnreadReplyId));
+    !!openingReply &&
+    !serverRowsById.has(openingReply) &&
+    page.hasNextPage;
   useEffect(() => {
     if (
       findingOpeningReply &&
@@ -1810,10 +1812,7 @@ function Pane(p: TimelineProps) {
       : undefined;
   // The linked issue and its channel message open the same thread.
   const readingRow = detail
-    ? !meetingRoot &&
-      !p.restoredScroll &&
-      !p.location.replyId &&
-      section === "replies"
+    ? !p.restoredScroll && !p.location.replyId && section === "replies"
       ? (firstUnreadReplyId ?? undefined)
       : undefined
     : selectedLocation?.kind === "thread" || selectedLocation?.kind === "issue"
@@ -1852,16 +1851,7 @@ function Pane(p: TimelineProps) {
     }
     opened.current = true;
     setPositioned(true);
-    if (p.restoredScroll) return;
-    if (meetingRoot) {
-      if (!p.location.replyId) {
-        const body = feed.querySelector<HTMLElement>(
-          '[data-slot="thread-screen-body"]',
-        );
-        if (body) body.scrollTop = 0;
-      }
-      return;
-    }
+    if (p.restoredScroll || targetReply) return;
     // Keep the author in view when the unread answer already fits. A long
     // thread still opens at the unread marker, below the pinned section tabs.
     if (isIPad() && detail && firstUnread.current) {
@@ -1875,7 +1865,6 @@ function Pane(p: TimelineProps) {
       )
         return;
     }
-    if (meeting && !firstUnread.current) return;
     (firstUnread.current ?? bottom.current)?.scrollIntoView({
       block: firstUnread.current ? "start" : "end",
     });
@@ -1909,9 +1898,7 @@ function Pane(p: TimelineProps) {
     showActivity,
     activity.isPending,
     shownAfterHidden,
-    meeting,
-    meetingRoot,
-    p.location.replyId,
+    targetReply,
   ]);
   // A date jump scrolls once its window has loaded: the first item at or after
   // the chosen time goes to the top, or the bottom when nothing is after it
@@ -2026,21 +2013,8 @@ function Pane(p: TimelineProps) {
   }
   function author(row: ConversationThread) {
     const person = postAuthor(row, people.data?.members, p.session.member);
-    const source = row.transcription;
-    const root =
-      source && [post, ...ancestors].find((item) => item?.id === source.rootId);
     return {
-      unlinked: !row.deletedAt && person.unlinked,
-      transcribed: !row.deletedAt && person.transcribed,
-      timestampContent:
-        !row.deletedAt && source?.turn && root ? (
-          <SpokenTime
-            row={row}
-            start={root.transcription?.recordedAt}
-            focused={row.id === post?.id}
-            recorder={memberAuthor(root.authorId ?? "").name}
-          />
-        ) : undefined,
+      unknownSpeaker: !row.deletedAt && person.unknownSpeaker,
       name: row.deletedAt
         ? "Deleted"
         : row.agentPostKind === "answer" && row.authorAgent
@@ -2170,7 +2144,7 @@ function Pane(p: TimelineProps) {
         showLinks={!!room.projectId}
         onAction={(action) => {
           if (action === "reply") {
-            if (!isRecordingCount(row)) requestReplyFocus(row.id);
+            requestReplyFocus(row.id);
             open(row);
           } else if (action === "react" && !canReact) {
             open(row);
@@ -2360,9 +2334,9 @@ function Pane(p: TimelineProps) {
   }
   // An Issue card, and the approval card a cloud Agent's reply may carry.
   function postAttachments(row: ConversationThread) {
-    if (row.transcription && !row.deletedAt && !row.transcription.turn) {
+    if (recordingRoot(row) && row.transcription?.status !== "ready") {
       if (detail && row.id !== post?.id) return;
-      return <Recording p={p} row={row} members={people.data?.members} />;
+      return <RecordingProgress p={p} row={row} />;
     }
     const issue =
       detail &&
@@ -2414,7 +2388,6 @@ function Pane(p: TimelineProps) {
     row: ConversationThread,
     writable: boolean,
     location?: string,
-    part?: BranchPart,
   ) => {
     const runView = detail ? runViews.get(row.id) : undefined;
     const runBadge =
@@ -2455,9 +2428,6 @@ function Pane(p: TimelineProps) {
           renderAgentAnswer(runView, row)
         ) : (
           <ThreadRowWithPRSummary
-            continued={part?.continued}
-            nested={part?.nested}
-            last={part?.last}
             size={threadSize}
             saved={
               !detail &&
@@ -2485,7 +2455,7 @@ function Pane(p: TimelineProps) {
             location={location}
             {...threadTimestamp(row, threadSize)}
             afterTimestamp={
-              !row.deletedAt &&
+              recordingRoot(row) &&
               inProgress(row.transcription) && <TranscriptBadge />
             }
             withAgent={agentBadge(row)}
@@ -2497,10 +2467,7 @@ function Pane(p: TimelineProps) {
             runStatus={runBadge?.runStatus}
             pendingRequests={runBadge?.pendingRequests}
             headerAction={
-              (isIPad() ||
-                (row.transcription && !inProgress(row.transcription))) &&
-              serverRow(row) &&
-              !row.deletedAt ? (
+              isIPad() && serverRow(row) && !row.deletedAt ? (
                 <div className="flex items-center gap-1">
                   {p.outdatedFileComments?.has(row.id) && (
                     <ThreadStatusBadge status="outdated" />
@@ -2541,15 +2508,15 @@ function Pane(p: TimelineProps) {
       </ThreadActionSurface>
     );
   };
-  const topicHeads = meetingRoot
-    ? rows.filter((row) => row.transcription?.turn)
-    : [];
-  const firstHumanReply = meetingRoot
-    ? rows.find(
-        (row) =>
-          !row.transcription?.turn && (!privateCollapsed || !row.isPrivate),
-      )?.id
+  const followUp = detail
+    ? firstFollowUp(post, serverRows, privateCollapsed)
     : undefined;
+  const followUpRule = (
+    <Separator
+      data-slot="transcript-follow-up"
+      className="h-px bg-foreground/16"
+    />
+  );
   const listingItems = [
     ...feedItems,
     ...pendingPosts.map((post) => ({
@@ -2761,7 +2728,13 @@ function Pane(p: TimelineProps) {
               >
                 {detail ? (
                   <>
-                    <Separator aria-label="New" className="absolute top-1/2" />
+                    <Separator
+                      aria-label="New"
+                      className={cn(
+                        "absolute top-1/2",
+                        followUp === row.id && "bg-foreground/16",
+                      )}
+                    />
                     <span
                       aria-hidden="true"
                       className="relative bg-background px-2"
@@ -2774,27 +2747,11 @@ function Pane(p: TimelineProps) {
                 )}
               </div>
             )}
-            {firstHumanReply === row.id && <LaterReplies />}
-            {meetingRoot && row.transcription?.turn ? (
-              <TopicBranch
-                p={p}
-                head={row}
-                number={topicHeads.indexOf(row) + 1}
-                render={(item, part) => (
-                  <>
-                    {part.gapMinutes && (
-                      <TurnGap minutes={part.gapMinutes} size={threadSize} />
-                    )}
-                    {renderRow(item, room.canPost, undefined, part)}
-                  </>
-                )}
-              />
-            ) : (
-              renderRow(
-                row,
-                row.subChannel?.canPost ?? room.canPost,
-                row.subChannel && `# ${row.subChannel.name}`,
-              )
+            {!startsUnread && followUp === row.id && followUpRule}
+            {renderRow(
+              row,
+              row.subChannel?.canPost ?? room.canPost,
+              row.subChannel && `# ${row.subChannel.name}`,
             )}
           </Fragment>
         );
@@ -3641,16 +3598,7 @@ function Pane(p: TimelineProps) {
       // can leave the reply list at zero height and push Send below the clip.
       className="relative h-full min-h-0 [.ws-pane[data-split-side]_&]:[container-type:size] [.ws-pane[data-split-side]_&_[data-slot=composer-panel]]:max-h-[50cqh]"
     >
-      <MeetingReader
-        p={p}
-        showReplies={() => setSection("replies")}
-        topics={meetingRoot ? topicHeads : undefined}
-        loadEarlier={
-          page.hasNextPage && !page.isFetching && !page.error
-            ? () => void page.fetchNextPage({ cancelRefetch: false })
-            : undefined
-        }
-      >
+      <MeetingReader p={p}>
         {detail && post ? (
           <ThreadScreen
             header={header}
@@ -3709,7 +3657,7 @@ function Pane(p: TimelineProps) {
                     size={threadSize}
                     author={author(post)}
                     afterTimestamp={
-                      !post.deletedAt &&
+                      recordingRoot(post) &&
                       inProgress(post.transcription) && <TranscriptBadge />
                     }
                     editor={editor(post, room.canPost)}
@@ -3756,10 +3704,7 @@ function Pane(p: TimelineProps) {
                     }
                     section={section}
                     sectionCounts={{
-                      replies:
-                        post.transcription?.postCount ??
-                        Math.max(post.replyCount, rows.length) +
-                          (meetingRoot ? topicCount(rows) : 0),
+                      replies: Math.max(post.replyCount, rows.length),
                       shares: post.shareCount,
                       files: files.data?.files.length ?? 0,
                       issues: issues.denied

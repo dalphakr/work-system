@@ -7,7 +7,60 @@ import type {
   TranscriptionSpeaker,
   TranscriptTurn,
 } from "@work-system/protocol/transcriptions";
-import type { Channel } from "./api";
+import type { Channel, Thread } from "./api";
+
+type RecordedPost = Pick<Thread, "id" | "transcription">;
+
+export function isRecordingRoot(post: RecordedPost) {
+  return post.transcription?.rootId === post.id;
+}
+
+export function processingRecording(post: RecordedPost) {
+  return isRecordingRoot(post) && post.transcription?.status !== "ready"
+    ? post.transcription
+    : undefined;
+}
+
+// Work on the merged visible pages. A hidden or deleted row cannot create
+// a boundary, and a human reply under a turn has no generated siblings.
+export function followupBoundary(
+  parent: RecordedPost,
+  rows: readonly (RecordedPost &
+    Pick<Thread, "deletedAt" | "parentThreadId">)[],
+) {
+  const record = parent.transcription;
+  if (record?.status !== "ready" || record.turn) return;
+  const root = isRecordingRoot(parent);
+  if (!root && record.topic === undefined) return;
+  let firstHuman: string | undefined;
+  for (let index = rows.length - 1; index >= 0; index--) {
+    const row = rows[index];
+    if (!row || row.deletedAt || row.parentThreadId !== parent.id) continue;
+    const meta = row.transcription;
+    if (!meta) {
+      firstHuman = row.id;
+      continue;
+    }
+    if (
+      meta.rootId === record.rootId &&
+      (root ? meta.topic !== undefined : meta.turn?.topicThreadId === parent.id)
+    )
+      return firstHuman;
+  }
+}
+
+export function turnLocation(rootId: string, turn: TranscriptTurn) {
+  const { topicThreadId, threadId } = turn;
+  if (
+    !topicThreadId ||
+    !threadId ||
+    topicThreadId === threadId ||
+    topicThreadId === rootId ||
+    threadId === rootId
+  )
+    return;
+  return { kind: "thread" as const, id: topicThreadId, target: threadId };
+}
 
 export function canTranscribe(
   channel?: Pick<Channel, "type" | "archived" | "canPost"> | null,
@@ -67,22 +120,6 @@ type Timing = Pick<TranscriptionPost, "recordedAt" | "source">;
 // File creation and posting times tell us nothing about when a person spoke.
 export function recordingStart(record: Timing) {
   return record.source === "file" ? undefined : record.recordedAt;
-}
-
-export function spokenTime(record: Timing, startMs: number) {
-  const start = recordingStart(record);
-  return start ? clock.format(Date.parse(start) + startMs) : offset(startMs);
-}
-
-export function recordingSpan(record: Timing & { durationMs: number }) {
-  const start = recordingStart(record);
-  if (!start) return duration(record.durationMs);
-  const first = clock.format(new Date(start));
-  const last = clock.format(Date.parse(start) + record.durationMs);
-  if (first === last || record.durationMs < 60_000)
-    return `${first} · ${duration(record.durationMs)}`;
-  const suffix = last.slice(-2);
-  return `${first.endsWith(suffix) ? first.slice(0, -2).trimEnd() : first}–${last}`;
 }
 
 export function countLabel(count: number, noun: string) {

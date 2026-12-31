@@ -4,6 +4,12 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 import { createServer } from "vite";
+import {
+  firstFollowUp,
+  originalDestination,
+  recordingRoot,
+  topicPost,
+} from "../src/features/conversations/transcription/native.ts";
 
 const dialog = () => document.querySelector('[role="dialog"]');
 const buttons = (name, root = dialog()) =>
@@ -112,8 +118,9 @@ const original = [
   {
     id: "a",
     threadId: "a",
+    topicThreadId: "schedule",
     speaker: unknown,
-    topic: 6,
+    topic: 0,
     startMs: 1000,
     endMs: 2400,
     text: "Should we start on Friday?",
@@ -121,6 +128,7 @@ const original = [
   {
     id: "b",
     threadId: "b",
+    topicThreadId: "customer",
     speaker: { name: "Alex", id: "guest" },
     topic: 8,
     startMs: 4800,
@@ -130,8 +138,9 @@ const original = [
   {
     id: "c",
     threadId: "c",
+    topicThreadId: "schedule",
     speaker: unknown,
-    topic: 6,
+    topic: 0,
     startMs: 370000,
     endMs: 373000,
     text: "Friday is still tentative. [$20]",
@@ -157,10 +166,20 @@ const rootPost = {
 };
 const turnPost = (turn) => ({
   ...rootPost,
-  id: turn.id,
+  id: turn.threadId,
+  parentThreadId: turn.topicThreadId,
   body: turn.text,
   transcription: { ...meeting, turn },
 });
+const topicRow = (id, topic, body) => ({
+  ...rootPost,
+  id,
+  body,
+  parentThreadId: rootPost.id,
+  transcription: { ...meeting, topic },
+});
+const schedule = topicRow("schedule", 0, "Release schedule");
+const customer = topicRow("customer", 8, "Customer notice");
 const session = { workspace: { id: "ws" }, member: members[0] };
 const findLabel = (part) =>
   [...document.querySelectorAll("label")].find((label) =>
@@ -276,44 +295,163 @@ test("Speaker attribution does not grant authorship or impersonate a matching me
   assert.equal(row.authorId, "owner");
 });
 
-test("Transcript search, jump, scoped guest correction and Undo use real post IDs and revisions", async (t) => {
-  const { feature, h, show, user } = await setup(t);
-  const { MeetingReader, useMeetingReader, SpokenTime } = await feature(
+test("Only the first visible posted response after generated siblings gets a boundary", () => {
+  const opening = turnPost(original[0]);
+  const answer = turnPost(original[2]);
+  const reply = { id: "reply", type: "thread", parentThreadId: schedule.id };
+  const later = { ...reply, id: "later" };
+  const hidden = { ...reply, id: "secret", isPrivate: true };
+  const rootReply = { ...reply, parentThreadId: rootPost.id };
+  const activity = { ...reply, id: "event", type: "activity" };
+  assert.equal(recordingRoot(rootPost), true);
+  assert.equal(recordingRoot(schedule), false);
+  assert.equal(topicPost(schedule), true);
+  assert.equal(topicPost(opening), false);
+  assert.equal(firstFollowUp(rootPost, [schedule, customer]), undefined);
+  assert.equal(
+    firstFollowUp(rootPost, [schedule, customer, rootReply]),
+    reply.id,
+  );
+  assert.equal(firstFollowUp(schedule, [reply, later]), undefined);
+  assert.equal(firstFollowUp(schedule, [opening, answer]), undefined);
+  assert.equal(
+    firstFollowUp(
+      schedule,
+      [opening, answer, activity, hidden, reply, later],
+      true,
+    ),
+    reply.id,
+  );
+  assert.equal(
+    firstFollowUp(
+      schedule,
+      [opening, answer, activity, hidden, reply, later],
+      false,
+    ),
+    hidden.id,
+  );
+  assert.equal(
+    firstFollowUp(schedule, [
+      opening,
+      { ...reply, deletedAt: "removed" },
+      later,
+    ]),
+    later.id,
+  );
+  assert.equal(
+    firstFollowUp(schedule, [{ ...opening, deletedAt: "removed" }, reply]),
+    undefined,
+  );
+  assert.equal(firstFollowUp(schedule, [opening, rootReply]), undefined);
+  assert.equal(
+    firstFollowUp(answer, [{ ...reply, parentThreadId: answer.id }]),
+    undefined,
+  );
+  assert.equal(firstFollowUp(schedule, [reply, opening, later]), later.id);
+  for (const origin of [
+    { authorAgent: "Local", agentPostKind: "answer" },
+    { authorCloudAgent: { id: "agent" } },
+    { viaPlugin: "Plugin" },
+  ]) {
+    assert.equal(
+      firstFollowUp(schedule, [
+        opening,
+        answer,
+        { ...reply, ...origin },
+        later,
+      ]),
+      reply.id,
+    );
+  }
+});
+
+test("Original jumps use the real topic, including topic zero, and reject inaccessible or unrelated destinations", () => {
+  for (const turn of original) {
+    const topic = turn.topic === 0 ? schedule : customer;
+    const thread = turnPost(turn);
+    const source = { thread, ancestors: [rootPost, topic] };
+    const target = { kind: "thread", id: topic.id, replyId: thread.id };
+    assert.deepEqual(originalDestination(rootPost, turn, source), target);
+    assert.deepEqual(
+      originalDestination(
+        rootPost,
+        { ...turn, topicThreadId: undefined },
+        source,
+      ),
+      target,
+    );
+    assert.equal(
+      originalDestination(rootPost, turn, { ...source, ancestors: [rootPost] }),
+      undefined,
+    );
+    for (const changes of [
+      { deletedAt: "deleted" },
+      { channelId: "elsewhere" },
+      { isPrivate: true },
+      { parentThreadId: "other" },
+      { transcription: undefined },
+    ]) {
+      assert.equal(
+        originalDestination(rootPost, turn, {
+          ...source,
+          thread: { ...thread, ...changes },
+        }),
+        undefined,
+      );
+    }
+  }
+});
+
+async function openMenu(t, row, overrides = {}) {
+  const { feature, h, show, user, loader } = await setup(t);
+  const { MeetingReader, TranscriptMenu } = await feature(
     "transcription/reader.tsx",
   );
-  const { TopicBranch } = await feature("transcription/branch.tsx");
-  globalThis.CSS = { escape: (id) => id };
+  const { ThreadMenuItems } = await loader.ssrLoadModule(
+    "@work-system/ui/patterns/thread/thread-menu-items",
+  );
+  const { Menu } = await import("@base-ui/react/menu");
+  const writes = [],
+    visits = [],
+    reads = [];
   let transcript = {
-    rootId: "meeting",
-    title: "Scheduling",
+    rootId: rootPost.id,
+    title: rootPost.body,
     revision: 7,
-    turns: original,
+    turns: overrides.turns ?? original,
   };
-  const writes = [];
+  const root = overrides.root ?? rootPost;
   const p = {
     session,
-    location: { kind: "thread", id: "meeting" },
+    location: { kind: "channel", id: root.channelId },
+    navigate: (...args) => visits.push(args),
     command: async (def, input) => {
+      reads.push(def.name);
       if (def.name === "transcription.get") return transcript;
-      if (def.name === "thread.get") return { thread: rootPost };
-      if (def.name === "thread.listReplies") {
-        assert.equal(input.threadId, "a");
-        return { threads: [turnPost(original[2])], nextBefore: null };
+      if (def.name === "thread.get") {
+        if (input.threadId === root.id) return { thread: root, ancestors: [] };
+        const turn = transcript.turns.find(
+          (t) => t.threadId === input.threadId,
+        );
+        return {
+          thread: turnPost(turn),
+          ancestors: [root, turn.topic === 0 ? schedule : customer],
+        };
       }
       if (def.name === "transcription.identify") {
         writes.push(input);
         transcript = {
           ...transcript,
           revision: transcript.revision + 1,
-          turns: transcript.turns.map((turn) =>
-            turn.id === input.turnId
+          turns: transcript.turns.map((t) =>
+            t.id === input.turnId
               ? {
-                  ...turn,
+                  ...t,
                   speaker: input.name
-                    ? { id: "guest2", name: input.name }
+                    ? { id: "corrected", name: input.name }
                     : unknown,
                 }
-              : turn,
+              : t,
           ),
         };
         return transcript;
@@ -321,56 +459,79 @@ test("Transcript search, jump, scoped guest correction and Undo use real post ID
       return { members };
     },
   };
-  function Contents() {
-    const reader = useMeetingReader();
-    return h(
-      "div",
-      null,
+  show(
+    h(
+      MeetingReader,
+      { p },
       h(
-        "button",
-        { onClick: () => reader.open(rootPost, "search") },
-        "Search transcript",
-      ),
-      h(TopicBranch, {
-        p,
-        number: 1,
-        head: { ...turnPost(original[0]), replyCount: 1 },
-        render: (row, part) =>
+        Menu.Root,
+        { defaultOpen: true },
+        h(Menu.Trigger, null, "More"),
+        h(
+          Menu.Portal,
+          null,
           h(
-            "div",
-            { "data-thread-row-focus": row.id, tabIndex: 0 },
-            part.gapMinutes && `${part.gapMinutes} min later`,
-            h(SpokenTime, { row, recorder: "Recorder" }),
+            Menu.Positioner,
+            null,
+            h(
+              Menu.Popup,
+              null,
+              h(ThreadMenuItems, {
+                frame: "main",
+                canReact: true,
+                canReply: true,
+                canViewContext: true,
+                isAuthor: recordingRoot(row),
+                generated: !!row.transcription,
+                transcriptActions: h(TranscriptMenu, { row }),
+              }),
+            ),
           ),
-      }),
-    );
-  }
-  show(h(MeetingReader, { p }, h(Contents)));
-  await until(() => document.body.textContent.includes("6 min later"));
-  await user.click(button("Topic 1, 2 posts", document));
-  assert.equal(document.querySelector('[data-thread-row-focus="c"]'), null);
-  await user.click(button("Search transcript", document));
-  await until(() => document.querySelector("[data-transcript-search]"));
-  const field = document.querySelector("[data-transcript-search]");
-  assert.equal(document.activeElement, field);
-  await user.type(field, "Friday");
-  assert.match(text(), /1 of 2/);
-  await user.click(button("Next match"));
-  assert.match(text(), /2 of 2/);
-  assert.equal(
-    dialog().querySelector('[aria-current="true"]').textContent,
-    "06:10",
-  );
-  await user.click(
-    button(
-      "Go to post",
-      dialog().querySelector('[aria-current="true"]').closest("li"),
+        ),
+      ),
     ),
   );
-  await until(() => document.activeElement.dataset.threadRowFocus === "c");
-  const c = document.querySelector('[data-thread-row-focus="c"]');
-  await user.click(button("Identify", c));
-  await until(() => findLabel("Someone outside the workspace"));
+  const entries = () => [...document.querySelectorAll('[role="menuitem"]')];
+  const item = (name) =>
+    entries().find((el) => el.textContent.trim().startsWith(name));
+  await until(() => item("View context"));
+  const labels = entries().map((el) => el.textContent.trim());
+  const actions = labels.slice(labels.indexOf("View context") + 1);
+  return { user, item, labels, actions, visits, writes, reads };
+}
+
+test("Root search retains position across Back, corrects only one utterance and supports Undo", async (t) => {
+  const { user, item, actions, writes, reads } = await openMenu(t, rootPost);
+  assert.deepEqual(actions.slice(0, 2), [
+    "View original transcript",
+    "Search transcript",
+  ]);
+  assert.ok(item("Delete"));
+  assert.equal(item("Edit"), undefined);
+  assert.ok(item("Share") && item("Reply") && item("Add reaction"));
+  assert.ok(!reads.includes("transcription.get"));
+  await user.click(item("Search transcript"));
+  await until(() =>
+    document.activeElement.hasAttribute("data-transcript-search"),
+  );
+  await user.type(document.activeElement, "Friday");
+  await user.click(button("Next match"));
+  assert.match(text(), /2 of 2/);
+  const active = () =>
+    dialog().querySelector('[aria-current="true"]').closest("li");
+  assert.ok(button("Select 06:10", active()));
+  await user.click(button("Identify", active()));
+  await until(() => button("Back"));
+  await user.click(button("Back"));
+  await until(() => button("Next match"));
+  assert.equal(
+    document.querySelector("[data-transcript-search]").value,
+    "Friday",
+  );
+  assert.match(text(), /2 of 2/);
+  assert.match(active().textContent, /Unclear speech/);
+  await user.click(button("Identify", active()));
+  await until(() => findLabel("Only this post"));
   assert.doesNotMatch(text(), /Former/);
   await user.click(findLabel("Only this post"));
   await user.click(findLabel("Someone outside the workspace"));
@@ -449,132 +610,98 @@ test("Undo clears the last speech post and yields to manual scrolling", async (t
   assert.equal(port.style.scrollPaddingBottom, "");
 });
 
-test("Root original focuses search and Go to post returns to the 19:02 correction in a collapsed topic", async (t) => {
-  const { feature, h, show, user } = await setup(t);
-  const { MeetingReader, SpokenTime } = await feature(
-    "transcription/reader.tsx",
-  );
-  const { TopicBranch, TurnGap } = await feature("transcription/branch.tsx");
-  const { threadLocation } = await feature("data.ts");
-  globalThis.CSS = { escape: (id) => id };
-  const unassigned = { id: "local-turn", name: "Unknown speaker" };
-  const root = {
-    replyAuthors: [{ authorId: "owner", speaker: unassigned }],
-    ...rootPost,
-    transcription: { ...meeting, durationMs: 1150000, postCount: 3 },
-  };
-  const { isRecordingCount, Recording } = await feature(
-    "transcription/posts.tsx",
-  );
-  assert.equal(isRecordingCount(root), true);
-  assert.equal(isRecordingCount({ ...rootPost, replyCount: 0 }), false);
-  assert.equal(
-    isRecordingCount({ ...turnPost(original[0]), replyCount: 1 }),
-    false,
-  );
-  assert.equal(isRecordingCount({ id: "ordinary", replyCount: 1 }), false);
-  assert.equal(threadLocation(root).transcriptionChannelId, root.channelId);
+test("Topic zero opens its first original line and jumps to a later correction on the same native topic", async (t) => {
   const turns = original.map((turn, i) => ({
     ...turn,
-    speaker: i === 2 ? unassigned : turn.speaker,
     startMs: [138000, 494000, 1142000][i],
     endMs: [140000, 498000, 1145000][i],
     text: i === 1 ? "I can check on Friday." : turn.text,
   }));
-  assert.equal(
-    threadLocation(turnPost(turns[0])).transcriptionChannelId,
-    undefined,
-  );
-  let correction;
-  const p = {
-    session,
-    location: { kind: "thread", id: root.id },
-    command: async (def, input) => {
-      if (def.name === "transcription.identify") {
-        correction = input;
-        return { rootId: root.id, title: "Scheduling", turns, revision: 8 };
-      }
-      if (def.name === "transcription.get")
-        return { rootId: root.id, title: "Scheduling", turns, revision: 7 };
-      if (def.name === "thread.get") return { thread: root };
-      if (def.name === "thread.listReplies")
-        return { threads: [turnPost(turns[2])], nextBefore: null };
-      return { members };
-    },
-  };
-  function Contents() {
-    return h(
-      "div",
-      null,
-      h(Recording, { p, row: root, members }),
-      h(TopicBranch, {
-        p,
-        head: { ...turnPost(turns[0]), replyCount: 1 },
-        number: 1,
-        render: (row, part) =>
-          h(
-            "div",
-            { "data-thread-row-focus": row.id, tabIndex: 0 },
-            part.gapMinutes &&
-              h(TurnGap, { minutes: part.gapMinutes, size: "compact" }),
-            h(SpokenTime, { row, recorder: "Recorder" }),
-            row.body,
-          ),
-      }),
-    );
-  }
-  show(h(MeetingReader, { p }, h(Contents)));
-  await until(() => document.body.textContent.includes("16 min later"));
-  assert.equal(document.querySelector("[data-transcript-highlight]"), null);
-  await user.click(button("Topic 1, 2 posts", document));
-  assert.ok(
-    document.querySelector(
-      '[data-slot="avatar-fallback"] svg.lucide-user-round',
-    ),
-  );
-  await user.click(button("Transcript", document));
-  await until(() =>
-    document.activeElement.hasAttribute("data-transcript-search"),
-  );
-  await user.type(document.activeElement, "Friday");
-  for (const time of ["02:18", "08:14", "19:02"]) {
-    if (time !== "02:18") await user.click(button("Next match"));
-    assert.equal(
-      dialog().querySelector('[aria-current="true"]').textContent,
-      time,
-    );
-  }
+  const { user, item, actions, visits, reads } = await openMenu(t, schedule, {
+    turns,
+  });
+  assert.equal(actions[0], "View original transcript");
+  assert.equal(item("Search transcript"), undefined);
+  assert.equal(item("Identify speaker"), undefined);
+  assert.equal(item("Delete"), undefined);
+  await user.click(item("View original transcript"));
+  await until(() => button("Select 02:18"));
+  assert.equal(button("Select 02:18").getAttribute("aria-current"), "true");
+  await user.type(document.querySelector("[data-transcript-search]"), "Friday");
+  await user.click(button("Next match"));
+  await user.click(button("Next match"));
   assert.match(text(), /3 of 3/);
-  const selected = dialog()
-    .querySelector('[aria-current="true"]')
-    .closest("li");
-  assert.match(selected.textContent, /Unclear speech/);
-  assert.doesNotMatch(selected.textContent, /Guest|US/);
-  assert.ok(selected.querySelector("svg.lucide-user-round"));
-  assert.ok(button("Identify", selected));
-  await user.click(button("Go to post", selected));
-  await until(() => document.activeElement.dataset.threadRowFocus === "c");
-  const marked = document.querySelector("[data-transcript-highlight]");
-  assert.equal(marked.dataset.transcriptEntry, "c");
-  assert.match(marked.textContent, /16 min later/);
-  assert.equal(
-    button("Topic 1, 2 posts", document).getAttribute("aria-expanded"),
-    "true",
-  );
-  await until(() => !document.querySelector("[data-transcript-highlight]"));
-  assert.equal(document.activeElement.dataset.threadRowFocus, "c");
-  assert.doesNotMatch(marked.textContent, /Guest/);
-  assert.ok(button("Identify", marked));
-  await user.click(button("Transcript", document));
+  assert.equal(button("Select 19:02").getAttribute("aria-current"), "true");
+  await user.click(button("Go to post"));
+  await until(() => visits.length === 1);
+  assert.deepEqual(visits[0], [
+    { kind: "thread", id: schedule.id, replyId: "c" },
+    { element: "thread" },
+  ]);
+  assert.ok(!reads.includes("thread.listReplies"));
+});
+
+test("Unassigned speech is identified in its own menu and original, with no guest or initials", async (t) => {
+  const turn = {
+    ...original[2],
+    speaker: { id: "unassigned", name: "Unknown speaker" },
+  };
+  const { user, item, actions, writes } = await openMenu(t, turnPost(turn), {
+    turns: [turn],
+  });
+  assert.deepEqual(actions.slice(0, 2), [
+    "View original transcript",
+    "Identify speaker…",
+  ]);
+  assert.equal(item("Delete"), undefined);
+  await user.click(item("View original transcript"));
   await until(() => button("Identify"));
+  assert.match(text(), /Unclear speech/);
+  assert.doesNotMatch(text(), /Guest|US/);
+  assert.ok(dialog().querySelector("svg.lucide-user-round"));
   await user.click(button("Identify"));
   await until(() => findLabel("Teammate"));
-  assert.match(text(), /Identify speaker/);
   await user.click(findLabel("Teammate"));
   await user.click(button("Apply to 1 post"));
-  await until(() => correction);
-  assert.equal(correction.turnId, "c");
-  assert.equal(correction.scope, "turn");
+  await until(() => writes.length === 1);
+  assert.equal(writes[0].turnId, turn.id);
+  assert.equal(writes[0].scope, "turn");
+});
+
+test("Named speech can be unlinked without giving the recorder ordinary edit rights to the turn", async (t) => {
+  const { item, user, writes } = await openMenu(t, turnPost(original[1]));
+  assert.equal(item("Edit"), undefined);
+  assert.equal(item("Delete"), undefined);
+  assert.equal(item("Search transcript"), undefined);
+  await user.click(item("Change speaker"));
+  await until(() => findLabel("Unlink speaker"));
+  assert.ok(button("Cancel"));
+  assert.equal(button("Back"), undefined);
+  await user.click(findLabel("Unlink speaker"));
+  await user.click(button("Apply to 1 post"));
+  await until(() => writes.length === 1);
+  assert.deepEqual(writes[0], {
+    rootId: rootPost.id,
+    turnId: "b",
+    scope: "turn",
+    revision: 7,
+  });
+});
+
+test("Read-only attribution allows opening the original but never correction", async (t) => {
+  const root = { ...rootPost, transcription: { ...meeting, canManage: false } };
+  const row = turnPost(original[1]);
+  row.transcription.canManage = false;
+  const { item, user } = await openMenu(t, row, { root });
+  assert.equal(item("Change speaker"), undefined);
+  await user.click(item("View original transcript"));
+  await until(() => button("Go to post"));
+  assert.equal(button("Select 00:04").getAttribute("aria-current"), "true");
+  assert.equal(button("Change speaker"), undefined);
+  assert.equal(button("Identify"), undefined);
+  assert.match(text(), /Guest/);
+  window.dispatchEvent(new Event("work-system:unauthenticated"));
+  await until(() => !dialog());
 });
 
 test("Recording times use capture start, never publication time, with relative-only imports", async (t) => {
@@ -696,17 +823,29 @@ test("Processing receipt badge follows the native time and topic titles are shar
     header.lastElementChild.querySelector("svg").getAttribute("stroke-width"),
     "1.5",
   );
-  const { TopicBranch } = await feature("transcription/branch.tsx");
   const titled = { ...original[0], topicTitle: "Launch planning" };
-  show(
-    h(TopicBranch, {
-      p: { session, location: {} },
-      head: { ...turnPost(titled), replyCount: 0 },
-      number: 1,
-      render: () => null,
-    }),
+  const { postAuthor, threadActivities } = await feature("post-author.ts");
+  const { RecordingProgress } = await feature("transcription/posts.tsx");
+  for (const row of [rootPost, schedule, turnPost(titled)]) {
+    show(
+      h(ThreadRow, {
+        author: postAuthor(row, members),
+        timestamp: "Dec 31, 26",
+        children: row.body,
+        attachments: h(RecordingProgress, { p: { session }, row }),
+      }),
+    );
+    assert.match(document.body.textContent, /Dec 31, 26/);
+    assert.doesNotMatch(
+      document.body.textContent,
+      /Transcribed|Guest|Transcript|Identify|Recorded conversation/,
+    );
+  }
+  assert.match(document.body.textContent, /S2/);
+  assert.equal(
+    threadActivities({ ...rootPost, replyCount: 2 }, [], members).replies.count,
+    2,
   );
-  assert.ok(button("Launch planning, 1 post", document));
   const { Original } = await feature("transcription/dialogs.tsx");
   const { Dialog, DialogContent } = await loader.ssrLoadModule(
     "@work-system/ui/components/ui/dialog",

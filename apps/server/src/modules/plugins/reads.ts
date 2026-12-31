@@ -79,6 +79,12 @@ function visible(ctx: CommandContext, scope: Scope) {
   const shared = sql`not ${threads.isPrivate} and not exists(select 1 from ${threads} a where a.id=any(${threads.path}) and a.is_private) and exists(select 1 from ${channels} ch where ch.id=${threads.channelId} and ch.type not in ('dm','group_dm','self'))`;
   return and(visiblePost(ctx.actor.memberId), or(shared, bound));
 }
+export function scopedConversationContext(
+  ctx: CommandContext,
+  scope: Scope,
+): CommandContext {
+  return { ...ctx, pluginPosts: visible(ctx, scope) };
+}
 async function channel(ctx: CommandContext, scope: Scope, id: string) {
   const row = await visibleChannel(ctx.db, ctx.actor, id);
   if (!row || (direct(row) && scope.channelId !== id)) throw missing();
@@ -107,22 +113,9 @@ async function permitted(ctx: CommandContext, scope: Scope, id: string) {
   }
 }
 async function render(ctx: CommandContext, scope: Scope, posts: Thread[]) {
-  const raw = await threadViews(
-    { ...ctx, pluginPosts: visible(ctx, scope) },
-    posts,
-  );
+  const raw = await threadViews(scopedConversationContext(ctx, scope), posts);
   const out = [];
   for (const p of raw) {
-    const [replies] = await ctx.db
-      .select({ n: count() })
-      .from(threads)
-      .where(
-        and(
-          eq(threads.parentThreadId, p.id),
-          isNull(threads.deletedAt),
-          visible(ctx, scope),
-        ),
-      );
     const links = await ctx.db
       .select({ channel: threads.channelId })
       .from(threads)
@@ -149,7 +142,6 @@ async function render(ctx: CommandContext, scope: Scope, posts: Thread[]) {
           p.parentThreadId && (await permitted(ctx, scope, p.parentThreadId))
             ? p.parentThreadId
             : null,
-        replyCount: replies?.n ?? 0,
         shareCount: shares,
       }),
     );
@@ -189,6 +181,7 @@ async function scopedThreads<
     kept.push({
       ...item,
       ...view,
+      ...("transcription" in item && { transcription: view.transcription }),
       ...("parentFirstLine" in item && {
         parentFirstLine: view.parentThreadId ? item.parentFirstLine : null,
       }),
@@ -360,7 +353,15 @@ export async function scopedCommand(
       found.length < Math.max(101, q.offset + searchPageSize + 1)
     ) {
       const page = s.threads.output.parse(
-        await registered(registry, name, { ...q, offset }, ctx),
+        await registered(
+          registry,
+          name,
+          { ...q, offset },
+          {
+            ...ctx,
+            pluginPosts: visible(ctx, scope),
+          },
+        ),
       );
       for (const hit of page.results) {
         if (!(await permitted(ctx, scope, hit.id))) continue;
@@ -495,7 +496,8 @@ export async function scopedCommand(
       file,
       instanceId,
     );
-  const range = visible(ctx, scope);
+  const scoped = scopedConversationContext(ctx, scope);
+  const range = scoped.pluginPosts;
   switch (actual) {
     case accountCommands.getSession.name: {
       const me = accountCommands.getSession.output.parse(
@@ -577,7 +579,7 @@ export async function scopedCommand(
       return scopedPages(
         async (offset, limit) =>
           c.followed.output.parse(
-            await registered(registry, actual, { ...q, offset, limit }, ctx),
+            await registered(registry, actual, { ...q, offset, limit }, scoped),
           ),
         (page) => scopedThreads(ctx, scope, page),
         q.offset,
@@ -590,7 +592,7 @@ export async function scopedCommand(
       return scopedPages(
         async (offset, limit) =>
           c.sent.output.parse(
-            await registered(registry, actual, { ...q, offset, limit }, ctx),
+            await registered(registry, actual, { ...q, offset, limit }, scoped),
           ),
         (page) => scopedThreads(ctx, scope, page),
         q.offset,
@@ -602,7 +604,7 @@ export async function scopedCommand(
       return scopedPages(
         async (offset, limit) =>
           c.later.output.parse(
-            await registered(registry, actual, { ...q, offset, limit }, ctx),
+            await registered(registry, actual, { ...q, offset, limit }, scoped),
           ),
         (page) => scopedThreads(ctx, scope, page),
         q.offset,
@@ -614,7 +616,7 @@ export async function scopedCommand(
       return scopedPages(
         async (offset, limit) =>
           c.notifications.output.parse(
-            await registered(registry, actual, { ...q, offset, limit }, ctx),
+            await registered(registry, actual, { ...q, offset, limit }, scoped),
           ),
         async (page) => {
           const posts = new Map(

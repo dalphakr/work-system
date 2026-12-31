@@ -15,7 +15,11 @@ import { verifiedView } from "./bridge.ts";
 import { type FileIndex, projectFileIndex } from "./file-index.ts";
 import { readableReference } from "./file-scope.ts";
 import { mime, roots } from "./files.ts";
-import { conversationReadScope, scopedPost } from "./reads.ts";
+import {
+  conversationReadScope,
+  scopedConversationContext,
+  scopedPost,
+} from "./reads.ts";
 import { installation, listActiveFileTypes, releaseInfo } from "./releases.ts";
 
 type Request = z.infer<typeof pluginCommands.resolveLinks.input>;
@@ -99,9 +103,10 @@ export async function resolveLinks(
       case "thread": {
         const post = await scopedPost(ctx, scope, id);
         // 01 D-45: private conversation links read as a label in the name.
-        const previews = await rewriteConversationLinksForPreview(ctx, [
-          post.body,
-        ]);
+        const previews = await rewriteConversationLinksForPreview(
+          scopedConversationContext(ctx, scope),
+          [post.body],
+        );
         return {
           found: true,
           kind,

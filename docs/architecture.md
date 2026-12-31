@@ -55,7 +55,7 @@ Work System 앱의 구조와, 여러 세션이 같은 저장소에서 병렬로 
 
 ## Recorded conversations
 
-[On-device transcription](transcription-engine.md) turns local microphone and meeting audio into ordinary channel posts. The client owns capture, recognition, speaker separation and topic grouping. The server checks channel access, issues one processing root, then commits the speaker turns as threaded replies in one transaction. A separate projection serves the chronological transcript to authorized readers. Paired control sessions exchange temporary text, timing and control signals. Audio and speaker features stay on the device that captured them.
+[On-device transcription](transcription-engine.md) turns local microphone and meeting audio into ordinary channel posts. The client owns capture, recognition, speaker separation and topic grouping. The server checks channel access and creates one processing post. It then commits one child post per topic and all speaker turns under their topics in a single transaction. Ordinary replies work at every level. Only generated posts have transcript metadata. Each recorded turn links to its topic and its own post. Authorized readers can use those links to move between the discussion and the chronological original, which excludes later replies. Paired control sessions exchange temporary text, timing and control signals. Audio and speaker features stay on the device that captured them.
 
 ## Thread context and agent history
 

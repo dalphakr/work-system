@@ -44,6 +44,7 @@ const topicTitle = z
 export const transcriptTurn = z.object({
   id,
   threadId: id,
+  topicThreadId: id,
   ...speech,
   speaker: transcriptionSpeaker,
   topic,
@@ -57,7 +58,8 @@ export const transcriptionPost = z.object({
   durationMs: ms,
   recordedAt: z.iso.datetime().optional(),
   speakerCount: z.int().nonnegative(),
-  postCount: z.int().nonnegative().optional(),
+  // Present only on the generated topic post. Topic zero is valid.
+  topic: topic.optional(),
   revision: z.int().nonnegative(),
   canManage: z.boolean(),
   error: z.string().optional(),

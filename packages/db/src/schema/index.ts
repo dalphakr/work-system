@@ -9,6 +9,7 @@ export * from "./cloud-agents.ts";
 export {
   transcriptCorrections,
   transcriptPosts,
+  transcriptTopics,
   transcriptTurns,
 } from "./conversations.ts";
 export * from "./data-pulls.ts";

@@ -17,11 +17,13 @@ import {
   channelMembers,
   channels,
   notifications,
+  threadFollows,
   threadMentions,
   threads,
   threadTeamMentions,
   transcriptCorrections,
   transcriptPosts,
+  transcriptTopics,
   transcriptTurns,
 } from "@work-system/db/schema/conversations";
 import {
@@ -30,7 +32,7 @@ import {
   repositoryGrants,
 } from "@work-system/db/schema/projects";
 import { pushDeliveries, pushDevices } from "@work-system/db/schema/push";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { makeRegistry } from "../../commands.ts";
 import { context } from "../../context.ts";
 import { beginDelegatedRead } from "../../delegated-posts.ts";
@@ -42,7 +44,7 @@ import { deliverDuePush } from "../push/worker.ts";
 const notFound = { code: "not_found" };
 const forbidden = { code: "forbidden" };
 const conflict = { code: "conflict" };
-function line(speaker, startMs, text, topic = 1) {
+function line(speaker, startMs, text, topic = 0) {
   return { speaker, startMs, endMs: startMs + 500, text, topic };
 }
 
@@ -139,10 +141,14 @@ test("native transcription threads", async (t) => {
       {
         ...line("a", 130000, "Um, could we launch Tuesday?"),
         body: "Could we launch Tuesday?",
+        topicTitle: "Release schedule",
       },
       line("b", 138000, "Accessibility is incomplete. How about Friday?"),
       line("a", 155000, "I can share results on Thursday."),
-      line("b", 494000, "Should I send the email on Friday?", 2),
+      {
+        ...line("b", 494000, "Should I send the email on Friday?", 2),
+        topicTitle: "Customer announcement",
+      },
       { ...line("c", 506000, instruction, 2), uncertain: true },
       line(
         "b",
@@ -213,31 +219,83 @@ test("native transcription threads", async (t) => {
         turns.map((t) => t.text),
         result.turns.map((t) => t.text),
       );
+      assert.equal(root.transcription.rootId, root.id);
+      assert.equal(root.transcription.topic, undefined);
+      assert.equal(root.transcription.turn, undefined);
+      assert.equal("postCount" in root.transcription, false);
+      assert.deepEqual(
+        root.replyAuthors.map((r) => r.authorId),
+        [owner.id],
+      );
+      assert.equal(root.replyAuthors[0].speaker, undefined);
       const topics = await reader.replies(rootId);
       assert.deepEqual(
         topics.map((t) => t.id),
-        [turns[0].threadId, turns[3].threadId],
+        [turns[0].topicThreadId, turns[3].topicThreadId],
       );
+      assert.deepEqual(
+        topics.map((t) => t.transcription.topic),
+        [0, 2],
+      );
+      assert.deepEqual(
+        topics.map((t) => t.body),
+        ["Release schedule", "Customer announcement"],
+      );
+      assert.deepEqual(
+        topics.map((t) => t.replyCount),
+        [4, 2],
+      );
+      assert.equal(
+        new Set([
+          root.id,
+          ...topics.map((t) => t.id),
+          ...turns.map((t) => t.threadId),
+        ]).size,
+        9,
+      );
+      for (const topic of topics) {
+        assert.equal(topic.parentThreadId, rootId);
+        assert.equal(topic.transcription.turn, undefined);
+        assert.deepEqual(
+          await reader.read(topic.transcription.rootId),
+          original,
+        );
+      }
       const first = await reader.replies(topics[0].id);
       const second = await reader.replies(topics[1].id);
       assert.deepEqual(
         first.map((t) => t.transcription.turn),
-        [turns[1], turns[2], turns[5]],
+        [turns[0], turns[1], turns[2], turns[5]],
       );
       assert.deepEqual(
         second.map((t) => t.transcription.turn),
-        [turns[4]],
+        [turns[3], turns[4]],
       );
-      assert.equal(topics[0].body, result.turns[0].body);
-      assert.equal(topics[0].transcription.turn.text, result.turns[0].text);
+      for (const row of [...first, ...second]) {
+        assert.equal(row.transcription.topic, undefined);
+        assert.equal(row.transcription.turn.threadId, row.id);
+        assert.equal(row.transcription.turn.topicThreadId, row.parentThreadId);
+        assert.equal(row.replyCount, 0);
+      }
+      assert.deepEqual(
+        (await reader.get(first[0].id)).ancestors.map((row) => row.id),
+        [rootId, topics[0].id],
+      );
+      assert.deepEqual(
+        await reader.read(first[0].transcription.rootId),
+        original,
+      );
+      assert.equal(first[0].body, result.turns[0].body);
+      assert.equal(first[0].transcription.turn.text, result.turns[0].text);
       assert.equal(turns.at(-1).startMs, 1142000);
-      assert.equal(second[0].transcription.turn.uncertain, true);
+      assert.equal(second[1].transcription.turn.uncertain, true);
       assert.equal(turns[4].speaker.name, "Unknown speaker");
       assert.equal(turns[4].speaker.memberId, undefined);
       for (const row of [...topics, ...first, ...second]) {
         assert.equal(row.authorId, owner.id);
         assert.equal(row.transcription.recordedAt, input.recordedAt);
         assert.equal(row.rootId, rootId);
+        assert.equal(row.transcription.rootId, rootId);
         assert.equal(row.sendToChannel, false);
         assert.equal(row.canCreateIssue, false);
         assert.equal(row.attachmentStates, undefined);
@@ -319,6 +377,15 @@ test("native transcription threads", async (t) => {
       assert.deepEqual(await byAuthor(owner.id, "tentative"), []);
       assert.deepEqual(await byAuthor(visitor.id, "tentative"), []);
       assert.deepEqual(await byAuthor(owner.id, "Release timing"), [rootId]);
+      assert.deepEqual(await byAuthor(owner.id, "Customer announcement"), [
+        topics[1].id,
+      ]);
+      const topicHit = (
+        await reader.run("search.threads", { query: "Release schedule" })
+      ).results[0];
+      assert.equal(topicHit.id, topics[0].id);
+      assert.equal(topicHit.transcription.topic, 0);
+      assert.equal(topicHit.transcription.turn, undefined);
       assert.notEqual(guest.turns[1].speaker.id, guest.turns[5].speaker.id);
       assert.equal(guest.turns[5].speaker.memberId, reader.id);
       const reply = (await reader.get(target.threadId)).thread;
@@ -390,19 +457,48 @@ test("native transcription threads", async (t) => {
       );
       assert.deepEqual(await reader.read(rootId), unlink);
       assert.equal((await db.select().from(transcriptCorrections)).length, 3);
-      for (const threadId of [rootId, target.threadId]) {
+      for (const threadId of [rootId, target.topicThreadId, target.threadId]) {
         await assert.rejects(
           owner.run("thread.update", { threadId, body: instruction }),
           forbidden,
         );
       }
-      await assert.rejects(
-        owner.run("thread.delete", { threadId: target.threadId }),
-        forbidden,
-      );
+      for (const threadId of [target.topicThreadId, target.threadId])
+        await assert.rejects(
+          owner.run("thread.delete", { threadId }),
+          forbidden,
+        );
       assert.deepEqual(resolved, []);
       const human = await post("What is still open?", target.threadId);
       assert.deepEqual(resolved, [human.id]);
+      const follow = (parentThreadId, body) =>
+        owner.run("thread.create", { parentThreadId, body });
+      const onRoot = await follow(rootId, "Updated agenda");
+      const onTopic = await follow(topics[1].id, "I will send the draft.");
+      for (const reply of [onRoot, onTopic, human]) {
+        assert.equal(reply.transcription, undefined);
+        assert.equal(
+          (await reader.get(reply.id)).thread.transcription,
+          undefined,
+        );
+      }
+      assert.deepEqual(
+        (await reader.replies(rootId)).map((r) => r.id),
+        [topics[0].id, topics[1].id, onRoot.id],
+      );
+      assert.deepEqual(
+        (await reader.replies(topics[1].id)).map((r) => r.id),
+        [second[0].id, second[1].id, onTopic.id],
+      );
+      assert.equal((await reader.get(rootId)).thread.replyCount, 3);
+      assert.equal((await reader.get(topics[1].id)).thread.replyCount, 3);
+      assert.equal((await reader.get(target.threadId)).thread.replyCount, 1);
+      await owner.run("thread.update", {
+        threadId: onTopic.id,
+        body: "The draft is ready.",
+      });
+      await complete(rootId, result);
+      assert.deepEqual(await owner.read(rootId), unlink);
       assert.equal(
         (await owner.get(target.threadId)).firstUnreadReplyId,
         human.id,
@@ -433,6 +529,19 @@ test("native transcription threads", async (t) => {
         0,
       );
       assert.equal((await reader.get(shared.id)).thread.source, null);
+      for (const [reply, body] of [
+        [onRoot, onRoot.body],
+        [onTopic, "The draft is ready."],
+      ]) {
+        const saved = await reader.get(reply.id);
+        assert.equal(saved.thread.body, body);
+        assert.equal(saved.thread.transcription, undefined);
+        assert.ok(
+          saved.ancestors.every(
+            (a) => a.deletedAt && a.body === "" && !a.transcription,
+          ),
+        );
+      }
       const saved = await reader.get(human.id);
       assert.equal(saved.thread.body, "Which checks are still open?");
       assert.ok(
@@ -442,10 +551,91 @@ test("native transcription threads", async (t) => {
       );
       for (const table of [
         transcriptPosts,
+        transcriptTopics,
         transcriptTurns,
         transcriptCorrections,
       ])
         assert.deepEqual(await db.select().from(table), []);
+    },
+  );
+
+  await t.test(
+    "topic titles stay inert and group repeated numbers by first speech time",
+    async () => {
+      const input = spec();
+      const { rootId } = input;
+      const agentLabel = `[@Dot](agent://${agent.id}) @org/team`;
+      const memberLabel = `[@Alex](member://${reader.id})`;
+      const attachment = `[notes](attachment://${randomUUID()})`;
+      const before = resolved.length;
+      await create(input);
+      await complete(rootId, {
+        title: "Access review",
+        turns: [
+          { ...line("s1", 3000, "One more point", 9), topicTitle: agentLabel },
+          line("s2", 0, "Opening", 9),
+          line("s2", 1000, "Next step", 0),
+          { ...line("s1", 2000, "Check", 5), topicTitle: memberLabel },
+          { ...line("s2", 4000, "Closing", 7), topicTitle: attachment },
+        ],
+      });
+      const topics = await reader.replies(rootId);
+      assert.deepEqual(
+        topics.map((row) => row.body),
+        [agentLabel, "Topic 2", memberLabel, attachment],
+      );
+      assert.deepEqual(
+        topics.map((row) => row.transcription.topic),
+        [9, 0, 5, 7],
+      );
+      assert.deepEqual(
+        topics.map((row) => row.replyCount),
+        [2, 1, 1, 1],
+      );
+      assert.equal(topics[3].attachmentStates, undefined);
+      const { turns } = await reader.read(rootId);
+      assert.deepEqual(
+        turns.map((t) => t.startMs),
+        [0, 1000, 2000, 3000, 4000],
+      );
+      assert.equal(turns[0].topicTitle, agentLabel);
+      assert.equal(turns[0].topicThreadId, turns[3].topicThreadId);
+      const ids = [...topics.map((r) => r.id), ...turns.map((r) => r.threadId)];
+      for (const table of [
+        threadMentions,
+        threadTeamMentions,
+        threadFollows,
+        notifications,
+      ])
+        assert.deepEqual(
+          await db.select().from(table).where(inArray(table.threadId, ids)),
+          [],
+        );
+      await assert.rejects(
+        owner.run("thread.create", {
+          id: topics[0].id,
+          parentThreadId: rootId,
+          body: agentLabel,
+        }),
+        conflict,
+      );
+      assert.equal(resolved.length, before);
+      await owner.run("thread.delete", { threadId: rootId });
+      const hiddenTitle = "[Hidden label](thread://missing-topic-target)";
+      const linked = spec();
+      await create(linked);
+      await complete(linked.rootId, {
+        title: "Link preview",
+        turns: [
+          { ...line("s1", 0, "Preview verification"), topicTitle: hiddenTitle },
+        ],
+      });
+      const preview = (
+        await reader.run("search.threads", { query: "Preview verification" })
+      ).results[0];
+      assert.equal(preview.parent.firstLine, "Private conversation");
+      assert.equal(JSON.stringify(preview).includes("Hidden label"), false);
+      await owner.run("thread.delete", { threadId: linked.rootId });
     },
   );
 
@@ -499,6 +689,7 @@ test("native transcription threads", async (t) => {
       assert.notEqual(first.speaker.id, second.speaker.id);
       assert.equal(first.speaker.name, "Unknown speaker");
       assert.equal(second.speaker.name, "Unknown speaker");
+      assert.equal(first.topicTitle, "Topic 1");
       assert.equal(target.topicTitle, "Estimates");
       assert.equal(other.topicTitle, "Estimates");
       const threadId = target.threadId;
@@ -531,7 +722,9 @@ test("native transcription threads", async (t) => {
             return registry.commands.get(name).run(data, ctx);
           });
         const detail = await read("thread.get", { threadId });
-        const list = await read("thread.listReplies", { threadId: rootId });
+        const list = await read("thread.listReplies", {
+          threadId: target.topicThreadId,
+        });
         const shared = await read("thread.get", { threadId: share.id });
         const search = await read("search.threads", {
           query: "Ready to review",
@@ -665,7 +858,12 @@ test("native transcription threads", async (t) => {
       await create(input);
       await complete(rootId, {
         title: "Private meeting",
-        turns: [line("me", 0, "Confidential forecast")],
+        turns: [
+          {
+            ...line("me", 0, "Confidential forecast"),
+            topicTitle: "Restricted topic",
+          },
+        ],
       });
       const {
         turns: [turn],
@@ -680,6 +878,29 @@ test("native transcription threads", async (t) => {
         (await owner.get(turn.threadId)).thread.transcription.recordedAt,
         undefined,
       );
+      const narrow = (name, input) =>
+        owner.transaction((ctx) =>
+          scopedCommand(
+            registry,
+            ctx,
+            { threadId: turn.threadId, channelId, file: false },
+            name,
+            input,
+            [],
+          ),
+        );
+      const detail = await narrow("thread.get", { threadId: turn.threadId });
+      const hit = (
+        await narrow("search.threads", { query: "Confidential forecast" })
+      ).results[0];
+      assert.equal(detail.thread.body, turn.text);
+      assert.equal(hit.id, turn.threadId);
+      for (const view of [detail.thread, hit]) {
+        assert.equal(view.transcription, undefined);
+        const rendered = JSON.stringify(view);
+        for (const hidden of [turn.topicThreadId, rootId, turn.topicTitle])
+          assert.equal(rendered.includes(hidden), false);
+      }
       const human = await owner.run("thread.create", {
         body: "My notes",
         visibility: "private",
@@ -699,7 +920,8 @@ test("native transcription threads", async (t) => {
       const updated = await owner.run("transcription.identify", correction);
       assert.equal(updated.turns[0].speaker.memberId, reader.id);
       assert.equal(
-        (await owner.get(rootId)).thread.replyAuthors[0].speaker.memberId,
+        (await owner.get(turn.topicThreadId)).thread.replyAuthors[0].speaker
+          .memberId,
         reader.id,
       );
       assert.equal(
@@ -742,7 +964,7 @@ test("native transcription threads", async (t) => {
       await assert.rejects(
         owner.run("thread.create", {
           id: turn.threadId,
-          parentThreadId: rootId,
+          parentThreadId: turn.topicThreadId,
           body: turn.text,
           visibility: "private",
         }),
@@ -766,13 +988,18 @@ test("native transcription threads", async (t) => {
         notFound,
       );
       await assert.rejects(reader.read(rootId), notFound);
-      for (const threadId of [rootId, turn.threadId]) {
+      for (const threadId of [rootId, turn.topicThreadId, turn.threadId]) {
         await assert.rejects(reader.get(threadId), notFound);
         const detail = await owner.run("thread.get", {
           threadId,
           includePublicationRevision: true,
         });
         assert.equal(detail.publicationRevision, undefined);
+        assert.equal(detail.thread.transcription.recordedAt, undefined);
+        await assert.rejects(
+          owner.run("thread.update", { threadId, body: "Updated" }),
+          forbidden,
+        );
         for (const scope of ["thread_only", "with_replies"])
           await assert.rejects(
             owner.run("thread.publish", { threadId, scope }),
@@ -912,7 +1139,7 @@ test("native transcription threads", async (t) => {
         turns: [line("me", 0, "Sensitive research")],
       });
       const [turn] = (await reader.read(rootId)).turns;
-      for (const threadId of [rootId, turn.threadId])
+      for (const threadId of [rootId, turn.topicThreadId, turn.threadId])
         await assert.rejects(
           owner.run("projects.issue.createFromThread", { threadId }),
           { code: "invalid_input" },
@@ -938,6 +1165,7 @@ test("native transcription threads", async (t) => {
         );
       await assert.rejects(reader.read(rootId), notFound);
       await assert.rejects(reader.get(turn.threadId), notFound);
+      await assert.rejects(reader.get(turn.topicThreadId), notFound);
       assert.equal((await reader.get(share.id)).thread.source, null);
       assert.equal(
         (await reader.run("search.threads", { query: turn.text })).count,
@@ -1022,10 +1250,13 @@ test("native transcription threads", async (t) => {
       assert.equal(target.speaker.name, "Speaker 1");
       const card = (await reader.get(rootId)).thread;
       assert.equal(card.transcription.speakerCount, 2);
+      assert.equal(card.replyCount, 1);
       assert.deepEqual(
-        card.replyAuthors.map((author) => author.speaker.id),
-        [mine.speaker.id, target.speaker.id],
+        card.replyAuthors.map((author) => author.authorId),
+        [owner.id],
       );
+      assert.equal(card.replyAuthors[0].speaker, undefined);
+      assert.equal((await reader.get(mine.topicThreadId)).thread.replyCount, 5);
       const change = { rootId, turnId: target.id, scope: "speaker" };
       const guest = await owner.run("transcription.identify", {
         ...change,
@@ -1235,8 +1466,39 @@ test("native transcription threads", async (t) => {
       assert.equal(new Set(original.turns.map((t) => t.threadId)).size, 2000);
       const openers = await reader.replies(rootId);
       assert.equal(openers.length, 2);
-      assert.equal(openers[0].id, human.id);
-      const threadId = original.turns[0].threadId;
+      const threadId = original.turns[0].topicThreadId;
+      assert.equal(openers[0].id, threadId);
+      assert.equal(openers[0].replyCount, 2000);
+      assert.equal(openers[0].body, "Topic 1");
+      assert.equal(openers[0].transcription.topic, 0);
+      assert.equal(openers[1].id, human.id);
+      assert.equal(openers[1].transcription, undefined);
+      const pageAround = async (position) =>
+        (
+          await reader.run("thread.listReplies", {
+            threadId: rootId,
+            limit: 1,
+            ...position,
+          })
+        ).threads.map((t) => t.id);
+      assert.deepEqual(await pageAround({ before: human.id }), [threadId]);
+      assert.deepEqual(await pageAround({ after: threadId }), [human.id]);
+      assert.deepEqual(await pageAround({ around: { threadId: human.id } }), [
+        threadId,
+        human.id,
+      ]);
+      assert.deepEqual(await pageAround({ around: { threadId } }), [threadId]);
+      assert.equal((await owner.get(rootId)).firstUnreadReplyId, human.id);
+      await owner.run("thread.markRead", {
+        threadId: rootId,
+        lastVisibleReplyId: threadId,
+      });
+      assert.equal((await owner.get(rootId)).firstUnreadReplyId, human.id);
+      await owner.run("thread.markRead", {
+        threadId: rootId,
+        lastVisibleReplyId: human.id,
+      });
+      assert.equal((await owner.get(rootId)).firstUnreadReplyId, null);
       const ids = [];
       let before;
       do {
@@ -1250,14 +1512,11 @@ test("native transcription threads", async (t) => {
       } while (before);
       assert.deepEqual(
         ids,
-        original.turns
-          .filter((t) => t.topic === 0)
-          .slice(1)
-          .map((t) => t.threadId),
+        original.turns.map((t) => t.threadId),
       );
       const changed = await owner.run("transcription.identify", {
         rootId,
-        turnId: threadId,
+        turnId: original.turns[0].id,
         scope: "speaker",
         name: "Host",
         revision: original.revision,

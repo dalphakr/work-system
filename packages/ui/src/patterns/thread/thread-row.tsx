@@ -70,8 +70,6 @@ export interface ThreadRowProps {
    * under the avatar leads into them.
    */
   nestedReplies?: React.ReactNode;
-  /** A sibling reply surface continues this post’s rail. */
-  continued?: boolean;
   /** The thread is open in the other tab of a split. */
   selected?: boolean;
   className?: string;
@@ -101,11 +99,10 @@ export function ThreadRow({
   attachments,
   actions,
   nestedReplies,
-  continued,
   selected = false,
   className,
 }: ThreadRowProps) {
-  const hasNestedReplies = Boolean(nestedReplies) || continued;
+  const hasNestedReplies = Boolean(nestedReplies);
   const avatar = (
     <ThreadAvatar person={author} size={size} withAgent={withAgent} />
   );
@@ -115,8 +112,6 @@ export function ThreadRow({
       isGitHub={author.isGitHub}
       cloudAgent={author.cloudAgent}
       viaPlugin={author.viaPlugin}
-      timestampContent={author.timestampContent}
-      transcribed={author.transcribed}
       timestamp={timestamp}
       timestampTitle={timestampTitle}
       afterTimestamp={afterTimestamp}

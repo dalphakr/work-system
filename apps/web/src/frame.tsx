@@ -529,13 +529,7 @@ export function FrameBody({
         `[data-thread-link="${CSS.escape(replyId ?? "")}"]`,
       );
       if (!link) return false;
-      // The recording branch centers and highlights the entire entry, including its time gap.
-      if (
-        link
-          .closest("[data-transcript-entry]")
-          ?.getAttribute("data-transcript-entry") === replyId
-      )
-        return true;
+      scrollRestore.current?.stop();
       row = link.closest('[data-slot="thread-row"]') ?? link;
       row.setAttribute("data-notification-highlight", "true");
       row.scrollIntoView({ block: "center" });
@@ -554,7 +548,7 @@ export function FrameBody({
       window.clearTimeout(timer);
       row?.removeAttribute("data-notification-highlight");
     };
-  }, [replyId, placeId, pullReplyId]);
+  }, [replyId, placeId, pullReplyId, revealMark]);
   useEffect(() => {
     const root = pane.current;
     if (!root || !mountContent || !frameVisible) return;

@@ -113,7 +113,7 @@ export function PostedConversationBody({
         {prefix}
         <span
           className={
-            thread.transcription.turn
+            thread.transcription.status === "ready"
               ? "whitespace-pre-wrap wrap-anywhere"
               : "whitespace-pre-wrap wrap-anywhere font-medium"
           }

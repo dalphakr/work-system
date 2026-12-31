@@ -23,8 +23,6 @@ export interface ScreenLocation {
   id?: string;
   title?: string;
   replyId?: string;
-  /** Opening hint for a recorded conversation in its own channel. */
-  transcriptionChannelId?: string;
   activityId?: string;
   issuesRequestId?: string;
   selectedFileMention?: { threadId: string; ordinal: number };

@@ -9,35 +9,20 @@ import {
   type TranscriptTurn,
   transcriptionCommands,
 } from "@work-system/protocol/transcriptions";
-import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
 import {
   Dialog,
   DialogContent,
   DialogTitle,
 } from "@work-system/ui/components/ui/dialog";
+import { DropdownMenuItem } from "@work-system/ui/components/ui/dropdown-menu";
 import {
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-} from "@work-system/ui/components/ui/dropdown-menu";
-import {
-  offset,
   postCount,
   recordingStart,
-  spokenAt,
   unidentified,
   voiceIdentity,
 } from "@work-system/ui/patterns/transcription/format";
-import {
-  AudioLines,
-  FileText,
-  Link,
-  LoaderCircle,
-  MessageCircle,
-  Search,
-  Undo2,
-  UserRoundPen,
-} from "lucide-react";
+import { FileText, LoaderCircle, Search, UserRoundPen } from "lucide-react";
 import {
   createContext,
   type ReactNode,
@@ -53,7 +38,13 @@ import { historyAccessChanged } from "../../../history-access";
 import { key, subscribeConversationInvalidation, usePeople } from "../data";
 import { postAuthor } from "../post-author";
 import { accessDenied } from "../thread-context-access";
-import { type Correction, Identify, Original } from "./dialogs";
+import {
+  type Correction,
+  Identify,
+  Original,
+  type OriginalPosition,
+} from "./dialogs";
+import { originalDestination, recordingRoot, topicPost } from "./native";
 
 type OpenMode = "original" | "search" | "identify";
 type View = {
@@ -62,6 +53,9 @@ type View = {
   mode: OpenMode;
   turnId?: string;
   identifying?: boolean;
+  topicId?: string;
+  topic?: number;
+  position?: OriginalPosition;
 };
 type LastChange = {
   rootId: string;
@@ -70,158 +64,35 @@ type LastChange = {
   before: TranscriptionSpeaker;
   scope: Correction["scope"];
 };
-type Destination = Pick<TranscriptTurn, "topic" | "threadId">;
 type Reader = {
   open: (row: ConversationThread, mode: OpenMode) => void;
-  restore: (row: ConversationThread) => void;
-  change?: LastChange;
-  jump?: Destination;
-  recorder: (row: ConversationThread) => string;
 };
 const Context = createContext<Reader | undefined>(undefined);
 
-export function useMeetingReader() {
-  return useContext(Context);
-}
-
-export function TranscriptMenu({
-  row,
-  onCopy,
-  onReply,
-}: {
-  row: ConversationThread;
-  onCopy?: () => void;
-  onReply?: () => void;
-}) {
-  const reader = useMeetingReader();
+export function TranscriptMenu({ row }: { row: ConversationThread }) {
+  const reader = useContext(Context);
   const post = row.transcription;
   if (!reader || !post || row.deletedAt || post.status !== "ready") return null;
+  const root = recordingRoot(row);
   const turn = post.turn;
-  const last = reader.change;
-  const revert =
-    last &&
-    last.rootId === post.rootId &&
-    last.revision === post.revision &&
-    turn?.id === last.turnId
-      ? last.before
-      : undefined;
-  const copyLink = onCopy && (
-    <DropdownMenuItem onClick={onCopy}>
-      <Link />
-      Copy link
-    </DropdownMenuItem>
-  );
+  if (!root && !topicPost(row) && !turn) return null;
   return (
     <>
-      {turn && onCopy && (
-        <>
-          {onReply && (
-            <DropdownMenuItem onClick={onReply}>
-              <MessageCircle />
-              Reply
-            </DropdownMenuItem>
-          )}
-          {copyLink}
-          <DropdownMenuSeparator />
-        </>
-      )}
       <DropdownMenuItem onClick={() => reader.open(row, "original")}>
-        <FileText />
-        <span>
-          <span>View original transcript</span>
-          {turn && (
-            <span className="block text-xs text-muted-foreground">
-              {offset(turn.startMs)} into recording
-            </span>
-          )}
-        </span>
+        <FileText aria-hidden />
+        View original transcript
       </DropdownMenuItem>
-      {!turn && (
+      {root && (
         <DropdownMenuItem onClick={() => reader.open(row, "search")}>
-          <Search />
+          <Search aria-hidden />
           Search transcript
         </DropdownMenuItem>
       )}
       {turn && post.canManage && (
-        <>
-          <DropdownMenuItem onClick={() => reader.open(row, "identify")}>
-            <UserRoundPen />
-            {unidentified(turn.speaker)
-              ? "Identify speaker…"
-              : "Change speaker…"}
-          </DropdownMenuItem>
-          {(revert || !unidentified(turn.speaker)) && (
-            <DropdownMenuItem onClick={() => reader.restore(row)}>
-              <Undo2 />
-              <span className="truncate">
-                {revert ? `Revert to ${revert.name}` : "Unlink speaker"}
-              </span>
-            </DropdownMenuItem>
-          )}
-        </>
-      )}
-      {onCopy ? (
-        turn ? (
-          <div className="flex items-center gap-1.5 px-2 py-1.5 text-xs text-muted-foreground">
-            <AudioLines className="size-3 shrink-0" />
-            <span className="wrap-anywhere">
-              Transcribed from {reader.recorder(row)}'s recording
-            </span>
-          </div>
-        ) : (
-          copyLink
-        )
-      ) : (
-        <DropdownMenuSeparator />
-      )}
-    </>
-  );
-}
-
-export function SpokenTime({
-  row,
-  start,
-  focused,
-  recorder,
-}: {
-  row: ConversationThread;
-  start?: string;
-  focused: boolean;
-  recorder: string;
-}) {
-  const reader = useMeetingReader();
-  const post = row.transcription;
-  const turn = post?.turn;
-  if (!turn || !post || !reader) return null;
-  const time = spokenAt(post.recordedAt ?? start, turn.startMs);
-  const unknown = unidentified(turn.speaker);
-  return (
-    <>
-      {!turn.speaker.memberId && !unknown && (
-        <Badge variant="secondary">Guest</Badge>
-      )}
-      <button
-        type="button"
-        className="relative inline-flex items-center gap-1 rounded text-sm text-muted-foreground hover:underline"
-        data-transcript-turn={turn.id}
-        aria-label={`Spoken at ${time}. Open the original transcript at ${offset(turn.startMs)}`}
-        title={`${offset(turn.startMs)} into ${recorder}'s recording`}
-        onClick={() => reader.open(row, "original")}
-      >
-        <AudioLines className="size-3.5" />
-        {time}
-      </button>
-      {focused && <Badge variant="secondary">Transcribed</Badge>}
-      {turn.uncertain && <Badge variant="secondary">Unclear speech</Badge>}
-      {unknown && post.canManage && (
-        <Button
-          className="relative"
-          size="xs"
-          variant="outline"
-          onClick={() => reader.open(row, "identify")}
-        >
-          Identify
-        </Button>
+        <DropdownMenuItem onClick={() => reader.open(row, "identify")}>
+          <UserRoundPen aria-hidden />
+          {unidentified(turn.speaker) ? "Identify speaker…" : "Change speaker…"}
+        </DropdownMenuItem>
       )}
     </>
   );
@@ -237,9 +108,10 @@ export function fitCorrectionNotice(notice: HTMLDivElement | null) {
   const list = body?.querySelector<HTMLElement>('[data-slot="reply-list"]');
   const id = notice?.dataset.correctionTurn;
   if (!notice || !pane || !body || !list || !id) return;
-  const post = body
-    .querySelector(`[data-transcript-turn="${CSS.escape(id)}"]`)
-    ?.closest("article");
+  const source = body.querySelector(
+    `[data-transcript-turn="${CSS.escape(id)}"]`,
+  );
+  const post = source?.querySelector("article") ?? source?.closest("article");
   if (!post) return;
   const padding = list.style.paddingBottom;
   const scrollPadding = body.style.scrollPaddingBottom;
@@ -256,9 +128,22 @@ export function fitCorrectionNotice(notice: HTMLDivElement | null) {
     const edge = controls?.height
       ? Math.min(bounds.bottom, controls.top)
       : bounds.bottom;
-    notice.style.bottom = `${Math.ceil(pane.getBoundingClientRect().bottom - edge) + 14}px`;
+    const tabBar = body
+      .querySelector('[data-slot="root-post-section-tabs"] [role="tablist"]')
+      ?.getBoundingClientRect();
+    // A short list leaves space alongside the root's reactions. When the
+    // tabs pin to the top, use the clear area above the composer instead.
+    const aboveTabs =
+      tabBar &&
+      list.contains(post) &&
+      tabBar.top > bounds.top + notice.offsetHeight + 12 &&
+      tabBar.bottom < edge;
+    const anchor = aboveTabs ? tabBar.top : edge;
+    notice.style.bottom = `${Math.ceil(pane.getBoundingClientRect().bottom - anchor) + 12}px`;
     const room =
-      Math.ceil(bounds.bottom - notice.getBoundingClientRect().top) + 8;
+      Math.ceil(
+        bounds.bottom - (aboveTabs ? edge : notice.getBoundingClientRect().top),
+      ) + 8;
     list.style.paddingBottom = `${room}px`;
     body.style.scrollPaddingBottom = `${room}px`;
     if (!follow) return;
@@ -302,22 +187,15 @@ type Access = Pick<
 export function MeetingReader({
   p,
   children,
-  showReplies,
-  topics,
-  loadEarlier,
 }: {
   p: Access;
   children: ReactNode;
-  showReplies?: () => void;
-  topics?: readonly ConversationThread[];
-  loadEarlier?: () => void;
 }) {
   const cache = useQueryClient();
   const toast = useFrameToastManager();
   const [view, setView] = useState<View>();
-  const [change, setChange] = useState<LastChange>();
-  const [jump, setJump] = useState<Destination>();
   const [notice, setNotice] = useState<{ text: string; undo: LastChange }>();
+  const change = notice?.undo;
   const busy = useRef(false);
   const people = usePeople(p);
   const { session, command } = p;
@@ -328,38 +206,9 @@ export function MeetingReader({
   const [attempt, refresh] = useState(0);
   const request = useRef(0);
   const alive = useRef(false);
-  const rootId = topics ? p.location.id : undefined;
-  const replyId = p.location.replyId;
-  // A cross-pane jump may point to an older page of a nested branch.
-  useEffect(() => {
-    if (!rootId || !replyId) return;
-    const controller = new AbortController();
-    void command(
-      conversationCommands.getThread,
-      { threadId: replyId },
-      controller.signal,
-    )
-      .then(({ thread }) => {
-        if (
-          controller.signal.aborted ||
-          thread.deletedAt ||
-          thread.transcription?.rootId !== rootId
-        )
-          return;
-        const turn = thread.transcription.turn;
-        if (turn) setJump({ topic: turn.topic, threadId: turn.threadId });
-      })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [command, rootId, replyId]);
-  useEffect(() => {
-    if (
-      jump &&
-      topics &&
-      !topics.some((t) => t.transcription?.turn?.topic === jump.topic)
-    )
-      loadEarlier?.();
-  }, [jump, topics, loadEarlier]);
+  const navigation = useRef<AbortController | undefined>(undefined);
+  const [jumping, setJumping] = useState(false);
+  useEffect(() => () => navigation.current?.abort(), [view]);
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -378,8 +227,8 @@ export function MeetingReader({
     const revoke = () => {
       sequence++;
       request.current++;
+      navigation.current?.abort();
       setRead(undefined);
-      setChange(undefined);
       setNotice(undefined);
       setView(undefined);
       setFailure("");
@@ -404,11 +253,14 @@ export function MeetingReader({
         if (controller.signal.aborted || current !== sequence || busy.current)
           return;
         if (
-          root.deletedAt ||
+          !recordingRoot(root) ||
+          root.id !== view.rootId ||
           root.transcription?.status !== "ready" ||
           root.id !== transcript.rootId ||
           root.channelId !== view.channelId ||
-          (view.mode === "identify" && !root.transcription.canManage)
+          (view.mode === "identify" &&
+            (!root.transcription.canManage ||
+              !transcript.turns.some((t) => t.id === view.turnId)))
         ) {
           setRead(undefined);
           setView(undefined);
@@ -420,7 +272,6 @@ export function MeetingReader({
         if (controller.signal.aborted || current !== sequence || busy.current)
           return;
         setRead(undefined);
-        setChange(undefined);
         setNotice(undefined);
         if (accessDenied(error)) {
           revoke();
@@ -437,8 +288,9 @@ export function MeetingReader({
     };
     const verifyAccess = () => {
       if (busy.current) return revoke();
+      navigation.current?.abort();
+      setJumping(false);
       setRead(undefined);
-      setChange(undefined);
       setNotice(undefined);
       recheck();
     };
@@ -493,6 +345,7 @@ export function MeetingReader({
   }, [view, command, session, attempt, change]);
   function close() {
     if (busy.current) return;
+    navigation.current?.abort();
     setView(undefined);
     setRead(undefined);
     setFailure("");
@@ -500,6 +353,8 @@ export function MeetingReader({
   function open(row: ConversationThread, mode: OpenMode) {
     const post = row.transcription;
     if (row.deletedAt || post?.status !== "ready" || busy.current) return;
+    if (mode === "identify" && (!post.turn || !post.canManage)) return;
+    setJumping(false);
     setRead(undefined);
     setFailure("");
     setNotice(undefined);
@@ -507,6 +362,8 @@ export function MeetingReader({
       rootId: post.rootId,
       channelId: row.channelId,
       turnId: post.turn?.id,
+      topicId: topicPost(row) ? row.id : undefined,
+      topic: post.topic,
       identifying: post.turn && unidentified(post.turn.speaker),
       mode,
     });
@@ -527,7 +384,6 @@ export function MeetingReader({
       setView(undefined);
       setRead(undefined);
       setNotice(undefined);
-      setChange(undefined);
       const turn = next.turns.find((item) => item.id === input.turnId);
       if (turn && before) {
         const undo = {
@@ -541,7 +397,6 @@ export function MeetingReader({
           input.scope === "turn"
             ? 1
             : next.turns.filter((t) => t.speaker.id === turn.speaker.id).length;
-        setChange(undo);
         setNotice({
           text: `${before.name} is now ${turn.speaker.name}${input.name ? " (guest)" : ""} on ${postCount(count)}.`,
           undo,
@@ -552,7 +407,6 @@ export function MeetingReader({
       if (accessDenied(error)) {
         setView(undefined);
         setRead(undefined);
-        setChange(undefined);
         setNotice(undefined);
       } else if (view)
         setFailure(failureText("Couldn't change the speaker.", error));
@@ -567,44 +421,44 @@ export function MeetingReader({
     const { rootId, turnId, revision, scope, before } = value;
     void update({ rootId, turnId, revision, scope, ...voiceIdentity(before) });
   }
-  function restore(row: ConversationThread) {
-    const post = row.transcription;
-    const turn = post?.turn;
-    if (!turn || !post?.canManage) return;
-    if (
-      change &&
-      change.rootId === post.rootId &&
-      change.turnId === turn.id &&
-      change.revision === post.revision
-    )
-      undo(change);
-    else
-      void update(
-        {
-          rootId: post.rootId,
-          turnId: turn.id,
-          revision: post.revision,
-          scope: "turn",
-        },
-        turn.speaker,
+  async function goToPost(turn: TranscriptTurn) {
+    if (!view || !read || jumping) return;
+    const controller = new AbortController();
+    navigation.current?.abort();
+    navigation.current = controller;
+    setJumping(true);
+    setFailure("");
+    try {
+      const source = await command(
+        conversationCommands.getThread,
+        { threadId: turn.threadId },
+        controller.signal,
       );
-  }
-  function goToPost(turn: TranscriptTurn) {
-    if (!view) return;
-    close();
-    if (p.location.kind === "thread" && p.location.id === view.rootId) {
-      showReplies?.();
-      setJump({ topic: turn.topic, threadId: turn.threadId });
-    } else
+      if (controller.signal.aborted || !alive.current) return;
+      const destination = originalDestination(read.root, turn, source);
+      if (!destination) {
+        setRead(undefined);
+        setFailure("This post is no longer available.");
+        return;
+      }
+      close();
       p.navigate(
-        {
-          kind: "thread",
-          id: view.rootId,
-          replyId: turn.threadId,
-          transcriptionChannelId: view.channelId,
-        },
-        { element: "thread" },
+        destination,
+        p.location.kind === "thread" && p.location.id === destination.id
+          ? { target: "current" }
+          : { element: "thread" },
       );
+    } catch (error) {
+      if (controller.signal.aborted || !alive.current) return;
+      if (accessDenied(error)) {
+        setRead(undefined);
+        close();
+        return;
+      }
+      setFailure(failureText("Couldn't open this post.", error));
+    } finally {
+      if (navigation.current === controller && alive.current) setJumping(false);
+    }
   }
   const selected = read?.transcript.turns.find(
     (item) => item.id === view?.turnId,
@@ -619,16 +473,7 @@ export function MeetingReader({
       }
     : undefined;
   return (
-    <Context.Provider
-      value={{
-        open,
-        change,
-        restore,
-        jump,
-        recorder: (row) =>
-          postAuthor({ authorId: row.authorId }, members, session.member).name,
-      }}
-    >
+    <Context.Provider value={{ open }}>
       {children}
       {notice && (
         <div
@@ -694,7 +539,12 @@ export function MeetingReader({
                 turn={selected}
                 saving={saving}
                 error={failure}
-                onCancel={close}
+                back={!!view.position}
+                onCancel={() => {
+                  if (!view.position) return close();
+                  setFailure("");
+                  setView({ ...view, mode: "original" });
+                }}
                 onSubmit={(value) =>
                   void update(
                     {
@@ -712,17 +562,34 @@ export function MeetingReader({
                 {...details}
                 durationMs={read.root.transcription?.durationMs ?? 0}
                 incomplete={read.root.transcription?.incomplete}
-                initial={view.turnId}
-                focusSearch={view.mode === "search" || !view.turnId}
+                initial={
+                  view.turnId ??
+                  (view.topicId
+                    ? read.transcript.turns.find(
+                        (turn) =>
+                          turn.topicThreadId === view.topicId ||
+                          (!turn.topicThreadId && turn.topic === view.topic),
+                      )?.id
+                    : undefined)
+                }
+                position={view.position}
+                jumping={jumping}
+                error={failure}
+                focusSearch={
+                  view.mode === "search" || (!view.turnId && !view.topicId)
+                }
                 onIdentify={
                   read.root.transcription?.canManage
-                    ? (turn) =>
+                    ? (turn, position) => {
+                        setFailure("");
                         setView({
                           ...view,
                           mode: "identify",
                           turnId: turn.id,
-                          identifying: true,
-                        })
+                          identifying: unidentified(turn.speaker),
+                          position,
+                        });
+                      }
                     : undefined
                 }
                 onJump={goToPost}

@@ -39,6 +39,7 @@ export async function replyParents(ctx: CommandContext, replies: Thread[]) {
         ]),
         inArray(threads.id, [...parentIds]),
         delegatedRead(ctx)?.condition(),
+        ctx.pluginPosts,
         visiblePost(ctx.actor.memberId),
         hasVisibleContent(ctx.actor.memberId),
       ),

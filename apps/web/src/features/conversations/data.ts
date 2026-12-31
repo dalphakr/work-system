@@ -41,8 +41,6 @@ export function threadLocation(row: ConversationThread): ScreenLocation {
   return {
     kind: isPull ? "pull-request" : "thread",
     id: row.id,
-    ...(row.transcription?.rootId === row.id &&
-      !row.deletedAt && { transcriptionChannelId: row.channelId }),
     title: threadFirstLine(row) || (isPull ? "Pull request" : "Thread"),
   };
 }

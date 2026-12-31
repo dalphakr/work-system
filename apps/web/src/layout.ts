@@ -45,7 +45,6 @@ const frameSchema = z.object({
     .array(
       place.extend({
         scroll: z.number().default(0),
-        recordingSplitChannel: z.string().optional(),
         scrollPath: z.array(z.number().int().nonnegative()).optional(),
         scrollSlot: z.string().optional(),
         // 07 PB-08: a plugin screen's window.openai.widgetState for this entry.
@@ -138,35 +137,6 @@ export function activeTab(s: Layout) {
   const tab = s.tabs.find((t) => t.id === s.active) ?? s.tabs[0];
   if (!tab) throw new Error("Missing workspace tab");
   return tab;
-}
-
-/** Only the original channel and recording share the default 4:5 reading layout. */
-export function paneRatio(state: Layout) {
-  const tab = activeTab(state);
-  const [left, right] = tab.panes;
-  const source = left && state.frames[left];
-  const target = right && state.frames[right];
-  if (source && target && tab.ratio === 0.5) {
-    const channel = current(source);
-    const entry = target.entries[target.index];
-    if (
-      channel.kind === "channel" &&
-      channel.id &&
-      entry?.kind === "thread" &&
-      entry.recordingSplitChannel === channel.id
-    )
-      return 4 / 9;
-  }
-  return tab.ratio;
-}
-
-export function resizePanes(state: Layout, ratio: number) {
-  const tab = activeTab(state);
-  tab.ratio = ratio;
-  const right = tab.panes[1];
-  const frame = right ? state.frames[right] : undefined;
-  const entry = frame?.entries[frame.index];
-  if (entry) delete entry.recordingSplitChannel;
 }
 
 export function oppositeSplitLocation(state: Layout, frameId: string) {
@@ -495,8 +465,9 @@ function inPlace(
   const request = s.visitMarks?.[id];
   if (
     request &&
-    location.kind === "pull-request" &&
-    (location.replyId || location.activityId)
+    ((location.kind === "pull-request" &&
+      (location.replyId || location.activityId)) ||
+      (location.kind === "thread" && location.replyId))
   )
     request.reveal = request.mark;
 }
@@ -603,7 +574,7 @@ export function where(s: Layout, source: string): Area {
 export function navigate(
   s: Layout,
   source: string,
-  { transcriptionChannelId, ...location }: ScreenLocation,
+  location: ScreenLocation,
   opts: NavigateOptions = {},
   preferences: Readonly<Record<string, Action>> = {},
 ) {
@@ -611,27 +582,12 @@ export function navigate(
   if (openScreenDialog(s, source, location)) return;
   const area = where(s, source);
   const postedFile = !!(opts.threadAttachment || location.attachmentPostId);
-  const {
-    target: chosenTarget,
-    reuseStandalone,
-    preserveAttachmentPosition,
-  } = openingPolicy(area, opts, postedFile, preferences);
-  const from = current(s.frames[source]);
-  const readRecording =
-    transcriptionChannelId &&
-    from.kind === "channel" &&
-    from.id === transcriptionChannelId &&
-    location.kind === "thread" &&
-    !location.issuesRequestId &&
-    area === "main" &&
-    opts.element === "thread" &&
-    !opts.gesture &&
-    !opts.target &&
-    !preferences["main.thread"];
-  const target =
-    readRecording && typeof window !== "undefined" && window.innerWidth < 1280
-      ? "new-tab"
-      : chosenTarget;
+  const { target, reuseStandalone, preserveAttachmentPosition } = openingPolicy(
+    area,
+    opts,
+    postedFile,
+    preferences,
+  );
   if (!target) return;
   // 07 PE-02: an app address read before the catalog resolves in place.
   if (location.kind === pluginAppKind) beginHistoryCheck(s, location);
@@ -708,11 +664,7 @@ export function navigate(
     s.floating.push(f.id);
     s.dialog = f.id;
   }
-  if (target === "split") {
-    if (readRecording && t.ratio === 0.5 && f.entries[0])
-      f.entries[0].recordingSplitChannel = transcriptionChannelId;
-    t.panes.push(f.id);
-  }
+  if (target === "split") t.panes.push(f.id);
   s.frames[f.id] = f;
   focus(s, f.id);
 }
