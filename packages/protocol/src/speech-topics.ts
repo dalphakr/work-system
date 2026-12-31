@@ -86,7 +86,28 @@ function features(text: string) {
   return out;
 }
 
-function topics(turns: SpeechTurn[]) {
+// Title candidates already strip Korean case particles. Match common
+// English noun inflections here only. Displayed words always come from ASR.
+function subjectPairs(phrases: Map<string, number>) {
+  const pairs = new Set<string>();
+  for (const phrase of phrases.keys()) {
+    const words = phrase.normalize("NFKC").toLowerCase().split(" ");
+    if (words.length !== 2) continue;
+    pairs.add(
+      words
+        .map((w) =>
+          w
+            .replace(/^([a-z]{3,})ies$/u, "$1y")
+            .replace(/(ch|sh|x|ss)es$/u, "$1")
+            .replace(/^([a-z]{3,}[^isu])s$/u, "$1"),
+        )
+        .join(" "),
+    );
+  }
+  return pairs;
+}
+
+function topics(turns: SpeechTurn[], labels: Map<string, number>[]) {
   const rows = turns.map((t) => features(t.uncertain ? "" : t.text));
   const counts = new Map<string, number>();
   for (const row of rows)
@@ -98,6 +119,7 @@ function topics(turns: SpeechTurn[]) {
   );
   const index = new Map<string, number[]>();
   const result: number[] = [];
+  const mentions = new Map<string, { topic: number; count: number }>();
   let current = 0,
     highest = 0,
     started = turns[0]?.startMs ?? 0;
@@ -105,6 +127,15 @@ function topics(turns: SpeechTurn[]) {
     const turn = turns[i],
       prev = turns[i - 1];
     if (!turn) break;
+    const pairs = subjectPairs(labels[i] ?? new Map<string, number>());
+    // Multiple mentions in one branch are stronger than a shared noun
+    // or several trigrams from a single word. Never infer a return from
+    // phrases that also occurred in another branch.
+    const references = new Set<number>();
+    for (const pair of pairs) {
+      const seen = mentions.get(pair);
+      if (seen && seen.count >= 2) references.add(seen.topic);
+    }
     const matches = new Map<number, number>();
     for (const k of row) {
       const occurrences = index.get(k) ?? [];
@@ -151,7 +182,24 @@ function topics(turns: SpeechTurn[]) {
         }
       }
       const [earlier] = recalled;
+      const [subject] = references;
+      const sharedWords = new Set<string>();
+      for (const k of row) {
+        if (
+          k.startsWith("^") &&
+          index.get(k)?.some((j) => j < i && result[j] === best)
+        )
+          sharedWords.add(k);
+      }
       if (
+        !response &&
+        references.size === 1 &&
+        subject !== undefined &&
+        subject >= 0
+      ) {
+        if (current !== subject) started = turn.startMs;
+        current = subject;
+      } else if (
         !response &&
         earlier !== undefined &&
         recalled.size === 1 &&
@@ -161,7 +209,9 @@ function topics(turns: SpeechTurn[]) {
         started = turn.startMs;
       } else if (
         !response &&
+        !references.size &&
         best !== current &&
+        sharedWords.size >= 2 &&
         similarity > cohesion + 0.17
       ) {
         current = best;
@@ -176,6 +226,12 @@ function topics(turns: SpeechTurn[]) {
       }
     }
     result.push(current);
+    for (const pair of pairs) {
+      const seen = mentions.get(pair);
+      if (!seen) mentions.set(pair, { topic: current, count: 1 });
+      else if (seen.topic === current) seen.count++;
+      else seen.topic = -1;
+    }
   }
   return result;
 }
@@ -271,15 +327,15 @@ function candidates(text: string) {
 }
 
 type TitleCandidate = { text: string; support: number; score: number };
-function topicTitles(turns: SpeechTurn[], branches: number[]) {
+function topicTitles(labels: Map<string, number>[], branches: number[]) {
   const byTopic = new Map<number, Map<string, TitleCandidate>>();
-  for (const [i, turn] of turns.entries()) {
-    if (turn.uncertain || turn.speaker === "unknown") continue;
+  for (const [i, phrases] of labels.entries()) {
+    if (!phrases.size) continue;
     const topic = branches[i] ?? 0;
     const counts = byTopic.get(topic) ?? new Map<string, TitleCandidate>();
     const first = counts.size === 0;
     const seen = new Set<string>();
-    for (const [text, score] of candidates(turn.text)) {
+    for (const [text, score] of phrases) {
       const id = key(text);
       if (seen.has(id)) continue;
       seen.add(id);
@@ -352,8 +408,13 @@ export function organize(
   echoes?: CallEvidence,
 ): TranscriptionResult {
   const turns = combine(input, echoes);
-  const branches = topics(turns);
-  const titles = topicTitles(turns, branches);
+  const extracted = turns.map((t) =>
+    t.uncertain || t.speaker === "unknown"
+      ? new Map<string, number>()
+      : candidates(t.text),
+  );
+  const branches = topics(turns, extracted);
+  const titles = topicTitles(extracted, branches);
   // Include only complete labels, in the order their branches opened.
   const labels: string[] = [];
   for (const topic of new Set(branches)) {

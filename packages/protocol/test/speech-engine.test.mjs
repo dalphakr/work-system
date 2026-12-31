@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { align, lowConfidence, regions } from "../src/speech-alignment.ts";
+import { CallEvidence } from "../src/speech-echo.ts";
 import { prepareSpeech } from "../src/speech-engine.ts";
 import { callAudio, filterBank, Speakers } from "../src/speech-features.ts";
 import { organize } from "../src/speech-topics.ts";
@@ -698,4 +699,242 @@ test("preserve answers, corrections, uncertain speech, and words that resemble f
   const [out] = organize([raw]).turns;
   assert.equal(out.text, raw.text);
   assert.equal(out.body, undefined);
+});
+
+// Deterministic level changes model a quiet copy arriving before playout.
+// Two near bursts include a genuine interruption inside the app sentence.
+function microphoneTrial({
+  shift = 9,
+  other = false,
+  skipReply = false,
+  invert = false,
+  movedNegative = false,
+  unsupported = false,
+  quietReply = false,
+  brief = false,
+  number = false,
+  clear = false,
+  partial = false,
+} = {}) {
+  const echoes = new CallEvidence();
+  const frames = 410;
+  const mic = new Int16Array(frames * 320),
+    app = new Int16Array(frames * 320);
+  let seed = 49;
+  const sample = () => {
+    seed = (seed * 16807) % 2147483647;
+    return 2 ** (1 + (seed % 4));
+  };
+  for (let i = 0; i < frames; i++) {
+    const level = sample();
+    mic.fill(level, i * 320, (i + 1) * 320);
+    const j = i + shift;
+    if (j >= 0 && j < frames)
+      app.fill((other ? sample() : level) * 80, j * 320, (j + 1) * 320);
+  }
+  for (const frame of [8, 153]) mic.fill(300, frame * 320, (frame + 13) * 320);
+  const explanation =
+    "We may need extra time for the new equipment inspection and follow-up work.";
+  const remote = [turn(500, "s1", explanation, 6900)];
+  const original = [
+    { ...turn(100, "unknown", "I cannot agree.", 400), uncertain: true },
+    {
+      ...turn(
+        500,
+        "unknown",
+        number ? `I need 15 minutes. ${explanation}` : explanation,
+        6800,
+      ),
+      uncertain: !clear,
+    },
+  ];
+  const answer = [
+    {
+      ...turn(
+        120,
+        "unknown",
+        invert || movedNegative ? "I agree." : "I can't agree.",
+        400,
+      ),
+      uncertain: true,
+    },
+    {
+      ...turn(
+        3000,
+        "unknown",
+        movedNegative ? "Don't wait." : "Please wait.",
+        400,
+      ),
+      uncertain: true,
+    },
+  ];
+  if (unsupported)
+    answer.push({
+      ...turn(5900, "unknown", "It is ready.", 500),
+      uncertain: true,
+    });
+  if (quietReply || brief) {
+    original[1].endMs = 6500;
+    original.push({
+      ...turn(6500, "unknown", brief ? "Agreed." : "That sounds good.", 800),
+      uncertain: true,
+    });
+    // The whole interval still correlates strongly when the tail does not.
+    if (quietReply) mic.fill(6, 6500 * 16, 7300 * 16);
+  }
+  const before = mic.slice();
+  const pass = echoes.observe("mic", mic, 0, original);
+  assert.deepEqual(mic, before);
+  if (pass) pass.submit(skipReply ? answer.slice(0, 1) : answer);
+  echoes.observe("app", app, 0, remote);
+  const input = partial ? original : [...original, ...remote];
+  return { pass: !!pass, rows: echoes.filter(input), original, remote, answer };
+}
+
+test("a corroborated quieter copy can lead or lag the app while the near interruption survives", () => {
+  for (const shift of [-7, 5, 13]) {
+    const { pass, rows, answer, remote } = microphoneTrial({ shift });
+    assert.ok(pass);
+    assert.deepEqual(rows, [answer[0], remote[0], answer[1]]);
+  }
+});
+
+test("reject a second pass with unrelated audio, missing evidence, lost polarity or a missing interruption", () => {
+  for (const flag of [
+    "other",
+    "partial",
+    "invert",
+    "movedNegative",
+    "skipReply",
+    "unsupported",
+    "quietReply",
+    "brief",
+  ]) {
+    const { pass, rows, original } = microphoneTrial({ [flag]: true });
+    assert.ok(pass);
+    for (const row of original) assert.ok(rows.includes(row), flag);
+  }
+  for (const flag of ["number", "clear"]) {
+    const { pass, rows, original } = microphoneTrial({ [flag]: true });
+    assert.equal(pass, false);
+    for (const row of original) assert.ok(rows.includes(row), flag);
+  }
+});
+
+test("similar wording does not remove quantities, corrections or changed negation", () => {
+  const phrase =
+    "The workshop uses the reserved rehearsal space with the entire group.";
+  for (const modifier of [
+    "not ",
+    "12 ",
+    "three ",
+    "never ",
+    "fifteen ",
+    "red ",
+    "uses ",
+  ]) {
+    const echoes = new CallEvidence();
+    const signal = modulated(99);
+    const a = turn(300, "s1", phrase, 4000);
+    const b = turn(
+      480,
+      "me",
+      phrase.replace("the reserved", `${modifier}the reserved`),
+      4000,
+    );
+    echoes.observe("app", signal, 300, [a]);
+    echoes.observe(
+      "mic",
+      signal.map((n) => Math.round(n / 8)),
+      480,
+      [b],
+    );
+    assert.deepEqual(echoes.filter([a, b]), [a, b]);
+  }
+});
+
+test("the same acoustic envelope does not erase numeric signs or different amounts", () => {
+  for (const [original, correction] of [
+    ["Allow 1.5 hours for the fixtures.", "Allow 1-5 hours for the fixtures."],
+    ["Set the total at 500 this time.", "Set the total at -500 this time."],
+    [
+      "We have fifteen seats for this class.",
+      "We have fifty seats for this class.",
+    ],
+    [
+      "\uc2dc\uc791 \uc2dc\uac04\uc740 \ub450 \uc2dc\ub85c \uc815\ud588\uc5b4\uc694.",
+      "\uc2dc\uc791 \uc2dc\uac04\uc740 \uc138 \uc2dc\ub85c \uc815\ud588\uc5b4\uc694.",
+    ],
+  ]) {
+    const echoes = new CallEvidence();
+    const app = modulated(149);
+    const a = turn(350, "s1", original, 3700);
+    const b = turn(150, "me", correction, 3700);
+    echoes.observe(
+      "mic",
+      app.map((n) => Math.round(n / 12)),
+      b.startMs,
+      [b],
+    );
+    echoes.observe("app", app, a.startMs, [a]);
+    assert.deepEqual(echoes.filter([a, b]), [b, a]);
+  }
+});
+
+function discussion(statements) {
+  const times = [0, 6800, 14700, 27300, 34000, 41100, 49000];
+  return organize(
+    statements.map((text, i) =>
+      turn(times[i], i % 2 ? "s2" : "s1", text, 3200),
+    ),
+  ).turns;
+}
+
+test("repeated subject pairs survive Korean case particles across a short topic change", () => {
+  // Meeting times and reservation changes, with accusative and topic particles.
+  const labels = ["\ud68c\uc758 \uc2dc\uac04", "\uc608\uc57d \ubcc0\uacbd"];
+  const rows = discussion([
+    `\uc624\ub298 ${labels[0]}\uc744 \uc815\ud560\uae4c\uc694?`,
+    "\uc810\uc2ec \uc774\ud6c4\uac00 \uc88b\uc544\uc694.",
+    `${labels[0]}\uc740 \ub0b4\uc77c\uae4c\uc9c0 \uacf5\uc720\ud560\uac8c\uc694.`,
+    `${labels[1]}\ub3c4 \uac00\ub2a5\ud560\uae4c\uc694?`,
+    `${labels[1]}\uc744 \uc694\uccad\ud588\uc5b4\uc694.`,
+    "\ub2f5\uc7a5\uc774 \uc624\uba74 \uc5f0\ub77d\ud560\uac8c\uc694.",
+    `\uc544\uae4c \ub9d0\ud588\ub358 ${labels[0]}\uc744 \uc7a0\uae50 \ubbf8\ub8f0\uac8c\uc694. \ucc38\uc11d \uc778\uc6d0\uc774 \ub298\uc5c8\uc5b4\uc694.`,
+  ]);
+  assert.deepEqual(
+    rows.map((t) => t.topic),
+    [0, 0, 0, 1, 1, 1, 0],
+  );
+  assert.equal(rows[0].topicTitle, rows.at(-1).topicTitle);
+});
+
+test("a recurring English phrase can return across inflections but one shared word does not", () => {
+  const start = [
+    "We should confirm the membership policies.",
+    "Please check the full cost first.",
+    "The membership policy is due for a review.",
+    "What about the outdoor seating plan?",
+    "The seating plan needs more shade.",
+    "I can ask the architect.",
+  ];
+  const recalled = discussion([
+    ...start,
+    "Back to the membership policies, let's put the change on hold while legal gets back to us.",
+  ]);
+  assert.deepEqual(
+    recalled.map((t) => t.topic),
+    [0, 0, 0, 1, 1, 1, 0],
+  );
+  for (const last of [
+    "Membership.",
+    "The seating plan also depends on membership.",
+    "Shade matters for the membership area.",
+    "The membership policy is due for a review alongside our seating plan.",
+  ]) {
+    assert.deepEqual(
+      discussion([...start, last]).map((t) => t.topic),
+      [0, 0, 0, 1, 1, 1, 1],
+    );
+  }
 });

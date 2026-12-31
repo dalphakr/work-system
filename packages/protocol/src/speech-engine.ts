@@ -183,7 +183,28 @@ export async function prepareSpeech(options: {
       Math.floor(pcm.length / 16),
       local,
     );
-    if (final) echoes?.observe(track, pcm, startMs, turns);
+    if (final && echoes) {
+      const retry = echoes.observe(track, pcm, startMs, turns, !native);
+      if (retry && processor) {
+        const second = await processor.run({
+          pcm: retry.samples,
+          language,
+          final,
+          local,
+        });
+        check();
+        if (second.speech)
+          retry.submit(
+            align(
+              second.speech,
+              second.spans,
+              startMs,
+              Math.floor(pcm.length / 16),
+              local,
+            ),
+          );
+      }
+    }
     return turns;
   }
 
