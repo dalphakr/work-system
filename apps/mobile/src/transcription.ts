@@ -86,9 +86,6 @@ export function offset(ms: number) {
     .join(":");
 }
 
-export const audioPrivacy =
-  "Audio stays on the recording device. Only the transcript is posted.";
-
 export function unclearSpeech(startMs: number) {
   return `Unclear speech · ${offset(startMs)} · Some words may be missing`;
 }

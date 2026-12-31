@@ -6,6 +6,7 @@ import type {
 import type { TranscriptionSource } from "@work-system/protocol/transcriptions";
 import {
   CheckIcon,
+  ChevronRightIcon,
   CircleAlertIcon,
   CircleDashedIcon,
   FileAudioIcon,
@@ -18,13 +19,13 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Channel, messageOf, unavailable } from "./api";
 import { observe } from "./native";
+import { canTranscribe, duration, liveCapture, offset } from "./transcription";
+import { type PhoneModel, phoneStart } from "./transcription-model";
 import {
-  audioPrivacy,
-  canTranscribe,
-  duration,
-  liveCapture,
-  offset,
-} from "./transcription";
+  ModelDetails,
+  PrivateConsent,
+  usePhoneModel,
+} from "./transcription-privacy";
 import { useCapture, useClient } from "./transcription-session";
 import { fileSize } from "./transfer";
 import { useApp, useRead, useTask } from "./workspace";
@@ -125,12 +126,16 @@ export function Setup({
   const [file, setFile] = useState<File>();
   const [devices, setDevices] = useState<CaptureDevices>();
   const [failure, setFailure] = useState<string>();
+  const [confirmation, ask] = useState<PhoneModel>();
+  const sheet = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const task = useTask();
   const cancel = useTask();
   const waiting = state.phase === "requesting";
   const busy = state.phase === "starting" || task.pending;
   const denied = devices?.permission === "denied" && source === "room";
+  const remote = source === "mac";
+  const models = usePhoneModel(channel.id, authorized && !waiting && !remote);
   // Dismissing while the microphone is still being prepared must not
   // activate it later. Once capture begins only the live controls stop it.
   useLayoutEffect(
@@ -154,7 +159,7 @@ export function Setup({
     [
       "mac",
       "Meeting on my Mac",
-      `${mac ?? "Your Mac"} captures the meeting. You confirm there first.`,
+      `${remote && mac ? mac : "Your Mac"} captures the meeting. You confirm there first.`,
     ],
     ["file", "An audio file", "A recorded call or meeting. No live view."],
   ] as const;
@@ -170,10 +175,6 @@ export function Setup({
       : source === "mac"
         ? "Send request to Mac"
         : "Start transcribing";
-  const when =
-    source === "file"
-      ? "as soon as you choose Transcribe and post"
-      : "when you stop";
   const error = denied
     ? "Couldn't start transcribing. Microphone access is off for Work System."
     : (failure ?? (task.error ? messageOf(task.error) : state.error));
@@ -181,8 +182,34 @@ export function Setup({
     !authorized ||
     busy ||
     denied ||
+    (!remote && (!models.model || models.loading)) ||
     (source === "file" && !file) ||
     (source === "mac" && !mac);
+  function start(approved?: PhoneModel) {
+    if (disabled || waiting || ui.api.lifetime.signal.aborted) return;
+    if (!remote && isPrivate && !approved) {
+      ask(models.model);
+      return;
+    }
+    ask(undefined);
+    const input = phoneStart(
+      { channelId: channel.id, source, isPrivate, file },
+      models.model,
+      approved,
+    );
+    if (!input) return;
+    task.run(async () => {
+      client.resetError();
+      await client.start(input);
+    });
+  }
+  useLayoutEffect(() => {
+    if (
+      confirmation &&
+      (disabled || !isPrivate || remote || models.model !== confirmation)
+    )
+      ask(undefined);
+  }, [confirmation, models.model, disabled, isPrivate, remote]);
   useEffect(() => {
     let stale = false;
     let request = 0;
@@ -219,23 +246,23 @@ export function Setup({
   useLayoutEffect(() => {
     if (
       !authorized ||
+      (!remote && unavailable(models.error)) ||
       liveCapture(state) ||
       state.phase === "stopping" ||
       state.phase === "pending"
     ) {
       ui.close();
     }
-  }, [ui, state, authorized]);
+  }, [ui, state, authorized, remote, models.error]);
   useLayoutEffect(() => {
     if (waiting || !body.current) return;
-    // Keep the introduction visible on entry. A different source or a
-    // permission error needs its details above the fixed audience controls.
+    // The selected input and any permission error stay above the footer.
     body.current.scrollTop =
       source === "room" && !error ? 0 : body.current.scrollHeight;
   }, [source, denied, error, file, mac, waiting]);
   if (!authorized) return null;
   return (
-    <div className="tx-setup tx-sheet">
+    <div className="tx-setup tx-sheet" ref={sheet}>
       <div className="tx-title">
         <h2>Transcribe conversation</h2>
         <button
@@ -283,10 +310,6 @@ export function Setup({
       ) : (
         <>
           <div className="tx-settings" ref={body}>
-            <small className="tx-intro">
-              Posts the conversation as a thread. Each person's words become
-              their own replies.
-            </small>
             <div className="tx-field">
               <strong>Audio source</strong>
               {choices.map(([value, title, help]) => (
@@ -392,38 +415,47 @@ export function Setup({
                   Private
                 </label>
               </div>
-              <small>
-                {isPrivate
-                  ? `A private thread ${when}. Only you can read it.`
-                  : `A new thread ${when}. Everyone with access to # ${channel.name} can read it.`}
-              </small>
             </div>
-            <p>
-              Make sure everyone in the conversation knows it's being
-              transcribed. What they say is posted as their own replies.
-            </p>
             <button
               type="button"
               className="tx-primary"
               disabled={disabled}
-              onClick={() =>
-                task.run(async () => {
-                  if (disabled) return;
-                  client.resetError();
-                  await client.start({
-                    channelId: channel.id,
-                    source,
-                    isPrivate,
-                    ...(source === "file" && { file }),
-                  });
-                })
-              }
+              onClick={() => start()}
             >
               {busy && <LoaderCircleIcon className="spin" size={16} />}
               {label}
             </button>
-            <small>{audioPrivacy}</small>
+            <button
+              type="button"
+              className="tx-model-link"
+              data-problem={models.missing || undefined}
+              disabled={busy || (!remote && models.loading && !models.missing)}
+              onClick={() => {
+                const height = sheet.current?.getBoundingClientRect().height;
+                if (height === undefined) return;
+                ui.show(
+                  "Model and privacy",
+                  <ModelDetails
+                    channelId={channel.id}
+                    height={Math.round(height)}
+                    source={source}
+                    isPrivate={isPrivate}
+                  />,
+                  { nested: true },
+                );
+              }}
+            >
+              {models.missing && <CircleAlertIcon size={16} />}
+              {models.missing ? "No model available" : "Model and privacy"}
+              <ChevronRightIcon size={16} />
+            </button>
           </div>
+          {confirmation && (
+            <PrivateConsent
+              cancel={() => ask(undefined)}
+              allow={() => start(confirmation)}
+            />
+          )}
         </>
       )}
     </div>

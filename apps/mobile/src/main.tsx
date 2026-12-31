@@ -467,6 +467,13 @@ function Phone({
       ));
   const back = useCallback(() => {
     if (leaving.current) return;
+    const consent = document.querySelector<HTMLDialogElement>(
+      "dialog.tx-model-consent[open]",
+    );
+    if (consent) {
+      consent.close();
+      return;
+    }
     if (sheets.length) {
       setSheets((v) =>
         v.at(-1)?.canDismiss?.() === false ? v : v.slice(0, -1),
