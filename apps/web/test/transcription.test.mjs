@@ -397,6 +397,58 @@ test("Transcript search, jump, scoped guest correction and Undo use real post ID
   });
 });
 
+test("Undo clears the last speech post and yields to manual scrolling", async (t) => {
+  const { feature } = await setup(t);
+  const { fitCorrectionNotice } = await feature("transcription/reader.tsx");
+  globalThis.CSS = { escape: (id) => id };
+  const pane = document.querySelector("main");
+  pane.dataset.conversationThread = "meeting";
+  pane.innerHTML = `<div data-slot="thread-screen-body">
+    <div data-slot="reply-list"><article><button data-transcript-turn="c">08:26</button></article></div>
+    </div><div data-correction-turn="c">Undo</div>`;
+  const port = pane.firstElementChild;
+  const list = port.firstElementChild;
+  const post = list.firstElementChild;
+  const undo = pane.lastElementChild;
+  let height = 42;
+  let resize;
+  globalThis.ResizeObserver = class {
+    constructor(fn) {
+      resize = fn;
+    }
+    observe() {}
+    disconnect() {}
+  };
+  pane.getBoundingClientRect = () => ({ bottom: 861 });
+  port.getBoundingClientRect = () => ({ top: 98, bottom: 744, height: 646 });
+  post.getBoundingClientRect = () => ({
+    top: 683 - port.scrollTop,
+    bottom: 819 - port.scrollTop,
+    height: 136,
+  });
+  undo.getBoundingClientRect = () => ({
+    top: 861 - parseFloat(undo.style.bottom) - height,
+  });
+  const release = fitCorrectionNotice(undo);
+  assert.equal(
+    post.getBoundingClientRect().bottom,
+    undo.getBoundingClientRect().top - 8,
+  );
+  height += 20;
+  resize();
+  assert.equal(
+    post.getBoundingClientRect().bottom,
+    undo.getBoundingClientRect().top - 8,
+  );
+  port.dispatchEvent(new Event("wheel", { bubbles: true }));
+  port.scrollTop = 10;
+  resize();
+  assert.equal(port.scrollTop, 10);
+  release();
+  assert.equal(list.style.paddingBottom, "");
+  assert.equal(port.style.scrollPaddingBottom, "");
+});
+
 test("Root original focuses search and Go to post returns to the 19:02 correction in a collapsed topic", async (t) => {
   const { feature, h, show, user } = await setup(t);
   const { MeetingReader, SpokenTime } = await feature(

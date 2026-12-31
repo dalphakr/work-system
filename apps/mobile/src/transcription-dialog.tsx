@@ -65,7 +65,12 @@ import {
 } from "./workspace";
 
 type Change = CommandInput<typeof commands.identify>;
-type Receipt = { message: string; undo: Change };
+type Receipt = {
+  message: string;
+  undo: Change;
+  threadId: string;
+  entryId: number;
+};
 type Jump = { rootId: string; parentId: string; threadId: string };
 const Actions = createContext<{
   receipt?: Receipt;
@@ -670,6 +675,8 @@ function Identify({
       if (corrected) {
         const newName = corrected.speaker.name;
         save({
+          threadId: corrected.threadId,
+          entryId: ui.entryId,
           message: `${speaker.name} is now ${newName}${choice === "guest" ? " (guest)" : ""} on ${count}.`,
           undo: {
             ...target,

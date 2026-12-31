@@ -60,6 +60,7 @@ import { DeliveryHost } from "./composer-delivery";
 import { visibleText } from "./composer-text";
 import { distinctIssues, issuePages } from "./issue-pages";
 import { useMessageEdits } from "./message-edit";
+import { editScrollOffset } from "./message-edit-state";
 import { firstLine, nameOf, publicThreads, type Route } from "./navigation";
 import { ParentIssue, useThreadPull } from "./post-issue-panel";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
@@ -1215,7 +1216,7 @@ function Replies({
   const recording = post.transcription;
   const meeting =
     recording?.status === "ready" && !recording.turn && !post.deletedAt;
-  const { jump, reveal } = useTranscriptActions();
+  const { jump, reveal, receipt } = useTranscriptActions();
   const ios = ui.api.platform === "ios";
   const fullSections = ios || size !== "compact";
   const wideOriginal = size === "regular" || (!ios && size === "large");
@@ -1436,6 +1437,59 @@ function Replies({
         : 0;
     view.remember(port);
   }, [view, ready, section, ui.entryId, ui.scroll, openRecording]);
+  // Undo and the reply composer are siblings of the scrollport. Keep only
+  // the corrected post in view as the keyboard closes and its byline reflows.
+  useLayoutEffect(() => {
+    const port = view.el.current;
+    if (
+      !port ||
+      !receipt ||
+      receipt.entryId !== ui.entryId ||
+      receipt.undo.rootId !== recording?.rootId
+    )
+      return;
+    const row = port.querySelector<HTMLElement>(
+      `article[data-post="${CSS.escape(receipt.threadId)}"]`,
+    );
+    if (!row) return;
+    const tabs = row.closest(".m-thread-panel")?.previousElementSibling;
+    const stop = new AbortController();
+    const adjust = () => {
+      if (stop.signal.aborted || !row.isConnected || !row.offsetHeight) return;
+      const bounds = port.getBoundingClientRect();
+      const style = tabs && getComputedStyle(tabs);
+      const inset =
+        tabs && style?.position === "sticky"
+          ? tabs.getBoundingClientRect().height +
+            (Number.parseFloat(style.top) || 0)
+          : 0;
+      const delta = editScrollOffset(
+        row.getBoundingClientRect(),
+        bounds.top + inset,
+        bounds.bottom,
+      );
+      if (Math.abs(delta) < 0.5) return;
+      port.scrollTop += delta;
+      view.remember(port);
+    };
+    adjust();
+    const resize = new ResizeObserver(adjust);
+    resize.observe(port);
+    resize.observe(row);
+    if (tabs) resize.observe(tabs);
+    if (port.firstElementChild) resize.observe(port.firstElementChild);
+    const release = () => {
+      stop.abort();
+      resize.disconnect();
+    };
+    for (const type of ["pointerdown", "touchmove", "wheel", "keydown"])
+      port.parentElement?.addEventListener(type, release, {
+        capture: true,
+        passive: true,
+        signal: stop.signal,
+      });
+    return release;
+  }, [receipt, recording?.rootId, ui.entryId, view.el, view.remember]);
   function showLatest() {
     if (target && replies.hasPreviousPage) setLatest(true);
     select("Replies", true);

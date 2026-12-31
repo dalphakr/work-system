@@ -203,6 +203,7 @@ export function SpokenTime({
       <button
         type="button"
         className="relative inline-flex items-center gap-1 rounded text-sm text-muted-foreground hover:underline"
+        data-transcript-turn={turn.id}
         aria-label={`Spoken at ${time}. Open the original transcript at ${offset(turn.startMs)}`}
         title={`${offset(turn.startMs)} into ${recorder}'s recording`}
         onClick={() => reader.open(row, "original")}
@@ -224,6 +225,73 @@ export function SpokenTime({
       )}
     </>
   );
+}
+
+// Give the last reply enough scroll space to clear Undo, including a wrapped
+// notice or the composer's floating context bar. Only move the owning pane.
+export function fitCorrectionNotice(notice: HTMLDivElement | null) {
+  const pane = notice?.closest<HTMLElement>("[data-conversation-thread]");
+  const body = pane?.querySelector<HTMLElement>(
+    '[data-slot="thread-screen-body"]',
+  );
+  const list = body?.querySelector<HTMLElement>('[data-slot="reply-list"]');
+  const id = notice?.dataset.correctionTurn;
+  if (!notice || !pane || !body || !list || !id) return;
+  const post = body
+    .querySelector(`[data-transcript-turn="${CSS.escape(id)}"]`)
+    ?.closest("article");
+  if (!post) return;
+  const padding = list.style.paddingBottom;
+  const scrollPadding = body.style.scrollPaddingBottom;
+  let follow = true;
+  const release = () => {
+    follow = false;
+  };
+  const measure = () => {
+    const bounds = body.getBoundingClientRect();
+    if (!bounds.height || !post.isConnected) return;
+    const controls = pane
+      .querySelector('[data-slot="composer-context-area"]')
+      ?.getBoundingClientRect();
+    const edge = controls?.height
+      ? Math.min(bounds.bottom, controls.top)
+      : bounds.bottom;
+    notice.style.bottom = `${Math.ceil(pane.getBoundingClientRect().bottom - edge) + 14}px`;
+    const room =
+      Math.ceil(bounds.bottom - notice.getBoundingClientRect().top) + 8;
+    list.style.paddingBottom = `${room}px`;
+    body.style.scrollPaddingBottom = `${room}px`;
+    if (!follow) return;
+    const tabs = list.contains(post)
+      ? Number.parseFloat(body.style.getPropertyValue("--reply-tabs-height")) ||
+        0
+      : 0;
+    const top = bounds.top + tabs;
+    const bottom = bounds.bottom - room;
+    const row = post.getBoundingClientRect();
+    if (bottom <= top || !row.height) return;
+    if (row.top < top || row.height > bottom - top)
+      body.scrollTop += Math.floor(row.top - top);
+    else if (row.bottom > bottom)
+      body.scrollTop += Math.ceil(row.bottom - bottom);
+  };
+  const input = new AbortController();
+  for (const event of ["wheel", "touchstart", "pointerdown", "keydown"]) {
+    pane.addEventListener(event, release, {
+      passive: true,
+      capture: true,
+      signal: input.signal,
+    });
+  }
+  const observer = new ResizeObserver(measure);
+  for (const target of [body, list, post, notice]) observer.observe(target);
+  measure();
+  return () => {
+    input.abort();
+    observer.disconnect();
+    list.style.paddingBottom = padding;
+    body.style.scrollPaddingBottom = scrollPadding;
+  };
 }
 
 type Read = { transcript: Transcript; root: ConversationThread };
@@ -564,6 +632,9 @@ export function MeetingReader({
       {children}
       {notice && (
         <div
+          key={notice.undo.revision}
+          ref={fitCorrectionNotice}
+          data-correction-turn={notice.undo.turnId}
           role="status"
           className="absolute right-2 bottom-29 z-30 flex max-w-[calc(100%-1rem)] items-center gap-3 rounded-[10px] border border-input bg-popover px-3 py-2 text-[13px] shadow-sm"
         >
