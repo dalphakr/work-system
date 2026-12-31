@@ -671,6 +671,77 @@ test("transcription model authorization, usage and recovery", async (t) => {
   );
 
   await t.test(
+    "receipt expiry during a lock wait prevents release and publication without rebilling",
+    async () => {
+      for (const lock of ["post", "duplicate", "finish"]) {
+        const { rootId } = await create(
+          receipt({ ...workspace, allowPrivate: true }, true),
+        );
+        await send(rootId, prompt);
+        const before = calls.length;
+        const [batch] = await batches(rootId);
+        const recording = eq(transcriptPosts.rootId, rootId);
+        const ledger = eq(transcriptBatches.rootId, rootId);
+        let response;
+        await db.transaction(async (tx) => {
+          if (lock === "duplicate")
+            await tx.execute(
+              sql`select pg_advisory_xact_lock(hashtextextended(${"transcription-model:" + batch.promptHash}, 0))`,
+            );
+          else if (lock === "post")
+            await tx
+              .select()
+              .from(transcriptPosts)
+              .where(recording)
+              .for("update");
+          else
+            await tx
+              .select()
+              .from(transcriptBatches)
+              .where(ledger)
+              .for("update");
+          response = (
+            lock === "finish" ? finish(rootId, expected) : send(rootId, prompt)
+          ).then(
+            () => "accepted",
+            (error) => error.code,
+          );
+          // Wait for the actual lock dependency, then move expiry in SQL.
+          // No assumptions about how long the competing command takes.
+          for (let i = 0; i < 250; i++) {
+            const [waiting] = await tx.execute(sql`
+              select 1 from pg_locks where not granted
+                and pg_backend_pid() = any(pg_blocking_pids(pid)) limit 1
+            `);
+            if (waiting) break;
+            if (i === 249) assert.fail("Expected a blocked " + lock);
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+          await tx
+            .update(transcriptBatches)
+            .set({ expiresAt: sql`clock_timestamp() - interval '1 second'` })
+            .where(ledger);
+          if (lock === "post") await tx.delete(transcriptBatches).where(ledger);
+        });
+        assert.equal(await response, "conflict", lock);
+        assert.equal(calls.length, before, lock);
+        assert.equal((await usage(rootId)).length, 1, lock);
+        assert.equal(
+          (await run("thread.get", { threadId: rootId })).thread.transcription
+            .status,
+          "receiving",
+        );
+        assert.equal(
+          (await run("thread.listReplies", { threadId: rootId })).threads
+            .length,
+          0,
+        );
+        await run("thread.delete", { threadId: rootId });
+      }
+    },
+  );
+
+  await t.test(
     "a truncated provider reply records usage without authorizing publication",
     async () => {
       const input = receipt();

@@ -310,7 +310,7 @@ function batchKey(ctx: CommandContext, post: Post, prompt: string) {
   );
 }
 
-const live = () => gt(transcriptBatches.expiresAt, sql`statement_timestamp()`);
+const live = () => gt(transcriptBatches.expiresAt, sql`clock_timestamp()`);
 
 async function currentAttempt(db: Transaction, post: Post) {
   const [current] = await db
@@ -387,9 +387,12 @@ export async function organizeBatch(
   const promptHash = batchKey(ctx, post, prompt);
   // Wait for identical retries, but a different overlapping request cannot
   // acknowledge an answer that was still in flight when the request arrived.
-  await ctx.db.execute(
-    sql`select pg_advisory_xact_lock(hashtextextended(${"transcription-model:" + promptHash}, 0))`,
+  const lock = sql`hashtextextended(${"transcription-model:" + promptHash}, 0)`;
+  const [turn] = await ctx.db.execute<{ immediate: boolean }>(
+    sql`select pg_try_advisory_xact_lock(${lock}) as immediate`,
   );
+  if (!turn?.immediate)
+    await ctx.db.execute(sql`select pg_advisory_xact_lock(${lock})`);
   const [window] = await ctx.db.execute<{ acquired: boolean }>(
     sql`select pg_try_advisory_xact_lock(hashtextextended(${"transcription-window:" + rootId}, 0)) as acquired`,
   );
@@ -400,20 +403,27 @@ export async function organizeBatch(
       409,
     );
   const secret = await authSecret();
-  const [cached] = await ctx.db
-    .select({ reply: transcriptBatches.sealedReply })
+  const exact = and(
+    eq(transcriptBatches.rootId, rootId),
+    eq(transcriptBatches.promptHash, promptHash),
+    eq(transcriptBatches.startTurn, start),
+    live(),
+  );
+  // A queued duplicate or an observed hit must never silently rebill if
+  // cleanup wins while we are waiting for a lock or checking permissions.
+  const [hit] = await ctx.db
+    .select({ id: transcriptBatches.rootId })
     .from(transcriptBatches)
-    .where(
-      and(
-        eq(transcriptBatches.rootId, rootId),
-        eq(transcriptBatches.promptHash, promptHash),
-        eq(transcriptBatches.startTurn, start),
-        live(),
-      ),
-    );
-  if (cached) {
+    .where(exact);
+  if (hit || !turn?.immediate) {
     await currentAttempt(ctx.db, post);
     await activeRecording(ctx, rootId, "workspace", post.attempt);
+    const [cached] = await ctx.db
+      .select({ reply: transcriptBatches.sealedReply })
+      .from(transcriptBatches)
+      .where(exact)
+      .for("share", { skipLocked: true });
+    if (!cached) needsModel();
     return { text: decrypt(cached.reply, secret, "transcription-receipt") };
   }
   const previous = await (ctx.commitNow
@@ -495,6 +505,7 @@ export async function verifyOrganization(
   // Bound the number of sealed values in memory even for a large or
   // adversarial receipt. Rebuild each request in the composer's own order.
   const replies = new Map<string, { reply: string; confirmed: boolean }>();
+  const used = new Set<string>();
   let finalCall = false;
   const secret = await authSecret();
   try {
@@ -534,6 +545,7 @@ export async function verifyOrganization(
       if (!receipt) needsModel();
       // A prefix from an earlier failed attempt cannot by itself authorize
       // publishing a truncated meeting.
+      used.add(key);
       finalCall = !receipt.confirmed;
       return decrypt(receipt.reply, secret, "transcription-receipt");
     });
@@ -546,7 +558,19 @@ export async function verifyOrganization(
   } catch {
     needsModel();
   }
-  await ctx.db
-    .delete(transcriptBatches)
-    .where(eq(transcriptBatches.rootId, post.rootId));
+  // Consume at the end of the publication transaction. Evaluate the
+  // database clock after DELETE has waited for every row. A missing or
+  // expired proof rolls back publication, including its queued event.
+  return async () => {
+    const [proof] = await ctx.db.execute<{ valid: boolean }>(sql`
+      with consumed as (
+        delete from ${transcriptBatches}
+        where ${transcriptBatches.rootId} = ${post.rootId}
+        returning ${transcriptBatches.promptHash} as key, ${transcriptBatches.expiresAt} as expiry
+      )
+      select count(*) = ${used.size} and min(expiry) > clock_timestamp() as valid
+      from consumed where key = any(${sql.param([...used])}::text[])
+    `);
+    if (!proof?.valid) needsModel();
+  };
 }

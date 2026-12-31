@@ -474,7 +474,7 @@ export async function completeTranscriptionPost(
   if (post.status === "failed")
     conflict("Retry this transcription before posting it.");
   const { topics, replies, speakerCount } = prepareTurns(result, post, owner);
-  await verifyOrganization(ctx, post, result);
+  const consumeReceipts = await verifyOrganization(ctx, post, result);
   const now = new Date().toISOString();
   const common = {
     channelId: root.channelId,
@@ -541,6 +541,7 @@ export async function completeTranscriptionPost(
     })
     .where(eq(transcriptPosts.rootId, rootId));
   await emitThread(ctx, updated, "thread.updated");
+  await consumeReceipts?.();
 }
 
 async function original(
