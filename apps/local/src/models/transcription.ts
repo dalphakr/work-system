@@ -171,7 +171,7 @@ function answer(credential: Credential, json: unknown) {
 }
 
 export class PersonalTranscription {
-  private readonly active = new Set<string>();
+  private readonly active = new Map<string, string>();
   private attempts: { registration: string; time: number }[] = [];
 
   async invoke(raw: unknown, binding: Binding) {
@@ -202,7 +202,11 @@ export class PersonalTranscription {
       );
     }
 
-    if (this.active.size >= 2 || this.active.has(aiModelId))
+    if (
+      this.active.size >= 2 ||
+      this.active.has(aiModelId) ||
+      [...this.active.values()].includes(rootId)
+    )
       throw new LocalError(
         "model_busy",
         "This device is already processing a recording.",
@@ -219,7 +223,7 @@ export class PersonalTranscription {
         "Too many model requests. Try again shortly.",
         429,
       );
-    this.active.add(aiModelId);
+    this.active.set(aiModelId, rootId);
     const deadline = AbortSignal.timeout(90_000);
     const signal = AbortSignal.any([binding.signal, deadline]);
     const check = () => {
@@ -259,13 +263,6 @@ export class PersonalTranscription {
         );
       }
     };
-    const target = {
-      workspaceId: expectedWorkspaceId,
-      memberId: expectedMemberId,
-      rootId,
-      aiModelId,
-      modelId,
-    };
     try {
       const list = aiModelCommands.list;
       const result = list.output.safeParse(await post(list.name, {}));
@@ -284,15 +281,6 @@ export class PersonalTranscription {
       )
         throw unavailable();
 
-      // The workspace verifies the recorder, current channel access,
-      // exact selection and available monthly limit before each call.
-      const grant = await post(permission.name, target);
-      if (!permission.output.safeParse(grant).success)
-        throw new LocalError(
-          "forbidden",
-          "This recording is no longer available.",
-          403,
-        );
       check();
       const credential = await binding.models.read(row).catch(() => null);
       if (
@@ -306,9 +294,26 @@ export class PersonalTranscription {
           409,
         );
 
+      // The credential lookup may outlive channel access. Reserve exactly
+      // this invocation after it finishes, with no further wait before dispatch.
+      check();
+      const invocation = permission.input.parse({
+        workspaceId: expectedWorkspaceId,
+        memberId: expectedMemberId,
+        rootId,
+        aiModelId,
+        modelId,
+        callId: randomUUID(),
+      });
+      const grant = await post(permission.name, invocation);
+      if (!permission.output.safeParse(grant).success)
+        throw new LocalError(
+          "forbidden",
+          "This recording is no longer available.",
+          403,
+        );
       check();
       this.attempts.push({ registration: aiModelId, time: performance.now() });
-      const callId = randomUUID();
       const json = await complete(credential, modelId, prompt, signal);
       check();
 
@@ -316,8 +321,7 @@ export class PersonalTranscription {
       // usage before accepting text. A lost receipt reuses its call ID and
       // never repeats inference or rechecks the now-consumed quota.
       const receipt = usage.input.parse({
-        ...target,
-        callId,
+        ...invocation,
         ...measured(credential, json),
       });
       const accepted = await post(usage.name, receipt).catch(

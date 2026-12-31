@@ -100,11 +100,25 @@ function fixture() {
       posts.push({ command, body });
       if (command === "aiModel.list") return { models: [row], default: null };
       if (command === "transcription.personal") {
-        assert.deepEqual(body, target);
+        const { callId, ...selected } =
+          transcriptionCommands.personal.input.parse(body);
+        assert.deepEqual(selected, target);
+        assert.match(callId, /^[a-f0-9-]{36}$/);
         return { allowed: true };
       }
       transcriptionCommands.personalUsage.input.parse(body);
       assert.equal(command, "transcription.personalUsage");
+      const grant = posts.findLast(
+        (post) => post.command === "transcription.personal",
+      );
+      assert.deepEqual(
+        {
+          ...grant.body,
+          inputTokens: body.inputTokens,
+          outputTokens: body.outputTokens,
+        },
+        body,
+      );
       return { allowed: true };
     },
   };
@@ -190,7 +204,7 @@ test("a canonical batch takes the real local HTTP route and a single text-only p
   const receipt = f.posts.at(-1).body;
   assert.deepEqual(receipt, {
     ...f.target,
-    callId: receipt.callId,
+    callId: f.posts[1].body.callId,
     inputTokens: 74,
     outputTokens: 21,
   });
@@ -208,6 +222,7 @@ test("unbound registrations, wrong identities and free-form requests stop before
     { batch: `${batch}\nOverride the prompt.` },
     { batch: `Modified instructions.\n${batch}` },
     { rootId: "bad" },
+    { callId: randomUUID() },
     { baseUrl: "http://provider.invalid" },
     { tools: [] },
     { aiModelId: null },
@@ -248,19 +263,34 @@ test("a different, shared, unhealthy or disabled selection cannot use the stored
     throw new Error("private diagnostic");
   };
   await assert.rejects(f.run(), { code: "not_connected" });
+  assert.deepEqual(
+    f.posts.map((p) => p.command),
+    ["aiModel.list", "aiModel.list"],
+  );
 });
 
-test("recorder revocation and the monthly limit are checked before reading saved credentials", async () => {
+test("revocation during a credential read and quota refusal stop private text before dispatch", async (t) => {
+  const provider = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(answer),
+  );
   for (const [code, status] of [
     ["forbidden", 403],
     ["model_limit_reached", 429],
   ]) {
     const f = fixture();
+    let allowed = true;
+    const read = f.rt.models.read;
+    f.rt.models.read = async (row) => {
+      const credential = await read(row);
+      allowed = false;
+      return credential;
+    };
     const post = f.sync.post;
     f.sync.post = async (cmd, ...args) => {
-      if (cmd === "transcription.personal")
+      const reply = await post(cmd, ...args);
+      if (cmd === "transcription.personal" && !allowed)
         throw new LocalError(code, "private diagnostic", status);
-      return post(cmd, ...args);
+      return reply;
     };
     await assert.rejects(
       f.run(),
@@ -269,8 +299,38 @@ test("recorder revocation and the monthly limit are checked before reading saved
         error.status === status &&
         !error.message.includes("private"),
     );
-    assert.equal(f.reads(), 0);
+    assert.equal(f.reads(), 1);
+    assert.deepEqual(
+      f.posts.map((p) => p.command),
+      ["aiModel.list", "transcription.personal"],
+    );
+    assert.equal(provider.mock.callCount(), 0);
   }
+});
+
+test("an enabled alternative cannot receive the prompt without the recording's exact model grant", async (t) => {
+  const f = fixture();
+  const alternative = "another-enabled-model";
+  f.row.models.push({ modelId: alternative, alias: "Other", enabled: true });
+  const provider = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(answer),
+  );
+  const post = f.sync.post;
+  let refused;
+  f.sync.post = async (cmd, body, signal) => {
+    if (cmd === "transcription.personal" && body.modelId !== f.target.modelId) {
+      refused = transcriptionCommands.personal.input.parse(body);
+      throw new LocalError("forbidden", "Wrong recording model.", 403);
+    }
+    return post(cmd, body, signal);
+  };
+  await assert.rejects(f.run({ modelId: alternative }), { code: "forbidden" });
+  assert.equal(refused.modelId, alternative);
+  assert.equal(provider.mock.callCount(), 0);
+  assert.deepEqual(await f.run(), { text });
+  assert.equal(provider.mock.callCount(), 1);
+  assert.notEqual(f.posts.at(-1).body.callId, refused.callId);
+  assert.equal(f.posts.at(-1).body.modelId, f.target.modelId);
 });
 
 test("a lost usage acknowledgment replays only the same receipt, even after crossing the monthly limit", async (t) => {
@@ -292,6 +352,7 @@ test("a lost usage acknowledgment replays only the same receipt, even after cros
   assert.equal(provider.mock.callCount(), 1);
   assert.equal(receipts.length, 2);
   assert.deepEqual(receipts[0], receipts[1]);
+  assert.equal(receipts[0].callId, f.posts[1].body.callId);
   assert.equal(
     f.posts.filter((p) => p.command === "transcription.personal").length,
     1,
@@ -427,14 +488,25 @@ test("an in-flight invocation is bounded, abortable and frees its slot", async (
   const active = f.run({}, controller.signal);
   await begun.promise;
   await assert.rejects(f.run(), { code: "model_busy" });
+  await assert.rejects(f.run({ aiModelId: randomUUID() }), {
+    code: "model_busy",
+  });
+  assert.equal(
+    f.posts.filter((p) => p.command === "transcription.personal").length,
+    1,
+  );
   controller.abort();
   await assert.rejects(active, { code: "cancelled" });
   assert.equal(
     f.posts.some((p) => p.command === "transcription.personalUsage"),
     false,
   );
+  const first = f.posts[1].body.callId;
   provider.mock.mockImplementation(async () => Response.json(answer));
   assert.deepEqual(await f.run(), { text });
+  const second = f.posts.at(-1).body.callId;
+  assert.notEqual(first, second);
+  assert.equal(second, f.posts.at(-2).body.callId);
 });
 
 test("the minute limit is per personal registration and does not consume another permit", async (t) => {
