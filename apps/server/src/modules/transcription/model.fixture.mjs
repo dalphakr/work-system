@@ -18,7 +18,9 @@ export async function personalModel(db, workspaceId, creatorId) {
     secret: "",
     keyLast4: "",
   });
-  return { scope: "personal", aiModelId, modelId };
+  // These fixtures choose the personal connection after accepting its
+  // unpriced notice. The endpoint itself stays on the recording device.
+  return { scope: "personal", aiModelId, modelId, confirmedCost: true };
 }
 
 export async function checkPersonal(run, identity, model) {

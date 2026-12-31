@@ -97,6 +97,7 @@ export function inputLevel(level: number, paused: boolean) {
 }
 
 export function duration(ms: number) {
+  if (ms > 0 && ms < 1000) return "<1 s";
   const seconds = Math.floor(ms / 1000);
   return seconds < 60
     ? `${seconds} s`

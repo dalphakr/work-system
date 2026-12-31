@@ -209,8 +209,7 @@
   font: 500 0.9375rem / 1.25rem var(--m-font);
 }
 .tx-file > div,
-.tx-progress > div,
-.tx-pending > div {
+.tx-progress > div {
   min-width: 0;
   flex: 1;
 }
@@ -279,7 +278,7 @@
   background: var(--muted);
   color: var(--foreground);
 }
-.tx-model-link {
+.tx-audio-link {
   display: flex;
   align-items: center;
   align-self: center;
@@ -294,15 +293,8 @@
   color: var(--m-ink-2);
   font: var(--t-label);
 }
-.tx-model-link:active {
+.tx-audio-link:active {
   background: var(--m-press-raised);
-}
-.tx-model-link[data-problem] {
-  gap: 6px;
-  color: var(--destructive);
-}
-.tx-model-link svg {
-  flex: none;
 }
 
 /* Phone details replace the sheet content at the same height. */
@@ -323,23 +315,120 @@
   color: var(--m-ink);
   font: 400 0.9375rem / 1.3125rem var(--m-font);
 }
-.tx-details .tx-model {
+
+.tx-ready {
+  margin-top: 10px;
+  padding: 12px 12px 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--background);
+  color: var(--foreground);
+  font: 400 0.875rem / 1.25rem var(--m-font);
+  overflow-wrap: anywhere;
+}
+.tx-ready-title,
+.tx-model-row {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
-  font: 500 1rem / 1.375rem var(--m-font);
-}
-.tx-model > span {
-  color: var(--m-ink-2);
-  font: 400 0.9375rem / 1.3125rem var(--m-font);
-}
-.tx-details .tx-model[data-problem] {
   align-items: center;
-  color: var(--destructive);
+  gap: 8px;
 }
-.tx-details .tx-field > .tx-outline {
-  margin-top: 6px;
+.tx-ready-title {
+  min-height: 36px;
+}
+.tx-partial {
+  color: var(--badge-amber-foreground);
+}
+.tx-ready b {
+  font-weight: 500;
+}
+.tx-ready-title button {
+  margin-left: auto;
+  height: 36px;
+  font: 500 0.9375rem / 1.25rem var(--m-font);
+}
+.tx-ready-title .tx-organize {
+  padding: 0 16px;
+  font-weight: 600;
+}
+.tx-ready button {
+  position: relative;
+}
+.tx-ready button::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+.tx-model-row {
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.tx-ready .tx-pick {
+  height: auto;
+  min-height: 32px;
+  max-width: 100%;
+  padding: 5px 8px 5px 10px;
+  font: 500 0.875rem / 1.25rem var(--m-font);
+  text-align: left;
+}
+.tx-ready .tx-pick::after {
+  bottom: -8px;
+}
+.tx-ready svg {
+  flex: none;
+}
+.tx-pick svg,
+.tx-ready p {
+  color: var(--muted-foreground);
+}
+.tx-ready p {
+  margin: 6px 0 0;
+  text-wrap: pretty;
+}
+.tx-ready-plain .tx-ready-title {
+  min-height: 20px;
+}
+.tx-ready-plain p {
+  margin-top: 0;
+}
+.tx-cost {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  color: var(--badge-amber-foreground);
+  background: color-mix(in srgb, var(--badge-amber) 10%, transparent);
+  font: 500 0.75rem / 1rem var(--m-font);
+  white-space: nowrap;
+}
+.tx-models .tx-title {
+  padding: 8px 13px 0 20px;
+}
+.tx-models h2 {
+  line-height: 1.75rem;
+  letter-spacing: -0.01em;
+}
+.tx-models .tx-settings {
+  padding: 10px 20px max(8px, 28px - var(--bottom));
+  gap: 14px;
+}
+.tx-models legend {
+  color: var(--muted-foreground);
+  font: 600 0.9375rem / 1.25rem var(--m-font);
+  margin-bottom: 8px;
+}
+.tx-models .tx-source {
+  min-height: 56px;
+  padding: 8px 14px;
+  border-color: var(--input);
+  font: 500 1rem / 1.375rem var(--m-font);
+  align-items: center;
+  gap: 12px;
+}
+.tx-option-label {
+  flex: 1;
+  min-width: 0;
 }
 
 .tx-model-consent,
@@ -491,6 +580,19 @@
 .tx-live-buttons {
   margin-top: 6px;
 }
+.tx-live .tx-live-buttons {
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.tx-live .tx-finish {
+  margin-left: 2px;
+}
+.tx-live .tx-finish svg {
+  width: 12px;
+  height: 12px;
+  border-radius: 2px;
+  background: currentColor;
+}
 .tx-round,
 .tx-title .tx-round {
   position: relative;
@@ -505,6 +607,9 @@
   content: "";
   position: absolute;
   inset: -4px;
+}
+.tx-live .tx-round::after {
+  inset-inline: -3px;
 }
 .tx-round[data-resume] {
   background: var(--m-raised);
@@ -793,17 +898,10 @@
   border-color: var(--tx-line);
 }
 /* Only the temporary processing post has a status panel. */
-.tx-feed-title,
-.tx-pending strong {
+.tx-feed-title {
   font: 600 1rem / 1.5rem var(--m-font);
   text-align: left;
   overflow-wrap: anywhere;
-}
-.tx-pending {
-  display: flex;
-  gap: 14px;
-  padding: 16px 18px 0;
-  border-top: var(--line);
 }
 .tx-meta,
 .tx-progress {

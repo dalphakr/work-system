@@ -385,34 +385,60 @@ export const attachmentRefs = internalSchema.table(
 );
 
 // The audience is fixed at capture time, independent of generic thread publication.
-export const transcriptPosts = internalSchema.table("transcript_posts", {
-  rootId: text("root_id")
-    .primaryKey()
-    .references(() => threads.id, { onDelete: "cascade" }),
-  isPrivate: boolean("is_private").notNull(),
-  source: text("source", { enum: ["room", "call", "mac", "file"] }).notNull(),
-  status: text("status", {
-    enum: ["receiving", "separating", "organizing", "ready", "failed"],
-  }).notNull(),
-  durationMs: integer("duration_ms").notNull(),
-  recordedAt: instant("recorded_at"),
-  completionHash: text("completion_hash"),
-  modelScope: text("model_scope", {
-    enum: ["workspace", "personal"],
-  }).notNull(),
-  aiModelId: uuid("ai_model_id").notNull(),
-  modelId: text("model_id").notNull(),
-  allowPrivate: boolean("allow_private").notNull().default(false),
-  personalPending: text("personal_pending"),
-  personalCalls: integer("personal_calls").notNull().default(0),
-  attempt: integer("attempt").notNull().default(0),
-  speakerCount: integer("speaker_count").notNull().default(0),
-  revision: integer("revision").notNull().default(0),
-  incomplete: boolean("incomplete").notNull().default(false),
-  error: text("error"),
-  modelFailed: boolean("model_failed").notNull().default(false),
-  progressAt: instant("progress_at").notNull().defaultNow(),
-});
+export const transcriptPosts = internalSchema.table(
+  "transcript_posts",
+  {
+    rootId: text("root_id")
+      .primaryKey()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    isPrivate: boolean("is_private").notNull(),
+    source: text("source", { enum: ["room", "call", "mac", "file"] }).notNull(),
+    status: text("status", {
+      enum: [
+        "selecting",
+        "receiving",
+        "separating",
+        "organizing",
+        "ready",
+        "failed",
+      ],
+    }).notNull(),
+    durationMs: integer("duration_ms").notNull(),
+    recordedAt: instant("recorded_at"),
+    completionHash: text("completion_hash"),
+    modelScope: text("model_scope", {
+      enum: ["workspace", "personal"],
+    }),
+    aiModelId: uuid("ai_model_id"),
+    modelId: text("model_id"),
+    allowPrivate: boolean("allow_private").notNull().default(false),
+    stopPermitHash: text("stop_permit_hash"),
+    selectionKey: text("selection_key"),
+    confirmedCost: boolean("confirmed_cost").notNull().default(false),
+    personalPending: text("personal_pending"),
+    personalCalls: integer("personal_calls").notNull().default(0),
+    attempt: integer("attempt").notNull().default(0),
+    speakerCount: integer("speaker_count").notNull().default(0),
+    revision: integer("revision").notNull().default(0),
+    incomplete: boolean("incomplete").notNull().default(false),
+    error: text("error"),
+    modelFailed: boolean("model_failed").notNull().default(false),
+    progressAt: instant("progress_at").notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      "transcript_model_binding",
+      sql`(
+        (${t.status} in ('selecting', 'failed')
+          and ${t.modelScope} is null and ${t.aiModelId} is null and ${t.modelId} is null
+          and ${t.selectionKey} is null and not ${t.confirmedCost} and not ${t.allowPrivate}
+          and ${t.personalPending} is null and ${t.personalCalls} = 0)
+        or (${t.status} <> 'selecting'
+          and ${t.modelScope} is not null and ${t.aiModelId} is not null and ${t.modelId} is not null)
+      )`,
+    ),
+  ],
+);
 
 // Keep retired call IDs across retries so a late response can never claim
 // a new authorization. The binding is a digest, never a session token.

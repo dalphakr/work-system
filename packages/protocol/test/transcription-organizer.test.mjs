@@ -685,6 +685,67 @@ test("reject ambiguous topic keys including escaped duplicates and concatenated 
     );
   }
 });
+test("a redundant turn marker at a required block start needs no repair call", async () => {
+  const source = raw(
+    ["s1", "We need a release schedule."],
+    ["s2", "What about parking permits?"],
+    ["s1", "Back to the release schedule."],
+  );
+  const topics = {
+    B0: "Release schedule",
+    B1: "Parking permits",
+    B2: "Release schedule",
+  };
+  const plan = {
+    title: "Release schedule and parking permits",
+    through: 2,
+    topics,
+  };
+  const reply = JSON.stringify({
+    ...plan,
+    topics: { T2: topics.B2, ...topics },
+  });
+  const requests = [];
+  const result = await composeTranscript(source, async (prompt) => {
+    requests.push(parseOrganizerPrompt(prompt));
+    return reply;
+  });
+  assert.equal(requests.length, 1);
+  assert.deepEqual(
+    result.turns.map((t) => t.topic),
+    [0, 1, 0],
+  );
+
+  // An existing workspace receipt stores an empty marker for the rejected answer.
+  const calls = [];
+  const replay = await composeTranscript(source, async (prompt) => {
+    calls.push(parseOrganizerPrompt(prompt));
+    return calls.length === 1 ? "" : JSON.stringify(plan);
+  });
+  assert.equal(calls[0], requests[0]);
+  assert.equal(calls.length, 2);
+  assert.match(calls[1], /Invalid plan\./u);
+  assert.deepEqual(replay, result);
+
+  for (const invalid of [
+    reply.replace('"T2":', '"T2":"Release schedule","T2":'),
+    reply.replace('"T2":', '"T\\u0032":"Release schedule","T2":'),
+    reply.replace('"T2":', '"T3":'),
+    reply.replace('"T2":', '"T02":'),
+    reply.replace('"T2":"Release schedule"', '"T2":"Release schedule "'),
+    reply.replace('"T2":"Release schedule"', '"T2":"release schedule"'),
+    reply.replace('"T2":"Release schedule"', '"T2":"Parking permits"'),
+    reply.replaceAll('"Release schedule"', '"<hidden>"'),
+    reply.replace(',"B2":"Release schedule"', ""),
+    `${reply}{}`,
+  ]) {
+    await assert.rejects(
+      composeTranscript(source, async () => invalid),
+      /Invalid transcript/,
+    );
+  }
+});
+
 test("a numbered rollup yields the shorter verified single subject", async () => {
   const source = raw(
     ["s1", "We are planning a booking review."],
@@ -1396,6 +1457,163 @@ test("Korean inflections support nested subjects while new business and prior-to
   assert.match(result.title, /외부 강사 교육/u);
   assert.equal(result.turns[82].text, source.turns[82].text);
   assert.equal(result.turns[82].body, undefined);
+});
+
+test("a lead-in uses the following grounded model subject without changing either request", async () => {
+  const source = raw(
+    ...repeatedRows("The orchard needs a new water pump.", 39),
+    ["s2", "You said you had an idea."],
+    ["s3", "How does the greenhouse ventilation work?"],
+    ["s1", "Greenhouse ventilation uses a fan."],
+  );
+  const reply = windowPlans([
+    [
+      "Orchard water pump",
+      "Orchard water pump",
+      { T39: "Greenhouse ventilation" },
+    ],
+    ["Greenhouse ventilation", "Greenhouse ventilation settings"],
+  ]);
+  const calls = [];
+  const result = await composeTranscript(source, async (prompt) => {
+    calls.push(input(prompt));
+    return reply(prompt);
+  });
+  assert.deepEqual(
+    calls.map((c) => [c.turns[0][0], c.turns.length, c.next]),
+    [
+      [0, 40, 0],
+      [40, 2, 2],
+    ],
+  );
+  assert.deepEqual(
+    result.turns.slice(38).map((t) => t.topic),
+    [0, 1, 1, 1],
+  );
+  assert.equal(result.turns[39].topicTitle, "Greenhouse ventilation");
+  assert.deepEqual(
+    result.turns.map(({ topic, topicTitle, ...t }) => t),
+    source.turns,
+  );
+});
+
+test("a short follow-up can close a returning topic without absorbing a new decision", async () => {
+  for (const [line, expected] of [
+    ["It should fit if nothing goes wrong.", 0],
+    ["We approved it for Friday delivery.", 2],
+    ["Is it ready for testing?", 2],
+    ["Separate issue, it needs insurance.", 2],
+    ["Do not use it for invoices.", 2],
+    ["The cafeteria is closed.", 2],
+  ]) {
+    const source = raw(
+      ...repeatedRows("We can use this machine for the archive.", 15),
+      ...repeatedRows("The lobby needs chairs.", 10),
+      ...repeatedRows("The archive fits on this machine.", 15),
+      ["s2", line],
+      ["s3", "The payroll forecast is ready."],
+    );
+    const result = await composeTranscript(
+      source,
+      windowPlans([
+        [
+          "Archive machine",
+          (id) => (id >= 15 && id < 25 ? "Lobby chairs" : "Archive machine"),
+          { T15: "Lobby chairs", T25: "Archive machine" },
+        ],
+        ["Payroll forecast", "Machine capacity", { T41: "Payroll forecast" }],
+      ]),
+    );
+    assert.deepEqual(
+      [0, 15, 25, 40].map((i) => result.turns[i].topic),
+      [0, 1, 0, expected],
+      line,
+    );
+    assert.equal(result.turns[40].text, line);
+    assert.equal(result.turns[41].topicTitle, "Payroll forecast");
+    assert.equal(result.turns[0].topicTitle, "Archive machine");
+  }
+});
+
+test("a repeated parent heading links an acknowledgment across batches but protects a distinct vote", async () => {
+  for (const [line, expected] of [
+    ["Mm-hmm.", 0],
+    ["We rejected the annual yields.", 1],
+    ["What about annual yields?", 1],
+  ]) {
+    const source = raw(
+      ...repeatedRows("We compare crop yields across orchard plots."),
+      ["s2", line],
+      ["s1", "The annual yields."],
+      ["s2", "Those yields differ."],
+      ["s1", "The harvest needs separate crates."],
+    );
+    const result = await composeTranscript(
+      source,
+      windowPlans([
+        ["Crop yields", "Crop yields"],
+        [
+          "Crop yields in orchard plots",
+          "Annual yields",
+          { T43: "Harvest crates" },
+        ],
+      ]),
+    );
+    assert.deepEqual(
+      result.turns.slice(40).map((t) => t.topic),
+      [expected, expected, expected, expected + 1],
+    );
+    assert.equal(result.turns[43].topicTitle, "Harvest crates");
+  }
+});
+
+test("the same heading around an explicit aside also needs a second spoken anchor", async () => {
+  for (const [line, expected] of [
+    ["The garden plots grow tomatoes.", 1],
+    ["We approved tomatoes for the garden plots.", 3],
+    ["The garden plots need fencing.", 3],
+  ]) {
+    const source = raw(
+      ...repeatedRows("The hotel booking needs a shuttle."),
+      ["s1", "The garden plots grow tomatoes."],
+      ...repeatedRows("Yes.", 4),
+      ["s1", "I'll collect the spare key."],
+      ["s2", line],
+    );
+    const result = await composeTranscript(
+      source,
+      windowPlans([
+        ["Hotel booking", "Hotel booking"],
+        [
+          "Garden plots",
+          (id) => (id < 46 ? "Garden plots" : "Garden plots allocation"),
+          { T45: "Spare key" },
+        ],
+      ]),
+    );
+    assert.deepEqual(
+      result.turns.slice(44).map((t) => t.topic),
+      [1, 2, expected],
+    );
+    assert.equal(result.turns[45].topicTitle, "Spare key");
+  }
+});
+
+test("a decision stays separate when both headings reduce to the same text", async () => {
+  const source = raw(
+    ...repeatedRows("The contractor submitted the orchard planting schedule."),
+    ["s2", "We rejected the contractor's planting schedule."],
+  );
+  const result = await composeTranscript(
+    source,
+    windowPlans([
+      ["Planting schedule", "Planting schedule"],
+      ["Planting schedule", "Planting schedule decision"],
+    ]),
+  );
+  assert.equal(result.turns[39].topicTitle, result.turns[40].topicTitle);
+  assert.notEqual(result.turns[39].topic, result.turns[40].topic);
+  assert.equal(result.turns[40].text, source.turns[40].text);
 });
 
 test("a weak-only subject yields to a model noun repeated in clear original turns", async () => {

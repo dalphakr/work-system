@@ -3,6 +3,7 @@ import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import {
   liveTurns,
+  type RecordingSelection,
   type TranscriptionCommand,
   type TranscriptionOptions,
   transcriptionClient,
@@ -20,8 +21,9 @@ const identity = {
   displayName: "Alex",
   workspaceId: "workspace",
 };
-const workspace = { scope: "workspace" } as const;
-const confirmed = { scope: "workspace", allowPrivate: true } as const;
+const workspace = { scope: "workspace", selectionKey: "shared-route" } as const;
+const confirmed = { ...workspace, allowPrivate: true } as const;
+type Create = ReturnType<typeof transcriptionCommands.create.input.parse>;
 const personal = {
   scope: "personal",
   aiModelId: crypto.randomUUID(),
@@ -54,13 +56,17 @@ test("the live view keeps the previous speaker and just one provisional answer",
   assert.equal(turns[1]?.speaker.memberId, identity.memberId);
   assert.equal(turns[0]?.speaker.memberId, undefined);
 });
-test("the recording device holds the audio until an explicit Stop or Discard", async (t) => {
+test("Android recording and file import wait for explicit Organize, including offline and after relaunch", async (t) => {
   const page = new EventTarget();
   const vault = new Map<
     string,
     { meta: string; chunks: Record<string, unknown>[] }
   >();
   const calls: string[] = [];
+  const creates: Create[] = [];
+  const prompts: RecordingSelection[] = [];
+  const posted: string[] = [];
+  let postGate: Promise<void> | undefined;
   let preparations = 0,
     finalPasses = 0,
     stops = 0,
@@ -153,7 +159,7 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
         channelId: "channel",
       });
       return {
-        workspace: { name: "Shared" },
+        workspace: { name: "Shared", selectionKey: workspace.selectionKey },
         personal: [
           {
             aiModelId: personal.aiModelId,
@@ -166,11 +172,18 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
     if (name === "transcription.check") return { allowed: true };
     if (name === "transcription.create") {
       const request = transcriptionCommands.create.input.parse(input);
-      assert.deepEqual(request.model, confirmed);
+      creates.push(request);
       assert.equal(request.isPrivate, true);
+      if (request.model === null) {
+        await postGate;
+        storedStatus = "receiving";
+      } else assert.deepEqual(request.model, confirmed);
       if (!connected || refusal)
         throw Object.assign(new Error("Not ready"), { status: refusal });
-      return { rootId: input.rootId, status: storedStatus };
+      return {
+        rootId: request.rootId,
+        status: request.model === null ? "selecting" : storedStatus,
+      };
     }
     if (name === "transcription.retry") {
       storedStatus = "receiving";
@@ -212,7 +225,13 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
     storageScope(options),
     storageScope({ ...options, registrationId: "https://two.example" }),
   );
-  const client = transcriptionClient(options);
+  const open = () => {
+    const client = transcriptionClient(options);
+    client.subscribeSelection((selection) => prompts.push(selection));
+    client.subscribePosted((rootId) => posted.push(rootId));
+    return client;
+  };
+  let client = open();
   t.after(() => client.dispose());
   const send = (event: object) =>
     page.dispatchEvent(
@@ -230,29 +249,28 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
     isPrivate: true,
   } as const;
   const start = async () => {
-    await client.start({ ...room, model: confirmed });
+    await client.start(room);
     send({ type: "audio", track: "mic", pcm, startMs: 0 });
     await setImmediate();
+    const rootId = client.snapshot().rootId;
+    assert.ok(rootId);
+    return rootId;
   };
   const settle = async (predicate: () => boolean) => {
     for (let i = 0; i < 180 && !predicate(); i++) await setImmediate();
     assert(predicate(), calls.join(","));
   };
-  assert.deepEqual(await client.models("channel"), {
-    workspace: { name: "Shared" },
-    personal: [],
-  });
-  calls.length = 0;
-  await assert.rejects(client.start(room), /Choose a model/);
-  await assert.rejects(
-    client.start({ ...room, model: workspace }),
-    /private recording/,
-  );
-  await assert.rejects(
-    client.start({ ...room, model: personal }),
-    /recording Mac/,
-  );
-  assert.equal(starts, 0);
+  const metadata = (rootId: string) => {
+    const row = vault.get(rootId);
+    assert.ok(row);
+    return JSON.parse(row.meta);
+  };
+  const unchosen = (rootId: string) => {
+    const saved = metadata(rootId);
+    assert.equal(saved.modelSelectionVersion, 1);
+    assert.equal("model" in saved, false);
+    assert.equal("queuedModel" in saved, false);
+  };
   await start();
   send({ type: "ended", message: "Microphone disconnected." });
   await setImmediate();
@@ -266,36 +284,90 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
   assert.equal(client.snapshot().phase, "idle");
   assert.equal(calls.includes("transcription.create"), false);
 
-  await start();
+  assert.equal(prompts.length, 0);
+
+  // Hold the metadata receipt until both Stop and an immediate Organize
+  // have returned. No network timing or wall-clock delay decides the test.
+  const slow = await start();
+  unchosen(slow);
+  let releasePost!: () => void;
+  postGate = new Promise<void>((resolve) => {
+    releasePost = resolve;
+  });
+  const stopping = client.stop();
+  assert.deepEqual(prompts, [
+    {
+      rootId: slow,
+      channelId: room.channelId,
+      isPrivate: true,
+      expires: metadata(slow).expires,
+    },
+  ]);
+  assert.equal(stops, 2);
+  assert.equal(creates.length, 0);
+  await stopping;
+  assert.equal(client.snapshot().phase, "idle");
+  assert.deepEqual(await client.models("channel"), {
+    workspace: { name: "Shared", selectionKey: workspace.selectionKey },
+    personal: [],
+  });
+  assert.equal(creates[0]?.model, null);
+  assert.equal(creates[0]?.rootId, slow);
+  await assert.rejects(client.organize(slow, workspace), /private recording/);
+  await assert.rejects(client.organize(slow, personal), /recording Mac/);
+  unchosen(slow);
+  const selection: TranscriptionModel = { ...confirmed };
+  await client.organize(slow, selection);
+  selection.selectionKey = "new-default";
+  assert.deepEqual(metadata(slow).queuedModel, confirmed);
+  assert.equal(metadata(slow).model, undefined);
+  assert.equal(creates.length, 1);
+  assert.equal(finalPasses, 0);
+  assert.equal(modelCalls, 0);
+  assert.equal(calls.includes("transcription.advance"), false);
+  releasePost();
+  postGate = undefined;
+  await settle(() => !vault.has(slow));
+  assert.deepEqual(creates[1], { ...creates[0], model: confirmed });
+  assert.equal(prompts.length, 1);
+  assert.ok(posted.includes(slow));
+  assert.equal(finalPasses, 1);
+  assert.equal(modelCalls, 1);
+
+  const offline = await start();
   const preparedAtStop = preparations;
   connected = false;
   await client.stop();
-  await settle(() => finalPasses === 1);
-  assert.equal(client.snapshot().phase, "pending");
-  assert.equal(modelCalls, 0);
-  assert.equal(vault.size, 1);
-  assert.equal(calls.includes("transcription.complete"), false);
-  await setImmediate();
-  connected = true;
-  await client.retry();
+  await settle(() => client.snapshot().phase === "pending");
+  unchosen(offline);
   assert.equal(finalPasses, 1);
   assert.equal(modelCalls, 1);
+  await client.organize(offline, confirmed);
+  await settle(() => finalPasses === 2);
+  await setImmediate();
+  assert.deepEqual(metadata(offline).queuedModel, confirmed);
+  assert.equal(modelCalls, 1);
   assert.equal(preparations, preparedAtStop);
+  connected = true;
+  await client.retry(offline);
+  assert.equal(finalPasses, 2);
+  assert.equal(modelCalls, 2);
   assert.equal(vault.size, 0);
-  assert.equal(calls.filter((c) => c === "transcription.complete").length, 1);
-  assert.ok(
-    calls.indexOf("transcription.create") <
-      calls.indexOf("transcription.advance"),
-  );
+  assert.deepEqual(creates.at(-1), { ...creates.at(-2), model: confirmed });
 
-  await start();
+  const unavailable = await start();
   refusal = 409;
   await client.stop();
   await settle(() => client.snapshot().phase === "pending");
-  assert.equal(vault.size, 1);
+  unchosen(unavailable);
   refusal = 0;
+  await client.retry(unavailable);
+  assert.equal(calls.includes("transcription.retry"), false);
+  assert.equal(creates.at(-1)?.model, null);
   storedStatus = "failed";
-  await client.retry();
+  await client.organize(unavailable, confirmed);
+  await settle(() => metadata(unavailable).state === "failed");
+  await client.retry(unavailable);
   assert.equal(calls.includes("transcription.retry"), true);
   assert.equal(vault.size, 0);
 
@@ -304,30 +376,27 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
   await client.stop();
   await settle(() => client.snapshot().phase === "error");
   assert.equal(vault.size, 0);
-  assert.equal(calls.filter((c) => c === "transcription.complete").length, 2);
-  assert.equal(starts, 4);
-  assert.equal(stops, 4);
+  assert.equal(starts, 5);
+  assert.equal(stops, 5);
+  assert.equal(modelCalls, 3);
 
   client.resetError();
-  const selection: TranscriptionModel = { ...workspace };
-  await client.start({ ...room, isPrivate: false, model: selection });
-  selection.allowPrivate = true;
-  await assert.rejects(client.setPrivate(true), /private recording/);
-  assert.equal(client.snapshot().isPrivate, false);
-  await client.setPrivate(true, true);
-  assert.deepEqual(client.snapshot().model, confirmed);
+  await client.start({ ...room, isPrivate: false });
+  await client.setPrivate(true);
+  assert.equal(client.snapshot().model, undefined);
   send({ type: "audio", track: "mic", pcm, startMs: 0 });
   await setImmediate();
   const root = client.snapshot().rootId;
   assert.ok(root);
-  const saved = JSON.parse(vault.get(root)?.meta ?? "{}");
-  assert.deepEqual(saved.model, confirmed);
-  assert.equal(saved.isPrivate, true);
+  unchosen(root);
+  assert.equal(metadata(root).isPrivate, true);
   refusal = 0;
   loseCompletion = true;
   await client.stop();
+  await settle(() => posted.includes(root));
+  await client.organize(root, confirmed);
   await settle(
-    () => calls.filter((c) => c === "transcription.complete").length === 3,
+    () => calls.filter((c) => c === "transcription.complete").length === 4,
   );
   await setImmediate();
   assert.equal(vault.size, 1);
@@ -337,7 +406,79 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
   await client.retry(root);
   assert.equal(modelCalls, beforeRetry);
   assert.equal(vault.size, 0);
-  assert.equal(calls.filter((c) => c === "transcription.complete").length, 4);
+  assert.equal(calls.filter((c) => c === "transcription.complete").length, 5);
+
+  // Dismiss the picker at the file action. Close the offline client, then
+  // restore the same recording on reconnect without granting any permission.
+  let decoded = false;
+  Object.defineProperty(globalThis, "OfflineAudioContext", {
+    configurable: true,
+    value: class {
+      async decodeAudioData() {
+        decoded = true;
+        return {
+          length: data.length,
+          duration: 1,
+          numberOfChannels: 1,
+          getChannelData: () => Float32Array.from(data, (x) => x / 32768),
+        };
+      }
+    },
+  });
+  t.after(() => {
+    Reflect.deleteProperty(globalThis, "OfflineAudioContext");
+  });
+  const beforeImport = finalPasses;
+  const beforePrompt = prompts.length;
+  const firstFileCall = calls.length;
+  connected = false;
+  const importing = client.start({
+    ...room,
+    source: "file",
+    file: new File([data.buffer], "meeting.wav"),
+  });
+  assert.equal(prompts.length, beforePrompt + 1);
+  assert.equal(decoded, false);
+  const file = prompts.at(-1);
+  assert.ok(file);
+  assert.equal("expires" in file, false);
+  await importing;
+  await settle(() => client.snapshot().phase === "pending");
+  assert.equal(decoded, true);
+  unchosen(file.rootId);
+  const expires = metadata(file.rootId).expires;
+  client.dispose();
+  connected = true;
+  client = open();
+  await settle(() => posted.includes(file.rootId));
+  assert.deepEqual(await client.getSelection(file.rootId), {
+    ...file,
+    expires,
+  });
+  assert.equal(prompts.length, beforePrompt + 1);
+  assert.equal(finalPasses, beforeImport);
+  assert.equal(modelCalls, beforeRetry);
+  assert.deepEqual(calls.slice(firstFileCall), [
+    "transcription.check",
+    "transcription.create",
+    "transcription.create",
+  ]);
+  const receipt = creates.at(-1);
+  assert.equal(receipt?.source, "file");
+  assert.equal(receipt?.model, null);
+  assert.deepEqual(receipt, creates.at(-2));
+  assert.doesNotMatch(JSON.stringify(receipt), /meeting\.wav/);
+  await assert.rejects(
+    client.organize(file.rootId, workspace),
+    /private recording/,
+  );
+  unchosen(file.rootId);
+  await client.organize(file.rootId, confirmed);
+  await settle(() => !vault.has(file.rootId));
+  assert.deepEqual(creates.at(-1), { ...receipt, model: confirmed });
+  assert.equal(finalPasses, beforeImport + 1);
+  assert.equal(modelCalls, beforeRetry + 1);
+  assert.equal(prompts.length, beforePrompt + 1);
 });
 
 test("linked Mac capture, cancellation, erasure and private recovery", async (t) => {
@@ -354,14 +495,16 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     cancelAtPrepare = false,
     linkedPrivate = false,
     remoteStop = false,
-    waiting = false,
     cannotErase = false,
     expired = false,
     starts = 0,
     stops = 0,
     events = "",
     acks = 0;
-  const posts: Record<string, unknown>[] = [];
+  const posts: Create[] = [];
+  const choices: Create[] = [];
+  const macPrompts: RecordingSelection[] = [];
+  const phonePrompts: RecordingSelection[] = [];
   const host = {
     async devices() {
       return { microphones: [], apps: [], permission: "granted" };
@@ -419,9 +562,12 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
       if (definition.name === "transcription.create") {
         const post = transcriptionCommands.create.input.parse(input);
         assert.equal(post.isPrivate, true);
-        assert.deepEqual(post.model, confirmed);
-        posts.push(input);
-        return { status: "ready", rootId: input.rootId };
+        if (post.model === null) {
+          posts.push(post);
+          return { status: "selecting", rootId: post.rootId };
+        }
+        choices.push(post);
+        return { status: "ready", rootId: post.rootId };
       }
       assert.equal(definition.name, "transcription.sync");
       const sync = transcriptionCommands.sync.input.parse(input);
@@ -452,21 +598,42 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
           phase = "posted";
           break;
       }
-      if (phase !== "stopping" || !remoteStop || !linkedPrivate)
-        waiting = false;
-      else if (sync.awaitingMacConsent !== undefined)
-        waiting = sync.awaitingMacConsent;
+      assert.equal(sync.awaitingMacConsent, undefined);
       return {
         phase,
         revision: 0,
         elapsedMs: 0,
         isPrivate: linkedPrivate || !!input.isPrivate,
-        ...(waiting && { awaitingMacConsent: true }),
         ...(phase === "stopping" ? { stopPermit: "private-permit" } : {}),
       };
     }) as TranscriptionCommand,
   };
-  let client = transcriptionClient(options);
+  const openMac = () => {
+    const mac = transcriptionClient(options);
+    mac.subscribeSelection((recording) => macPrompts.push(recording));
+    return mac;
+  };
+  let client = openMac();
+  const organizeOnMac = async (id: string) => {
+    const receipt = posts.at(-1);
+    assert.equal(receipt?.rootId, id);
+    assert.equal(receipt?.model, null);
+    assert.equal(receipt?.isPrivate, true);
+    assert.equal(JSON.parse(stored).model, undefined);
+    assert.equal(JSON.parse(stored).queuedModel, undefined);
+    assert.deepEqual(await client.getSelection(id), {
+      rootId: id,
+      channelId,
+      isPrivate: true,
+      ...(receipt?.incomplete && { incomplete: true }),
+      expires: JSON.parse(stored).expires,
+    });
+    await assert.rejects(client.organize(id, workspace), /private recording/);
+    await client.organize(id, confirmed);
+    await setImmediate();
+    assert.deepEqual(choices.at(-1), { ...receipt, model: confirmed });
+    assert.equal(stored, "");
+  };
   t.after(() => {
     client.dispose();
     Reflect.deleteProperty(globalThis, "window");
@@ -481,7 +648,6 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
       id: rootId,
       isPrivate: false,
       appId: "meeting",
-      model: workspace,
     });
     page.dispatchEvent(
       new CustomEvent("work-system-transcription", {
@@ -526,17 +692,10 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   const detached = client.snapshot().rootId;
   assert.ok(detached && detached !== rootId);
   await client.stop();
-  assert.equal(posts.length, 0);
-  assert.equal(client.snapshot().phase, "paused");
-  await assert.rejects(client.setPrivate(true), /private recording/);
-  await client.setPrivate(true, true);
-  assert.deepEqual(JSON.parse(stored).model, confirmed);
-  await client.stop();
   await setImmediate();
-  assert.equal(posts[0]?.rootId, detached);
-  assert.equal(posts[0]?.isPrivate, true);
   assert.equal(posts[0]?.source, "call");
-  assert.equal(stored, "");
+  assert.equal(posts[0]?.stopPermit, undefined);
+  await organizeOnMac(detached);
 
   client.dispose();
   phase = "recording";
@@ -548,34 +707,30 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     state: "recording",
     durationMs: 750,
     source: "mac",
-    model: workspace,
+    modelSelectionVersion: 1,
     language: "en-US",
     isPrivate: false,
     expires: Date.now() + 100000,
     incomplete: false,
   });
   stored = interrupted;
-  client = transcriptionClient(options);
+  client = openMac();
   await setImmediate();
   assert.equal(client.snapshot().phase, "paused");
   assert.equal(client.snapshot().isPrivate, true);
   assert.equal(posts.length, 1);
-  await client.stop();
-  assert.equal(posts.length, 1);
-  assert.equal(client.snapshot().phase, "paused");
-  assert.equal(JSON.parse(stored).stopPermit, "private-permit");
-  await client.setPrivate(true, true);
-  await client.stop();
+  const recovered = client.stop();
+  assert.equal(macPrompts.at(-1)?.rootId, rootId);
+  await recovered;
   await setImmediate();
   assert.equal(posts[1]?.stopPermit, "private-permit");
   assert.equal(posts[1]?.source, "mac");
-  assert.equal(posts[1]?.isPrivate, true);
-  assert.equal(stored, "");
+  await organizeOnMac(rootId);
 
   client.dispose();
   phase = "discarding";
   stored = interrupted;
-  client = transcriptionClient(options);
+  client = openMac();
   await setImmediate();
   assert.equal(acks, 2);
   assert.equal(stored, "");
@@ -585,41 +740,38 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   client.dispose();
   phase = "public-stop";
   stored = interrupted;
-  client = transcriptionClient(options);
+  client = openMac();
   await setImmediate();
   assert.equal(client.snapshot().phase, "paused");
   assert.equal(client.snapshot().isPrivate, true);
   assert.notEqual(client.snapshot().rootId, rootId);
   assert.equal(posts.length, 2);
-  await client.setPrivate(true, true);
+  const privateCopy = client.snapshot().rootId;
+  assert.ok(privateCopy);
   await client.stop();
   await setImmediate();
   assert.equal(posts[2]?.source, "call");
-  assert.equal(posts[2]?.isPrivate, true);
-  assert.equal(stored, "");
+  await organizeOnMac(privateCopy);
 
   linkedPrivate = true;
-  await assert.rejects(start(), /private recording/);
-  assert.equal(starts, 2);
-  assert.equal(stored, "");
-  await client.decline(rootId);
-  linkedPrivate = false;
   await start();
-  // The phone narrows the audience at the same time as Stop. Its stop
-  // permit covers posting only and cannot authorize a workspace model.
-  linkedPrivate = true;
-  await client.stop();
-  assert.equal(client.snapshot().phase, "paused");
   assert.equal(client.snapshot().isPrivate, true);
-  assert.deepEqual(client.snapshot().model, workspace);
-  assert.equal(posts.length, 3);
+  assert.equal(client.snapshot().model, undefined);
   await assert.rejects(client.setPrivate(false));
   await client.discard();
   assert.equal(stored, "");
-  assert.equal(posts.length, 3);
+  linkedPrivate = false;
+  rootId = crypto.randomUUID();
+  await start();
+  // A private Stop permit freezes the audience but cannot authorize a model.
+  linkedPrivate = true;
+  await client.stop();
+  await setImmediate();
+  assert.equal(client.snapshot().phase, "idle");
+  assert.equal(posts[3]?.stopPermit, "private-permit");
+  await organizeOnMac(rootId);
 
-  // Drive both real client state machines. Only the Mac and the server
-  // together can produce the signal. A private audience alone never does.
+  // Drive both clients through a dropped Stop, dismissal and host relaunch.
   t.mock.timers.enable({ apis: ["setInterval"] });
   const tick = async () => {
     t.mock.timers.tick(1000);
@@ -655,13 +807,15 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
         revision: 0,
         elapsedMs: 0,
         isPrivate: linkedPrivate,
-        ...(waiting && { awaitingMacConsent: true }),
       };
     }) as TranscriptionCommand,
   });
   t.after(() => phone.dispose());
+  phone.subscribeSelection((recording) => phonePrompts.push(recording));
   await phone.devices();
-  for (const action of ["discard", "confirm"]) {
+  for (const relaunch of [true, false]) {
+    const prior = macPrompts.length;
+    const submitted = choices.length;
     linkedPrivate = false;
     remoteStop = false;
     await phone.start({ channelId, source: "mac", isPrivate: false });
@@ -684,34 +838,39 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     } else await phone.stop();
     assert.equal(phone.snapshot().phase, "stopping");
     assert.equal(phone.snapshot().awaitingMacConsent, undefined);
-    await tick();
-    await tick();
-    assert.equal(client.snapshot().phase, "paused");
-    assert.equal(client.snapshot().awaitingMacConsent, true);
-    assert.equal(phone.snapshot().awaitingMacConsent, true);
-    assert.equal(phone.snapshot().model, undefined);
     await assert.rejects(phone.setPrivate(true, true), /recording Mac/);
     await tick();
-    assert.equal(posts.length, 3);
-    if (action === "discard") {
-      await client.discard();
-      assert.equal(posts.length, 3);
-    } else {
-      await client.setPrivate(true, true);
-      await tick();
-      assert.equal(phone.snapshot().awaitingMacConsent, undefined);
-      assert.equal(client.snapshot().awaitingMacConsent, undefined);
-      assert.equal(posts.length, 3);
-      await client.stop();
-      await setImmediate();
-      assert.equal(posts.length, 4);
-      assert.equal(posts.at(-1)?.rootId, rootId);
-    }
     await tick();
+    assert.equal(client.snapshot().phase, "idle");
     assert.equal(phone.snapshot().phase, "idle");
     assert.equal(phone.snapshot().awaitingMacConsent, undefined);
     assert.equal(client.snapshot().awaitingMacConsent, undefined);
-    assert.equal(waiting, false);
+    assert.equal(phonePrompts.length, 0);
+    assert.equal(macPrompts.length, prior + 1);
+    assert.deepEqual(macPrompts.at(-1), {
+      rootId,
+      channelId,
+      isPrivate: true,
+      expires: JSON.parse(stored).expires,
+    });
+    assert.equal(choices.length, submitted);
+    assert.equal(await phone.getSelection(rootId), undefined);
+    await assert.rejects(
+      phone.organize(rootId, confirmed),
+      /Retry on the device/,
+    );
+    assert.equal(posts.at(-1)?.stopPermit, "private-permit");
+    if (relaunch) {
+      const first = posts.at(-1);
+      client.dispose();
+      client = openMac();
+      await setImmediate();
+      assert.deepEqual(posts.at(-1), first);
+      assert.equal(macPrompts.length, prior + 1);
+      assert.equal(choices.length, submitted);
+    }
+    await organizeOnMac(rootId);
+    assert.equal(choices.length, submitted + 1);
   }
 });
 

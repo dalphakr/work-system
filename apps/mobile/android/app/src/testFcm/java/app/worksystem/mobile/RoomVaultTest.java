@@ -31,9 +31,91 @@ public final class RoomVaultTest {
     private final AtomicLong clock = new AtomicLong(NOW);
 
     private JSONObject request(String op, RoomVault.Owner user) {
+        String scope = new JSONArray().put(user.workspace()).put(user.member()).put(user.origin())
+                .toString().replace("\\/", "/");
         return object("op", op, "workspaceId", user.workspace(), "memberId", user.member(), "id", id,
-                "meta", object("id", id, "scope", "private meeting", "expires", NOW + DAY * 3).toString(),
+                "meta", object("id", id, "scope", scope, "expires", NOW + DAY * 3, "language", "en",
+                        "channelId", "private meeting", "source", "room", "incomplete", false,
+                        "isPrivate", true, "durationMs", 0, "state", "recording", "modelSelectionVersion", 1).toString(),
                 "track", "mic", "startMs", 0, "pcm", "AQI=", "from", 0, "to", 28000);
+    }
+
+    private JSONObject write(String op, JSONObject fields) throws Exception {
+        return request(op, owner).put("meta", fields.toString());
+    }
+
+    private void rejects(RoomVault vault, JSONObject fields) {
+        assertThrows(IllegalArgumentException.class, () -> vault.apply(write("save", fields), owner));
+    }
+
+    @Test public void organizeBindsOnlyTheExplicitChoiceAcrossRestarts() throws Exception {
+        File db = new File(RuntimeEnvironment.getApplication().getNoBackupFilesDir(), "selection-" + id);
+        SecretKey key = KeyGenerator.getInstance("AES").generateKey();
+        JSONObject selected = object("scope", "workspace", "selectionKey", "route_A",
+                "allowPrivate", true, "confirmedCost", true);
+        JSONObject another = new JSONObject(selected.toString()).put("selectionKey", "route_B");
+        JSONObject current = new JSONObject(request("save", owner).getString("meta")).put("expires", NOW + DAY);
+        var first = new RoomVault(db, () -> key, clock::get);
+        try {
+            rejects(first, new JSONObject(current.toString()).put("scope", "[\"team\",\"bob\",\"https://one.invalid\"]"));
+            rejects(first, new JSONObject(current.toString()).put("modelSelectionVersion", true));
+            first.apply(write("save", current), owner);
+            first.apply(write("append", current), owner);
+            rejects(first, new JSONObject(current.toString()).put("model", selected));
+            rejects(first, new JSONObject(current.toString()).put("queuedModel", selected));
+            current.put("durationMs", 1).put("state", "pending");
+            rejects(first, new JSONObject(current.toString()).put("queuedModel", selected));
+            first.apply(write("save", current), owner);
+        } finally { first.close(); }
+        var offline = new RoomVault(db, () -> key, clock::get);
+        try {
+            JSONObject row = new JSONObject(offline.apply(request("list", owner), owner).getJSONArray("rows").getString(0));
+            assertFalse(row.has("model") || row.has("queuedModel"));
+            for (JSONObject model : List.of(object("scope", "workspace", "selectionKey", "route_A"),
+                    new JSONObject(selected.toString()).put("selectionKey", "key\n"),
+                    new JSONObject(selected.toString()).put("confirmedCost", 1),
+                    new JSONObject(selected.toString()).put("allowPrivate", "true"),
+                    new JSONObject(selected.toString()).put("apiKey", "unexpected"),
+                    object("scope", "personal", "aiModelId", id, "modelId", "local"))) {
+                rejects(offline, new JSONObject(current.toString()).put("queuedModel", model));
+                rejects(offline, new JSONObject(current.toString()).put("model", model));
+            }
+            JSONObject queued = new JSONObject(current.toString()).put("queuedModel", selected);
+            rejects(offline, new JSONObject(queued.toString()).put("model", selected));
+            rejects(offline, new JSONObject(queued.toString()).put("durationMs", 2));
+            rejects(offline, new JSONObject(queued.toString()).put("endpoint", "unexpected"));
+            assertThrows(IllegalArgumentException.class, () -> offline.apply(write("append", queued), owner));
+            offline.apply(write("save", queued), owner);
+        } finally { offline.close(); }
+        var connected = new RoomVault(db, () -> key, clock::get);
+        try {
+            JSONObject row = new JSONObject(connected.apply(request("list", owner), owner).getJSONArray("rows").getString(0));
+            assertEquals("route_A", row.getJSONObject("queuedModel").getString("selectionKey"));
+            assertFalse(row.has("model"));
+            rejects(connected, new JSONObject(current.toString()).put("queuedModel", another));
+            rejects(connected, new JSONObject(current.toString()).put("model", another));
+            // A rejected selection reopens the same stopped recording.
+            connected.apply(write("save", current), owner);
+            JSONObject queued = new JSONObject(current.toString()).put("queuedModel", another);
+            connected.apply(write("save", queued), owner);
+            queued.put("state", "processing");
+            connected.apply(write("save", queued), owner);
+            current.put("state", "processing");
+            JSONObject accepted = new JSONObject(current.toString()).put("model", another);
+            connected.apply(write("save", accepted), owner);
+            rejects(connected, queued);
+            rejects(connected, current);
+            rejects(connected, new JSONObject(current.toString()).put("model", selected));
+            connected.apply(request("forget", owner), owner);
+
+            current.put("state", "failed");
+            JSONObject legacy = new JSONObject(current.toString()).put("model", object("scope", "workspace", "allowPrivate", true));
+            legacy.remove("modelSelectionVersion");
+            connected.apply(write("save", legacy), owner);
+            rejects(connected, new JSONObject(current.toString()).put("queuedModel", selected));
+            connected.apply(write("save", current.put("model", selected)), owner);
+            rejects(connected, legacy);
+        } finally { connected.close(); }
     }
 
     @Test public void encryptedQueueSurvivesNewSessionAndReclaimsAllExpiredAccounts() throws Exception {

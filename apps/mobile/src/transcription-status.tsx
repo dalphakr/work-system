@@ -4,6 +4,8 @@ import type { TranscriptionPost } from "@work-system/protocol/transcriptions";
 import {
   AudioLinesIcon,
   CircleAlertIcon,
+  ClockIcon,
+  CloudOffIcon,
   LoaderCircleIcon,
   RotateCwIcon,
 } from "lucide-react";
@@ -23,8 +25,19 @@ import {
   processingRecording,
   wallTime,
 } from "./transcription";
-import { recordingFailure, waitingForMacConsent } from "./transcription-model";
-import { useCapturePhase, useClient } from "./transcription-session";
+import {
+  recordingFailure,
+  remainingTime,
+  waitingForMacConsent,
+} from "./transcription-model";
+import { ModelPanel, useLegacyConfirmation } from "./transcription-privacy";
+import { recordingNotice } from "./transcription-selection";
+import {
+  useCapturePhase,
+  useClient,
+  usePhoneRecordings,
+  useRecording,
+} from "./transcription-session";
 import { Avatar } from "./ui";
 import { useApp, useTask } from "./workspace";
 
@@ -35,6 +48,29 @@ export function TranscriptBadge() {
       Transcript
     </span>
   );
+}
+
+function Remaining({ expires }: { expires: number }) {
+  const [now, tick] = useState(() => Date.now());
+  useEffect(() => {
+    const remaining = expires - now;
+    if (remaining <= 0) return;
+    const unit =
+      remaining <= 60_000 ? 1000 : remaining <= 3_600_000 ? 60_000 : 3_600_000;
+    const timer = setTimeout(() => tick(Date.now()), remaining % unit || unit);
+    return () => clearTimeout(timer);
+  }, [now, expires]);
+  const time = remainingTime(expires, now);
+  return time && <> · {time} left to organize</>;
+}
+
+function watchNetwork(listener: () => void) {
+  window.addEventListener("online", listener);
+  window.addEventListener("offline", listener);
+  return () => {
+    window.removeEventListener("online", listener);
+    window.removeEventListener("offline", listener);
+  };
 }
 
 export function Status({
@@ -51,6 +87,42 @@ export function Status({
   const task = useTask();
   const client = useClient();
   const cache = useQueryClient();
+  const recordings = usePhoneRecordings();
+  const entry = useRecording(post.rootId);
+  const selecting = post.status === "selecting";
+  const eligible =
+    recorder &&
+    post.canManage &&
+    (post.source === "room" || post.source === "file") &&
+    (selecting || pending);
+  useEffect(() => {
+    if (eligible) void recordings.refresh(post.rootId);
+  }, [recordings, eligible, post.rootId]);
+  const selection =
+    eligible && entry?.phase === "selecting" ? entry : undefined;
+  const { connection } = useApp();
+  const offline = useSyncExternalStore(
+    watchNetwork,
+    () => navigator.onLine === false,
+  );
+  const pendingNetwork = useSyncExternalStore(client.subscribe, () => {
+    const state = client.snapshot();
+    return (
+      state.rootId === post.rootId &&
+      state.phase === "pending" &&
+      state.error === "Waiting for a connection to post this transcription."
+    );
+  });
+  const notice = recordingNotice(
+    post,
+    recorder,
+    entry,
+    offline || connection === "offline" || pendingNetwork,
+  );
+  const deadline =
+    notice?.kind === "queued" ? notice.expires : selection?.expires;
+  const partial = !!(post.incomplete || selection?.incomplete);
+  const legacy = useLegacyConfirmation(post.rootId, partial);
   const failure = recordingFailure(post, recorder);
   const attention = waiting || pending || !!failure;
   const canRetry =
@@ -65,7 +137,11 @@ export function Status({
   };
   const remoteActive = useSyncExternalStore(client.subscribe, paired);
   const step =
-    post.status === "receiving" ? 0 : post.status === "separating" ? 1 : 2;
+    selecting || post.status === "receiving"
+      ? 0
+      : post.status === "separating"
+        ? 1
+        : 2;
   const reason = waiting
     ? "Allow the workspace model there to create these private threads."
     : pending
@@ -75,73 +151,107 @@ export function Status({
     <>
       <div className="tx-meta">
         {duration(post.durationMs)}
+        {deadline !== undefined && <Remaining expires={deadline} />}
         {post.speakerCount > 0 &&
           ` · ${countLabel(post.speakerCount, "speaker")}`}
       </div>
-      {post.incomplete && <small>Part of this recording is missing.</small>}
-      {post.status !== "ready" && (
-        <div className="tx-progress" role="status">
-          {attention ? (
-            <CircleAlertIcon size={16} className="tx-error" />
-          ) : (
-            <LoaderCircleIcon size={16} className="spin" />
-          )}
-          <div>
+      {post.incomplete && !selection && !legacy.panel && (
+        <small>Part of this recording is missing.</small>
+      )}
+      {notice ? (
+        <div className="tx-ready tx-ready-plain" role="status">
+          <div className="tx-ready-title">
+            {notice.kind === "queued" ? (
+              <CloudOffIcon size={16} />
+            ) : (
+              <ClockIcon size={16} />
+            )}
             <b>
-              {waiting
-                ? "Waiting for your Mac"
-                : pending
-                  ? "Waiting to post"
-                  : failure
-                    ? "Couldn’t create the thread from this transcript."
-                    : "Analyzing conversation"}
+              {notice.kind === "queued"
+                ? "Waiting for connection"
+                : "Recording expired"}
             </b>
-            <div>
-              {attention
-                ? reason
-                : [
-                    "Saving transcript",
-                    "Grouping speakers",
-                    "Organizing replies",
-                  ][step]}
-            </div>
-            {canRetry && (
-              <button
-                type="button"
-                className="tx-outline"
-                disabled={task.pending || (!pending && remoteActive)}
-                onClick={() =>
-                  task.run(async () => {
-                    // A phone retry during a paired recording is a remote
-                    // Stop. Never route a stale failed row to that session.
-                    if (pending) {
-                      const current = client.snapshot();
-                      if (
-                        current.rootId !== post.rootId ||
-                        current.phase !== "pending"
-                      )
-                        return;
-                      await client.retry();
-                    } else {
-                      if (paired()) return;
-                      await client.retry(post.rootId);
-                    }
-                    await refreshChat(cache);
-                  })
-                }
-              >
-                <RotateCwIcon size={14} />
-                Try again
-              </button>
-            )}
-            {task.error && canRetry && (
-              <span role="alert" className="tx-error">
-                {messageOf(task.error)}
-              </span>
-            )}
           </div>
-          {!attention && <span>{step + 1} of 3</span>}
+          <p>
+            {notice.kind === "queued"
+              ? `Organizes with ${notice.name} when you’re back online.`
+              : "It wasn’t organized within 24 hours."}
+          </p>
         </div>
+      ) : selection ? (
+        <ModelPanel entry={selection} partial={partial} />
+      ) : canRetry && legacy.panel ? (
+        legacy.panel
+      ) : (
+        post.status !== "ready" &&
+        (!selecting || (eligible && !!entry)) && (
+          <div className="tx-progress" role="status">
+            {attention ? (
+              <CircleAlertIcon size={16} className="tx-error" />
+            ) : (
+              <LoaderCircleIcon size={16} className="spin" />
+            )}
+            <div>
+              <b>
+                {waiting
+                  ? "Waiting for your Mac"
+                  : pending
+                    ? "Waiting to post"
+                    : failure
+                      ? "Couldn’t create the thread from this transcript."
+                      : "Analyzing conversation"}
+              </b>
+              <div>
+                {attention
+                  ? reason
+                  : [
+                      "Saving transcript",
+                      "Grouping speakers",
+                      "Organizing replies",
+                    ][step]}
+              </div>
+              {canRetry && (
+                <button
+                  type="button"
+                  className="tx-outline"
+                  disabled={task.pending || (!pending && remoteActive)}
+                  onClick={() =>
+                    task.run(async () => {
+                      // A phone retry during a paired recording is a remote
+                      // Stop. Never route a stale failed row to that session.
+                      if (pending) {
+                        const current = client.snapshot();
+                        if (
+                          current.rootId !== post.rootId ||
+                          current.phase !== "pending"
+                        )
+                          return;
+                        if (await client.getSelection(post.rootId)) {
+                          await recordings.refresh(post.rootId);
+                          return;
+                        }
+                        await client.retry(post.rootId, legacy.confirm);
+                      } else {
+                        if (paired()) return;
+                        await client.retry(post.rootId, legacy.confirm);
+                      }
+                      await refreshChat(cache);
+                    })
+                  }
+                >
+                  <RotateCwIcon size={14} />
+                  Try again
+                </button>
+              )}
+              {task.error && canRetry && (
+                <span role="alert" className="tx-error">
+                  {messageOf(task.error)}
+                </span>
+              )}
+            </div>
+            {!attention && <span>{step + 1} of 3</span>}
+          </div>
+        )
       )}
     </>
   );
@@ -149,9 +259,27 @@ export function Status({
 
 export function useProcessing(rows: Thread[], channelId?: string) {
   const cache = useQueryClient();
+  const recordings = usePhoneRecordings();
+  useLayoutEffect(() => {
+    for (const row of rows) {
+      if (!recordings.snapshot().has(row.id)) continue;
+      if (
+        row.deletedAt ||
+        !row.transcription?.canManage ||
+        row.transcription.status !== "selecting"
+      )
+        recordings.forget(row.id);
+      else recordings.delivered(row.id, row.transcription.incomplete);
+    }
+  }, [rows, recordings]);
   const processing = rows.find((row) => {
     const record = processingRecording(row);
-    return record && !row.deletedAt && record.status !== "failed";
+    return (
+      record &&
+      !row.deletedAt &&
+      record.status !== "failed" &&
+      record.status !== "selecting"
+    );
   });
   const id = processing?.id;
   useEffect(() => {
@@ -182,8 +310,46 @@ export function PendingRecording({
   rows: Thread[];
   move: () => void;
 }) {
+  const recordings = usePhoneRecordings();
+  const entries = useSyncExternalStore(
+    recordings.subscribe,
+    recordings.snapshot,
+  );
+  const local = [...entries.values()].filter(
+    (entry) =>
+      entry.local &&
+      entry.channelId === channelId &&
+      !rows.some((row) => row.id === entry.rootId),
+  );
+  return (
+    <>
+      {local.map(
+        (entry) =>
+          entry.local && (
+            <LocalPost
+              key={entry.rootId}
+              receipt={{ ...entry.local, isPrivate: entry.isPrivate }}
+              move={move}
+            />
+          ),
+      )}
+      <PendingReceipt channelId={channelId} rows={rows} move={move} />
+    </>
+  );
+}
+
+// Paired requests and older recordings do not emit a local selection event.
+// A network failure can also restore a pending row from the device vault.
+function PendingReceipt({
+  channelId,
+  rows,
+  move,
+}: {
+  channelId: string;
+  rows: Thread[];
+  move: () => void;
+}) {
   const client = useClient();
-  const { me } = useApp();
   const capture = useCapturePhase(channelId);
   const cancelled =
     capture === "error" || capture === "recording" || capture === "paused";
@@ -202,12 +368,11 @@ export function PendingRecording({
       isPrivate: boolean;
     }
   >();
-  const latest = useRef(move);
-  latest.current = move;
   const id = phase?.rootId ?? receipt?.rootId;
+  const local = !!useRecording(id ?? "")?.local;
   const delivered = !!id && rows.some((row) => row.id === id);
   useLayoutEffect(() => {
-    if (delivered || cancelled) {
+    if (delivered || cancelled || local) {
       setReceipt(undefined);
       return;
     }
@@ -230,42 +395,79 @@ export function PendingRecording({
       speakerCount: new Set(phase.turns.map((turn) => turn.speaker.id)).size,
       revision: 0,
       canManage: true,
-      status: "receiving",
+      status:
+        phase.source === "mac" &&
+        phase.phase === "stopping" &&
+        !phase.awaitingMacConsent
+          ? "selecting"
+          : "receiving",
       source: phase.source,
       incomplete: phase.incomplete,
       error: phase.error,
     }));
-  }, [phase, delivered, cancelled, channelId]);
-  useLayoutEffect(() => {
-    if (receipt?.rootId) latest.current();
-  }, [receipt?.rootId]);
+  }, [phase, delivered, cancelled, channelId, local]);
   useEffect(() => {
     if (!receipt || phase || delivered) return;
     // An aborted local attempt or a deleted root must not linger in the feed.
     const timer = setTimeout(() => setReceipt(undefined), 15000);
     return () => clearTimeout(timer);
   }, [receipt, phase, delivered]);
-  if (receipt?.channelId !== channelId || delivered || cancelled) return null;
+  if (receipt?.channelId !== channelId || delivered || cancelled || local)
+    return null;
+  return (
+    <LocalPost
+      receipt={receipt}
+      move={move}
+      pending={phase?.phase === "pending"}
+    />
+  );
+}
+
+function LocalPost({
+  receipt,
+  move,
+  pending,
+}: {
+  receipt: TranscriptionPost & {
+    isPrivate: boolean;
+    createdAt: string;
+    waiting?: boolean;
+  };
+  move: () => void;
+  pending?: boolean;
+}) {
+  const { me } = useApp();
+  const latest = useRef(move);
+  latest.current = move;
+  useLayoutEffect(() => {
+    latest.current();
+  }, [receipt.rootId]);
   return (
     <article
-      className="tx-pending"
+      className="m-post tx-pending"
       data-skip-read=""
       data-pending-transcript={receipt.rootId}
     >
-      <Avatar name={me.member.name} url={me.member.avatar} size={36} />
-      <div>
-        <div className="tx-head">
-          <b>{me.member.name}</b>
-          <time>{wallTime(receipt.createdAt)}</time>
-          {receipt.isPrivate && <PrivateBadge />}
-          <TranscriptBadge />
-        </div>
-        <strong>Transcribed conversation</strong>
+      <div className="m-byline">
+        <span className="m-author">
+          <Avatar name={me.member.name} url={me.member.avatar} size={40} />
+          <strong className="m-ellipsis">{me.member.name}</strong>
+        </span>
+        <span className="m-when">
+          <time dateTime={receipt.createdAt}>
+            {wallTime(receipt.createdAt)}
+          </time>
+        </span>
+        {receipt.isPrivate && <PrivateBadge />}
+        <TranscriptBadge />
+      </div>
+      <div className="m-post-content">
+        <strong className="tx-feed-title">Transcribed conversation</strong>
         <Status
           key={receipt.rootId}
           post={receipt}
           recorder
-          pending={phase?.phase === "pending"}
+          pending={pending}
           waiting={receipt.waiting}
         />
       </div>

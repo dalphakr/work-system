@@ -1078,6 +1078,7 @@ export class Runtime {
       return this.transcription.invoke(input, {
         workspaceId,
         memberId: agents.ownerId,
+        db: agents.store.db,
         models,
         sync,
         signal: options?.signal

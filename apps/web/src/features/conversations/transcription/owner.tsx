@@ -1,7 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import type { TranscriptionClient } from "@work-system/protocol/transcription-client";
+import type {
+  RecordingSelection,
+  TranscriptionClient,
+} from "@work-system/protocol/transcription-client";
 import { CapturePill } from "@work-system/ui/patterns/transcription/live";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { ScreenProps } from "../../../feature";
 import { key, useChannels } from "../data";
 import {
@@ -14,7 +17,8 @@ import {
   needsPrivateConsent,
   PrivateConfirmation,
   waitingForMacConsent,
-} from "./models";
+} from "./legacy";
+import { recordingDecisions, recordingModels } from "./selection";
 import { Setup } from "./setup";
 
 type Access = Pick<ScreenProps, "command" | "session">;
@@ -36,19 +40,52 @@ export function CaptureOwner({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const owner = useRef<TranscriptionClient | null>(null);
+  const store = recordingDecisions(client);
+  const select = useEffectEvent((recording: RecordingSelection) => {
+    store.stop(recording);
+    if (!visible(recording.channelId)) onOpen(recording.channelId);
+  });
+  useEffect(() => {
+    if (
+      state.phase === "recording" &&
+      state.channelId &&
+      (state.source !== "mac" || capturePlatform() === "mac")
+    )
+      void cache.prefetchQuery(recordingModels(client, state.channelId));
+  }, [cache, client, state.channelId, state.phase, state.source]);
   const stopped = useRef<string | undefined>(undefined);
   useEffect(() => {
     // A brief stopping phase can be batched with the transition back to paused.
     // Only finish an existing Stop, never end a live session on consent alone.
+    let last = client.snapshot().rootId;
     const observe = () => {
       const current = client.snapshot();
+      if (current.phase === "error" && current.rootId) {
+        // Revocation can arrive after the local placeholder was acknowledged.
+        store.acknowledge(current.rootId, false);
+      } else if (
+        (current.phase === "error" || current.phase === "paused") &&
+        last
+      ) {
+        if (store.snapshot().get(last)?.receipt) store.acknowledge(last, false);
+      }
+      if (current.rootId) last = current.rootId;
       if (current.phase === "stopping") stopped.current = current.rootId;
       else if (current.phase !== "paused" || current.rootId !== stopped.current)
         stopped.current = undefined;
     };
     observe();
     return client.subscribe(observe);
-  }, [client]);
+  }, [client, store]);
+  useEffect(() => {
+    if (
+      state.rootId &&
+      state.channelId &&
+      state.source === "file" &&
+      (state.phase === "stopping" || state.phase === "pending")
+    )
+      void store.refresh(state.rootId, state.channelId);
+  }, [state.channelId, state.phase, state.rootId, state.source, store]);
   useEffect(() => {
     if (state.phase === "error" && !state.channelId && state.error) {
       onError(state.error);
@@ -57,7 +94,13 @@ export function CaptureOwner({
   }, [client, onError, state.channelId, state.error, state.phase]);
   useEffect(() => {
     owner.current = client;
-    const unsubscribe = client.subscribePosted(() => {
+    const unselect = client.subscribeSelection(select);
+    const unsubscribe = client.subscribePosted((rootId, channelId) => {
+      const previous = store.snapshot().get(rootId);
+      void store.refresh(rootId, channelId).then(() => {
+        if (previous?.queued && !store.snapshot().get(rootId)?.queued)
+          void cache.invalidateQueries(recordingModels(client, channelId));
+      });
       void cache.invalidateQueries({ queryKey: key({ session }) });
     });
     const unhost =
@@ -65,6 +108,7 @@ export function CaptureOwner({
         ? client.host("Work System on Mac")
         : undefined;
     return () => {
+      unselect();
       unsubscribe();
       unhost?.();
       owner.current = null;
@@ -73,7 +117,7 @@ export function CaptureOwner({
         if (owner.current !== client) client.dispose();
       });
     };
-  }, [client, cache, session]);
+  }, [client, cache, session, store]);
   useEffect(() => {
     setError("");
     setBusy(false);
@@ -95,7 +139,6 @@ export function CaptureOwner({
       <Setup
         key={request.id}
         client={client}
-        workspaceName={session.workspace.name}
         channel={{ id: request.channelId, name: request.channelName }}
         request={request}
         size="standard"
@@ -103,15 +146,14 @@ export function CaptureOwner({
         busy={busy}
         error={error || state.error}
         onDismiss={() => void act(() => client.decline(request.id))}
-        onStart={({ microphoneId, appId, isPrivate, model }) => {
-          if (!appId || !model) return;
+        onStart={({ microphoneId, appId, isPrivate }) => {
+          if (!appId) return;
           void act(async () => {
             await client.accept({
               id: request.id,
               microphoneId,
               appId,
               isPrivate,
-              model,
             });
             if (!visible(request.channelId)) onOpen(request.channelId);
           });

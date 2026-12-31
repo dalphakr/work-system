@@ -192,10 +192,11 @@ test("An approved source is explicit, private and bound to its original destinat
   const { h, show, feature, user } = await setup(t);
   const { Setup } = await feature("transcription/setup.tsx");
   let input;
+  const requests = [];
   const client = {
     models: async (channelId) => {
-      assert.equal(channelId, "room");
-      return { workspace: { name: "Editor" }, personal: [] };
+      requests.push(channelId);
+      return new Promise(() => {});
     },
     devices: async () => ({
       microphones: [{ id: "input", name: "USB microphone" }],
@@ -221,14 +222,23 @@ test("An approved source is explicit, private and bound to its original destinat
     document.body.textContent,
     /Everyone with|Only you can|Before you start|Thread model|marked as transcribed/,
   );
-  await user.click(button("Model and privacy", document));
+  assert.equal(button("Model and privacy", document), undefined);
+  await user.click(button("Audio and privacy", document));
   await until(() => text().includes("Only you can read them"));
-  assert.match(text(), /EditorNorth workspace/);
   assert.match(text(), /Stays on this device/);
-  assert.doesNotMatch(text(), /another workspace model/);
-  assert.equal(dialog().querySelector('[role="combobox"]'), null);
+  assert.match(
+    text(),
+    /After you stop, choose a model. It gets the text only when you choose Organize\./,
+  );
+  assert.match(
+    text(),
+    /Each topic gets its own thread when you choose Organize\. Only you can read them/,
+  );
+  assert.match(text(), /Let everyone know/);
+  assert.equal(trigger(), null);
   await user.keyboard("{Escape}");
   await until(() => !dialog());
+  assert.deepEqual(requests, []);
   await user.click(findLabel("On a call"));
   await until(
     () =>
@@ -237,24 +247,9 @@ test("An approved source is explicit, private and bound to its original destinat
   );
   assert.equal(input, undefined);
   await user.click(button("Start transcribing", document));
-  const confirmation = () => document.querySelector('[role="alertdialog"]');
-  await until(confirmation);
-  assert.equal(consentOverlays().length, 1);
-  assert.match(
-    confirmation().textContent,
-    /A model in North workspace gets this recording’s text/,
-  );
-  assert.doesNotMatch(confirmation().textContent, /Editor|fallback/);
-  assert.equal(input, undefined);
-  await user.click(button("Cancel", confirmation()));
-  await until(() => !confirmation());
-  assert.equal(input, undefined);
-  await user.click(button("Start transcribing", document));
-  await until(confirmation);
-  await user.click(button("Allow for this recording", confirmation()));
-  await until(() => !confirmation());
+  assert.equal(confirmation(), null);
+  assert.deepEqual(requests, []);
   assert.deepEqual(input, {
-    model: { scope: "workspace", allowPrivate: true },
     channelId: "room",
     source: "call",
     microphoneId: "input",
@@ -262,6 +257,12 @@ test("An approved source is explicit, private and bound to its original destinat
     isPrivate: true,
   });
   await user.click(findLabel("An audio file"));
+  await user.click(button("Audio and privacy", document));
+  await until(() =>
+    text().includes("After Transcribe and post, choose a model."),
+  );
+  await user.keyboard("{Escape}");
+  await until(() => !dialog());
   assert.equal(button("Transcribe and post", document).disabled, true);
   assert.equal(document.querySelectorAll("input[type=file]").length, 1);
   const file = new window.File(["sample"], "sample.wav", { type: "audio/wav" });
@@ -270,14 +271,12 @@ test("An approved source is explicit, private and bound to its original destinat
   await user.upload(document.querySelector("input[type=file]"), file);
   input = undefined;
   await user.click(button("Transcribe and post", document));
-  await until(confirmation);
-  assert.equal(input, undefined);
-  await user.click(button("Allow for this recording", confirmation()));
+  assert.deepEqual(requests, ["room"]);
+  assert.equal(confirmation(), null);
   assert.deepEqual(input, {
     channelId: "room",
     source: "file",
     isPrivate: true,
-    model: { scope: "workspace", allowPrivate: true },
     file,
   });
 });
@@ -363,132 +362,37 @@ test("Only the native Mac binds the cancellable local personal model command", a
   assert.equal(requested.length, 1);
 });
 
-test("Mac defaults follow privacy until the recorder makes an explicit choice", async (t) => {
-  const { h, show, feature, user } = await setup(t);
-  window.workSystemLocal = {};
-  const { Setup } = await feature("transcription/setup.tsx");
-  const starts = [];
-  show(
-    h(
-      Setup,
-      modelSetup(
-        async () => ({
-          workspace: { name: "Editor", hasFallback: true },
-          personal: [personal],
-        }),
-        (input) => starts.push(input),
-      ),
-    ),
-  );
-  const start = () => button("Start transcribing", document);
-  const privacy = () => document.querySelector('[role="checkbox"]');
-  await until(() => !start().disabled);
-  await user.click(start());
-  assert.deepEqual(starts.pop().model, { scope: "workspace" });
-  await user.click(privacy());
-  await user.click(start());
-  const chosen = {
-    scope: "personal",
-    aiModelId: personal.aiModelId,
-    modelId: personal.modelId,
-  };
-  assert.deepEqual(starts.pop().model, chosen);
-  const details = () => button("Model and privacy", document);
-  await user.click(details());
-  await until(() => text().includes("Writer · Personal"));
-  assert.match(text(), /Stays on this Mac/);
-  assert.doesNotMatch(text(), /another workspace model|confirm before/);
-  async function select(label) {
-    await user.click(dialog().querySelector('[role="combobox"]'));
-    const option = () =>
-      Array.from(document.querySelectorAll('[role="option"]')).find(
-        (node) => node.textContent === label,
+test("Model availability never gates private or public recording on Mac and iPad", async (t) => {
+  for (const platform of ["mac", "ipad"]) {
+    await t.test(platform, async (t) => {
+      const { h, show, feature, user } = await setup(t, platform);
+      if (platform === "mac") window.workSystemLocal = {};
+      const { Setup } = await feature("transcription/setup.tsx");
+      const starts = [];
+      const lookup = t.mock.fn(async () => {
+        throw new Error("Offline");
+      });
+      show(
+        h(
+          Setup,
+          modelSetup(lookup, (input) => starts.push(input)),
+        ),
       );
-    await until(
-      () => option() && getComputedStyle(option()).pointerEvents !== "none",
-    );
-    await user.click(option());
-    await until(() =>
-      dialog()
-        .querySelector('[role="combobox"][aria-expanded="false"]')
-        ?.textContent.includes(label),
-    );
+      const start = () => button("Start transcribing", document);
+      await until(() => !start().disabled);
+      await user.click(start());
+      await user.click(document.querySelector('[role="checkbox"]'));
+      await user.click(start());
+      assert.deepEqual(
+        starts.map(({ isPrivate }) => isPrivate),
+        [false, true],
+      );
+      assert.ok(starts.every((input) => !("model" in input)));
+      assert.equal(lookup.mock.callCount(), 0);
+      assert.equal(confirmation(), null);
+      assert.doesNotMatch(document.body.textContent, /model/i);
+    });
   }
-  await select("Editor · North workspace");
-  assert.match(
-    text(),
-    /If it isn’t available, another workspace model is used./,
-  );
-  assert.match(text(), /For a private recording, you confirm/);
-  await user.keyboard("{Escape}");
-  await until(() => !dialog());
-  await user.click(start());
-  await until(() => button("Allow for this recording", document));
-  assert.equal(consentOverlays().length, 1);
-  assert.equal(starts.length, 0);
-  await user.keyboard("{Escape}");
-  await until(() => !document.querySelector('[role="alertdialog"]'));
-  await user.click(privacy());
-  await user.click(details());
-  await until(dialog);
-  await select("Writer · Personal");
-  await user.keyboard("{Escape}");
-  await until(() => !dialog());
-  await user.click(privacy());
-  await user.click(privacy());
-  await user.click(start());
-  assert.equal(starts[0].isPrivate, false);
-  assert.deepEqual(starts[0].model, chosen);
-});
-
-test("Unavailable models disable local start, with recovery inside details", async (t) => {
-  const { h, show, feature, user } = await setup(t);
-  const { Setup } = await feature("transcription/setup.tsx");
-  let calls = 0;
-  let started;
-  const props = modelSetup(
-    async () => {
-      if (++calls === 1) throw new Error("Offline");
-      return { workspace: { name: "Editor" }, personal: [] };
-    },
-    (input) => {
-      started = input;
-    },
-  );
-  show(h(Setup, props));
-  await until(() => button("No model available", document));
-  const start = () => button("Start transcribing", document);
-  assert.equal(start().disabled, true);
-  await user.click(button("No model available", document));
-  await until(() => button("Try again"));
-  assert.doesNotMatch(text(), /personal model on this Mac/);
-  await user.click(button("Try again"));
-  await until(() => text().includes("Editor") && !start().disabled);
-  assert.equal(calls, 2);
-  await user.keyboard("{Escape}");
-  await until(() => !dialog());
-  await user.click(start());
-  assert.deepEqual(started.model, { scope: "workspace" });
-});
-
-test("A standalone iPad confirmation has one backdrop", async (t) => {
-  const { h, show, feature, user } = await setup(t, "ipad");
-  const { Setup } = await feature("transcription/setup.tsx");
-  show(
-    h(Setup, {
-      ...modelSetup(
-        async () => ({ workspace: { name: "Editor" }, personal: [] }),
-        assert.fail,
-      ),
-      initialPrivate: true,
-    }),
-  );
-  const start = () => button("Start transcribing", document);
-  await until(() => !start().disabled);
-  await user.click(start());
-  await until(approve);
-  assert.equal(consentOverlays().length, 1);
-  assert.equal(document.querySelector('[data-slot="dialog-overlay"]'), null);
 });
 
 test("A paired iPad defers choice and private consent to the recording Mac", async (t) => {
@@ -506,12 +410,16 @@ test("A paired iPad defers choice and private consent to the recording Mac", asy
       initialPrivate: true,
     }),
   );
-  await until(() => button("No model available", document));
-  assert.equal(button("Start transcribing", document).disabled, true);
+  await until(() => !button("Start transcribing", document).disabled);
   await user.click(findLabel("Meeting on my Mac"));
   await until(() => !button("Send request to Mac", document)?.disabled);
-  await user.click(button("Model and privacy", document));
-  await until(() => text().includes("Chosen on your Mac"));
+  assert.doesNotMatch(document.body.textContent, /model/i);
+  await user.click(button("Audio and privacy", document));
+  await until(() =>
+    text().includes(
+      "After you stop, choose a model on your Mac. It gets the text only when you choose Organize there.",
+    ),
+  );
   assert.match(text(), /Stays on your Mac/);
   await user.keyboard("{Escape}");
   await until(() => !dialog());
@@ -547,6 +455,17 @@ async function recordingFixture(t, platform, initial) {
   t.after(() => controller.dispose());
   const subscribers = new Set();
   const arrivals = new Set();
+  const selections = new Set();
+  const local = new Map();
+  function select(recording) {
+    local.set(recording.rootId, recording);
+    for (const notify of selections) notify(recording);
+  }
+  t.mock.method(controller, "subscribeSelection", (fn) => {
+    selections.add(fn);
+    return () => selections.delete(fn);
+  });
+  t.mock.method(controller, "getSelection", async (id) => local.get(id));
   let state = {
     ...controller.snapshot(),
     phase: "recording",
@@ -560,8 +479,8 @@ async function recordingFixture(t, platform, initial) {
     state = { ...state, ...changes };
     for (const fn of subscribers) fn();
   }
-  function posted() {
-    for (const fn of arrivals) fn(state.rootId, state.channelId);
+  function posted(rootId = state.rootId, channelId = state.channelId) {
+    for (const fn of arrivals) fn(rootId, channelId);
   }
   t.mock.method(controller, "snapshot", () => state);
   t.mock.method(controller, "subscribe", (fn) => {
@@ -611,15 +530,14 @@ async function recordingFixture(t, platform, initial) {
     actions,
     update,
     posted,
+    select,
+    local,
   };
 }
 
 const confirmation = () => document.querySelector('[role="alertdialog"]');
 const approve = () => button("Allow for this recording", confirmation());
-const consentOverlays = () =>
-  document.querySelectorAll('[data-slot="alert-dialog-overlay"]');
-
-test("Mac request locks a private audience and returns to the request on consent cancellation", async (t) => {
+test("The Mac accepts a private request without a model lookup or consent", async (t) => {
   const { show, user, owner, controller } = await recordingFixture(t, "mac", {
     phase: "idle",
     model: undefined,
@@ -657,61 +575,30 @@ test("Mac request locks a private audience and returns to the request on consent
       privacy.getAttribute("aria-disabled") === "true",
   );
   assert.doesNotMatch(text(), /marked as transcribed|Make sure|Thread model/);
-  await user.click(button("Model and privacy"));
-  await until(() =>
-    document.querySelector('[data-transcription="model-details"]'),
-  );
-  assert.match(document.body.textContent, /Only you can read them/);
-  await user.keyboard("{Escape}");
-  await until(
-    () => !document.querySelector('[data-transcription="model-details"]'),
-  );
   await user.click(button("Start transcribing"));
-  await until(approve);
-  assert.equal(
-    document.querySelectorAll('[data-slot="dialog-overlay"]').length,
-    1,
-  );
-  assert.equal(consentOverlays().length, 1);
-  const overlay = consentOverlays()[0];
-  assert.match(dialog().style.filter, /^blur\(/);
-  assert.equal(overlay.style.backdropFilter, "none");
-  assert.equal(overlay.style.WebkitBackdropFilter, "none");
-  assert.equal(dialog().contains(confirmation()), false);
-  assert.equal(confirmation().style.filter, "");
-  assert.ok(
-    dialog().compareDocumentPosition(overlay) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  );
-  assert.ok(
-    overlay.compareDocumentPosition(confirmation()) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  );
-  assert.match(
-    confirmation().textContent,
-    /A model in North workspace.*Audio stays on this Mac/,
-  );
-  await user.click(button("Cancel", confirmation()));
-  await until(() => !confirmation());
-  assert.equal(consentOverlays().length, 0);
-  assert.equal(dialog().style.filter, "");
-  assert.ok(document.querySelector('[data-slot="dialog-overlay"]'));
-  assert.equal(accepted.length, 0);
-  await user.click(button("Start transcribing"));
-  await until(approve);
-  await user.click(approve());
+  assert.equal(confirmation(), null);
+  assert.equal(controller.models.mock.callCount(), 0);
   assert.deepEqual(accepted, [
     {
       id: "link",
       isPrivate: true,
       appId: "call",
       microphoneId: "mic",
-      model: { scope: "workspace", allowPrivate: true },
     },
   ]);
 });
 
-test("Changing a running audience requests consent for this recording only", async (t) => {
+test("Changing a running audience on a new recording grants no model permission", async (t) => {
+  const { show, user, channel, actions } = await recordingFixture(t, "mac", {
+    model: undefined,
+  });
+  show(channel);
+  await user.click(document.querySelector('[aria-label="Private"]'));
+  assert.deepEqual(actions, [["private", true]]);
+  assert.equal(confirmation(), null);
+});
+
+test("A legacy workspace recording keeps its private grant for this recording only", async (t) => {
   const { show, user, channel, actions, update } = await recordingFixture(
     t,
     "web",
@@ -793,11 +680,13 @@ test("Paired narrowing keeps capture live, a frozen Stop finishes only after rec
 test("iPad never grants paired consent and shows the waiting receipt only for a confirmed hold", async (t) => {
   const { h, show, user, feature, p, channel, owner, actions, update, posted } =
     await recordingFixture(t, "ipad", { source: "mac", model: undefined });
-  const { PendingRecording, useReceipt } = await feature(
+  const { PendingRecording, useReceipts } = await feature(
     "transcription/posts.tsx",
   );
   function Feed({ rows = [] }) {
-    const receipt = useReceipt(p, "room", rows);
+    const {
+      receipts: [receipt],
+    } = useReceipts(p, "room", rows);
     return receipt
       ? h(PendingRecording, { p, receipt, size: "standard" })
       : null;
@@ -809,8 +698,11 @@ test("iPad never grants paired consent and shows the waiting receipt only for a 
   show(h(Feed));
   update({ phase: "stopping" });
   const body = () => document.body.textContent;
-  await until(() => body().includes("Saving transcript"));
-  assert.doesNotMatch(body(), /Allow the workspace|Waiting for your Mac/);
+  await delay(20);
+  assert.doesNotMatch(
+    body(),
+    /Saving transcript|Analyzing|Allow the workspace|Waiting for your Mac/,
+  );
   update({ awaitingMacConsent: true });
   await until(() => body().includes("Waiting for your Mac"));
   assert.match(body(), /Allow the workspace model there/);
@@ -823,11 +715,11 @@ test("iPad never grants paired consent and shows the waiting receipt only for a 
   update({ phase: "idle", rootId: undefined, awaitingMacConsent: undefined });
   await until(() => !body().includes("Transcribed conversation"));
   update({ phase: "stopping", rootId: "posted", isPrivate: false });
-  await until(() => body().includes("Saving transcript"));
+  await until(() => !body().includes("Transcribed conversation"));
   posted();
   update({ phase: "idle", rootId: undefined });
   await delay(15);
-  assert.match(body(), /Saving transcript/);
+  assert.doesNotMatch(body(), /Saving transcript|Organize/);
   show(h("div", null, h(Feed, { rows: [{ id: "posted" }] }), view));
   await until(() => !body().includes("Transcribed conversation"));
 });
@@ -858,7 +750,11 @@ test("Failed receipts expose the pinned alias and retry to the recorder only", a
   assert.match(body(), /Reconnect Private writer on this Mac, then try again/);
   assert.equal(inProgress(failed), false);
   await user.click(button("Try again", document));
-  assert.deepEqual(actions, [["retry", "meeting"]]);
+  assert.deepEqual(
+    actions.map((call) => call.slice(0, 2)),
+    [["retry", "meeting"]],
+  );
+  assert.equal(typeof actions[0][2], "function");
   render(failed, "member");
   assert.doesNotMatch(body(), /Private writer|Try again/);
   render({ ...failed, canManage: false });
@@ -932,7 +828,11 @@ test("iPad directs a failed Mac job back to the recording device", async (t) => 
   update({ phase: "idle", source: "room", rootId: undefined });
   await until(() => !retry().disabled);
   await user.click(retry());
-  assert.deepEqual(actions, [["retry", "meeting"]]);
+  assert.deepEqual(
+    actions.map((call) => call.slice(0, 2)),
+    [["retry", "meeting"]],
+  );
+  assert.equal(typeof actions[0][2], "function");
 });
 
 test("Usage links an accessible transcript and withholds denied, missing and deleted destinations", async (t) => {
@@ -1070,7 +970,7 @@ test("Live captions keep recent speech separate from the draft and expose interr
     await user.click(button(name, document));
   show(h(LiveCapture, { ...props, expanded: true }));
   assert.match(document.body.textContent, /Should we start/);
-  await user.click(button("Stop and post", document));
+  await user.click(button("Stop", document));
   assert.deepEqual(actions, ["resume", "write", "expand", "stop"]);
 });
 
@@ -1596,7 +1496,7 @@ test("Live UI keeps only a three-word tail provisional and flattens the meter on
   assert.match(document.body.textContent, /Paused at 00:14/);
   assert.ok(button("Resume", document).disabled);
   assert.ok(!button("More options", document).disabled);
-  await user.click(button("Stop and post", document));
+  await user.click(button("Stop", document));
   assert.equal(calls.at(-1), "stop");
 });
 
@@ -1744,15 +1644,854 @@ test("The call footer names the browser meeting tab and a second start tap canno
   await user.click(findLabel("On a call"));
   await until(() => !button("Start transcribing", document).disabled);
   await user.click(button("Start transcribing", document));
-  await until(() => button("Allow for this recording", document));
-  await user.click(button("Allow for this recording", document));
-  await until(() => button("Stop and post", document));
-  await user.click(button("Stop and post", document));
+  assert.equal(confirmation(), null);
+  await until(() => button("Stop", document));
+  await user.click(button("Stop", document));
   assert.equal(stops, 0);
   await user.click(button("Expand transcript", document));
   assert.match(document.body.textContent, /Microphone and meeting tab/);
   assert.doesNotMatch(document.body.textContent, /Choose a tab with audio/);
   await delay(625);
-  await user.click(button("Stop and post", document));
+  await user.click(button("Stop", document));
   assert.equal(stops, 1);
+});
+
+const basic = { name: "GPT-6 Luna", selectionKey: "economical" };
+const premium = {
+  name: "GPT-6.2 Sol",
+  selectionKey: "premium",
+  costNotice: "premium",
+};
+const unknownCost = {
+  name: "Studio model",
+  selectionKey: "unknown",
+  costNotice: "unpriced",
+};
+const catalog = {
+  workspace: basic,
+  workspaceChoices: [basic, premium, unknownCost],
+  personal: [personal],
+};
+const waitingRow = {
+  ...rootPost,
+  transcription: {
+    ...meeting,
+    status: "selecting",
+    speakerCount: 0,
+    durationMs: 3000,
+  },
+};
+const recording = { rootId: "meeting", channelId: "room", isPrivate: true };
+const organizeButton = () => button("Organize", document);
+const trigger = () => document.querySelector('[aria-label="Thread model"]');
+
+async function decisionFixture(t, { platform = "mac", lookup, state } = {}) {
+  const fixture = await recordingFixture(t, platform, {
+    model: undefined,
+    elapsedMs: 3000,
+    isPrivate: true,
+    ...state,
+  });
+  const {
+    h,
+    feature,
+    controller,
+    owner,
+    channel,
+    p,
+    show,
+    user,
+    select,
+    local,
+    update,
+  } = fixture;
+  const { PendingRecording, RecordingProgress, useReceipts } = await feature(
+    "transcription/posts.tsx",
+  );
+  const models = t.mock.method(
+    controller,
+    "models",
+    lookup ?? (async () => catalog),
+  );
+  const organize = t.mock.method(controller, "organize", async (id) => {
+    local.delete(id);
+  });
+  const send = t.mock.fn();
+  function Feed({ rows }) {
+    const { receipts, setPicking, heldId } = useReceipts(p, "room", rows);
+    return h(
+      "div",
+      null,
+      rows
+        .filter((row) => row.id !== heldId)
+        .map((row) => h(RecordingProgress, { key: row.id, row, p })),
+      receipts.map((receipt) =>
+        h(PendingRecording, {
+          key: receipt.rootId,
+          setPicking,
+          p,
+          receipt,
+          size: "standard",
+        }),
+      ),
+    );
+  }
+  const render = (rows = []) =>
+    show(
+      h(
+        "div",
+        null,
+        owner,
+        channel,
+        rows && h(Feed, { rows }),
+        h(
+          "div",
+          { "data-slot": "composer" },
+          h("button", { type: "button", onClick: send }, "Send"),
+        ),
+      ),
+    );
+  async function pick(name) {
+    trigger().focus();
+    await user.keyboard("{Enter}");
+    const option = () =>
+      [...document.querySelectorAll('[role="option"]')].find((item) =>
+        item.textContent.includes(name),
+      );
+    await until(
+      () => option() && getComputedStyle(option()).pointerEvents !== "none",
+    );
+    await user.click(option());
+    await until(
+      () =>
+        trigger()?.textContent.includes(name) &&
+        trigger()?.getAttribute("aria-expanded") === "false",
+    );
+  }
+  controller.stop.mock.mockImplementation(async () => {
+    select({ ...recording, expires: Date.now() + 20.5 * 3600000 });
+    update({ phase: "stopping" });
+  });
+  return { ...fixture, models, organize, render, pick, send };
+}
+
+test("Stop restores the draft and shows one local decision before slow saves, models and receipt", async (t) => {
+  const held = Promise.withResolvers();
+  const {
+    render,
+    controller,
+    select,
+    user,
+    models,
+    organize,
+    posted,
+    update,
+    pick,
+  } = await decisionFixture(t, { lookup: () => held.promise });
+  const save = Promise.withResolvers();
+  controller.stop.mock.mockImplementation(async () => {
+    select({ ...recording, expires: Date.now() + 20.5 * 3600000 });
+    await save.promise;
+  });
+  render();
+  await until(() => models.mock.callCount() === 1);
+  assert.equal(trigger(), null);
+  assert.equal(organizeButton(), undefined);
+  await user.click(button("Expand transcript", document));
+  await user.click(button("Stop", document));
+  const body = () => document.body.textContent;
+  await until(() => body().includes("Ready to organize"));
+  assert.equal(button("Stop", document), undefined);
+  assert.equal(dialog(), null);
+  assert.equal(confirmation(), null);
+  assert.match(body(), /3 s · 21 h left to organize/);
+  assert.doesNotMatch(body(), /Analyzing|Saving transcript|No model/);
+  assert.equal(organizeButton().disabled, true);
+  held.resolve(catalog);
+  await until(() => trigger()?.textContent.includes("Writer"));
+  assert.match(body(), /Sends the text to your personal model/);
+  await user.click(trigger());
+  await until(() => trigger().getAttribute("aria-expanded") === "true");
+  assert.match(body(), /North workspace.*Higher cost.*Cost unknown.*Personal/);
+  await user.keyboard("{Escape}");
+  await until(() => trigger()?.getAttribute("aria-expanded") === "false");
+  assert.equal(organize.mock.callCount(), 0);
+  await pick(premium.name);
+  assert.match(body(), /Sends the text to North’s model/);
+  assert.match(trigger().textContent, /Higher cost/);
+  save.resolve();
+  update({ phase: "idle", channelId: undefined, rootId: undefined });
+  posted("meeting", "room");
+  render([waitingRow]);
+  assert.equal(
+    document.querySelectorAll('[data-transcription="organize"]').length,
+    1,
+  );
+  render(null);
+  render([waitingRow]);
+  assert.match(trigger().textContent, /GPT-6.2 Sol/);
+  assert.equal(models.mock.callCount(), 1);
+  assert.equal(organize.mock.callCount(), 0);
+  await user.click(organizeButton());
+  await until(() => body().includes("Saving transcript"));
+  assert.deepEqual(
+    organize.mock.calls.map((call) => call.arguments),
+    [
+      [
+        "meeting",
+        {
+          scope: "workspace",
+          selectionKey: "premium",
+          confirmedCost: true,
+          allowPrivate: true,
+        },
+      ],
+    ],
+  );
+  assert.equal(trigger(), null);
+});
+
+test("A fresh press can Organize immediately, repeated Stop cannot send or submit", async (t) => {
+  const { render, organize, send } = await decisionFixture(t);
+  render();
+  const click = (target, x, y, detail = 1) =>
+    target.dispatchEvent(
+      new window.MouseEvent("click", {
+        bubbles: true,
+        cancelable: true,
+        clientX: x,
+        clientY: y,
+        detail,
+      }),
+    );
+  click(button("Stop", document), 340, 810);
+  await until(() => trigger());
+  click(button("Send", document), 344, 808);
+  click(organizeButton(), 340, 810, 2);
+  assert.equal(organize.mock.callCount(), 0);
+  assert.equal(send.mock.callCount(), 0);
+  click(organizeButton(), 310, 610);
+  await until(() => organize.mock.callCount() === 1);
+  assert.deepEqual(organize.mock.calls[0].arguments, [
+    "meeting",
+    {
+      scope: "personal",
+      aiModelId: personal.aiModelId,
+      modelId: personal.modelId,
+    },
+  ]);
+});
+
+test("A held Stop key cannot activate the newly restored composer", async (t) => {
+  const { render, organize } = await decisionFixture(t);
+  render();
+  button("Stop", document).click();
+  await until(() => trigger());
+  const repeat = () =>
+    new KeyboardEvent("keydown", {
+      key: "Enter",
+      repeat: true,
+      bubbles: true,
+      cancelable: true,
+    });
+  assert.equal(button("Send", document).dispatchEvent(repeat()), false);
+  assert.equal(organizeButton().dispatchEvent(repeat()), false);
+  assert.equal(organize.mock.callCount(), 0);
+  window.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter" }));
+  assert.equal(organizeButton().dispatchEvent(repeat()), true);
+});
+
+test("A private model is never chosen over an economical workspace option by price alone", async (t) => {
+  const { feature } = await setup(t);
+  const { modelChoices, displayedChoice } = await feature(
+    "transcription/selection.ts",
+  );
+  const both = modelChoices(catalog);
+  assert.equal(displayedChoice(both, true).name, personal.name);
+  assert.equal(displayedChoice(both, false).name, basic.name);
+  assert.equal(displayedChoice(both, true, "gone"), undefined);
+  const paidPersonal = modelChoices({
+    ...catalog,
+    personal: [{ ...personal, costNotice: "premium" }],
+  });
+  assert.equal(displayedChoice(paidPersonal, true).name, basic.name);
+  const paidWorkspace = modelChoices({
+    workspace: premium,
+    personal: [personal],
+  });
+  assert.equal(displayedChoice(paidWorkspace, false).name, personal.name);
+  assert.equal(
+    displayedChoice(modelChoices({ workspace: premium, personal: [] }), true)
+      .name,
+    premium.name,
+  );
+});
+
+test("A restored selecting root requires both management rights and a local recording", async (t) => {
+  const { render, models, local, controller, user, organize, pick } =
+    await decisionFixture(t, {
+      state: { phase: "idle", channelId: undefined, rootId: undefined },
+    });
+  render([{ ...waitingRow, authorId: "member" }]);
+  assert.equal(controller.getSelection.mock.callCount(), 0);
+  render([
+    {
+      ...waitingRow,
+      transcription: { ...waitingRow.transcription, canManage: false },
+    },
+  ]);
+  assert.equal(controller.getSelection.mock.callCount(), 0);
+  render([waitingRow]);
+  await until(() => controller.getSelection.mock.callCount() === 1);
+  assert.equal(trigger(), null);
+  assert.equal(models.mock.callCount(), 0);
+  assert.doesNotMatch(
+    document.body.textContent,
+    /Ready to organize|Analyzing|Try again/,
+  );
+  render(null);
+  local.set("meeting", { ...recording, isPrivate: false });
+  render([waitingRow]);
+  await until(() => trigger()?.textContent.includes(basic.name));
+  assert.doesNotMatch(document.body.textContent, /left to organize/);
+  await pick(unknownCost.name);
+  assert.match(trigger().textContent, /Cost unknown/);
+  assert.equal(organize.mock.callCount(), 0);
+  await user.click(organizeButton());
+  assert.deepEqual(organize.mock.calls[0].arguments, [
+    "meeting",
+    {
+      scope: "workspace",
+      selectionKey: "unknown",
+      confirmedCost: true,
+    },
+  ]);
+});
+
+test("A no-model recording stays actionable and a rejected choice never silently switches", async (t) => {
+  let available = { personal: [] };
+  const { render, user, organize, local, posted, pick } = await decisionFixture(
+    t,
+    { lookup: async () => available },
+  );
+  render();
+  await user.click(button("Stop", document));
+  await until(() => button("Try again", document));
+  assert.match(
+    document.body.textContent,
+    /No model availableAsk an admin to connect a workspace model/,
+  );
+  assert.equal(organizeButton(), undefined);
+  available = catalog;
+  await user.click(button("Try again", document));
+  await until(() => trigger());
+  await pick(premium.name);
+  render([waitingRow]);
+  await user.click(organizeButton());
+  await until(() => !trigger());
+  available = { workspace: basic, personal: [personal] };
+  local.set("meeting", recording);
+  posted("meeting", "room");
+  await until(() => trigger() && organizeButton().disabled);
+  assert.doesNotMatch(trigger().textContent, /Writer|Luna/);
+  assert.equal(organize.mock.callCount(), 1);
+  await pick(basic.name);
+  await user.click(organizeButton());
+  assert.deepEqual(organize.mock.calls[1].arguments, [
+    "meeting",
+    {
+      scope: "workspace",
+      selectionKey: "economical",
+      allowPrivate: true,
+    },
+  ]);
+});
+
+test("A receipt arriving under an open picker keeps the same listbox and the selected route", async (t) => {
+  const { render, user, posted, organize } = await decisionFixture(t);
+  render();
+  await user.click(button("Stop", document));
+  await until(() => trigger());
+  assert.ok(
+    document.querySelector(
+      '[data-slot="thread-row-actions"] [aria-hidden="true"].h-7',
+    ),
+  );
+  trigger().focus();
+  await user.keyboard("{Enter}");
+  await until(() => trigger().getAttribute("aria-expanded") === "true");
+  const list = document.querySelector('[role="listbox"]');
+  assert.ok(list);
+  posted("meeting", "room");
+  render([waitingRow]);
+  await delay(40);
+  assert.equal(document.querySelector('[role="listbox"]'), list);
+  assert.equal(trigger().getAttribute("aria-expanded"), "true");
+  assert.equal(
+    document.querySelectorAll('[data-transcription="organize"]').length,
+    1,
+  );
+  const item = [...list.querySelectorAll('[role="option"]')].find((el) =>
+    el.textContent.includes(premium.name),
+  );
+  await user.click(item);
+  await until(() => trigger()?.textContent.includes(premium.name));
+  assert.equal(trigger().getAttribute("aria-expanded"), "false");
+  assert.equal(
+    document.querySelector('[data-slot="thread-row-actions"]'),
+    null,
+  );
+  assert.equal(organize.mock.callCount(), 0);
+});
+
+test("Legacy retry confirms only its original model and cancels when access changes", async (t) => {
+  const { render, controller, user, models, organize } = await decisionFixture(
+    t,
+    {
+      state: { phase: "idle", channelId: undefined, rootId: undefined },
+    },
+  );
+  const failed = {
+    ...waitingRow,
+    transcription: { ...waitingRow.transcription, status: "failed" },
+  };
+  const outcomes = [];
+  controller.retry.mock.mockImplementation(async (id, confirm) => {
+    assert.equal(id, "meeting");
+    outcomes.push(
+      await confirm({
+        name: "Original route",
+        scope: "workspace",
+        costNotice: "premium",
+        isPrivate: true,
+      }),
+    );
+  });
+  render([failed]);
+  await user.click(button("Try again", document));
+  await until(() => trigger());
+  assert.match(trigger().textContent, /Original routeHigher cost/);
+  assert.ok(
+    trigger().disabled || trigger().getAttribute("aria-disabled") === "true",
+  );
+  assert.equal(models.mock.callCount(), 0);
+  await user.keyboard("{Escape}");
+  await until(() => outcomes.length === 1);
+  await user.click(button("Try again", document));
+  await until(() => trigger());
+  render([
+    { ...failed, transcription: { ...failed.transcription, canManage: false } },
+  ]);
+  await until(() => outcomes.length === 2);
+  assert.equal(organizeButton(), undefined);
+  render([failed]);
+  await user.click(button("Try again", document));
+  await until(() => trigger());
+  await user.click(organizeButton());
+  await until(() => outcomes.length === 3);
+  assert.deepEqual(outcomes, [false, false, true]);
+  assert.equal(organize.mock.callCount(), 0);
+});
+
+test("A late private permit requires a fresh Organize with separate cost and private flags", async (t) => {
+  const { render, local, user, organize, select } = await decisionFixture(t, {
+    lookup: async () => ({ workspace: premium, personal: [] }),
+    state: { source: "mac", isPrivate: false },
+  });
+  render();
+  select({ ...recording, isPrivate: false });
+  await until(() => trigger());
+  assert.match(trigger().textContent, /Higher cost/);
+  const saved = Promise.withResolvers();
+  organize.mock.mockImplementationOnce(() => saved.promise);
+  const submit = organizeButton();
+  submit.click();
+  submit.click();
+  await until(() => !trigger());
+  assert.equal(organize.mock.callCount(), 1);
+  assert.deepEqual(organize.mock.calls[0].arguments, [
+    "meeting",
+    {
+      scope: "workspace",
+      selectionKey: "premium",
+      confirmedCost: true,
+    },
+  ]);
+  local.set("meeting", recording);
+  saved.reject(new Error("Audience changed"));
+  await until(() => trigger());
+  assert.match(
+    document.body.textContent,
+    /PrivateTranscript.*Audience changed/,
+  );
+  assert.equal(organize.mock.callCount(), 1);
+  await user.click(organizeButton());
+  assert.deepEqual(organize.mock.calls[1].arguments, [
+    "meeting",
+    {
+      scope: "workspace",
+      selectionKey: "premium",
+      confirmedCost: true,
+      allowPrivate: true,
+    },
+  ]);
+});
+
+test("Only the opaque economical preference survives, scoped to this member, workspace and audience", async (t) => {
+  const { feature, render, user, pick } = await decisionFixture(t);
+  const { modelPreference, modelChoices } = await feature(
+    "transcription/selection.ts",
+  );
+  const list = modelChoices(catalog);
+  const pref = modelPreference(session, true);
+  render();
+  await user.click(button("Stop", document));
+  await until(() => trigger());
+  await pick(basic.name);
+  assert.equal(pref.read(list), undefined);
+  await user.click(organizeButton());
+  await until(() => pref.read(list)?.value === list[0].value);
+  assert.equal(modelPreference(session, false).read(list), undefined);
+  assert.equal(
+    modelPreference({ ...session, member: members[1] }, true).read(list),
+    undefined,
+  );
+  assert.equal(
+    modelPreference({ ...session, workspace: { id: "other" } }, true).read(
+      list,
+    ),
+    undefined,
+  );
+  assert.equal(pref.read([{ ...list[0], costNotice: "premium" }]), undefined);
+  pref.save(list[1]);
+  assert.equal(pref.read(list), list[0]);
+  assert.doesNotMatch(
+    JSON.stringify(localStorage),
+    /private|confirmedCost|selectionKey|economical|premium|Writer|GPT-6/,
+  );
+});
+
+test("Expired recorder choices lose their action and do not authorize work", async (t) => {
+  const { render, organize, select } = await decisionFixture(t);
+  render();
+  select({ ...recording, expires: Date.now() + 350 });
+  await until(() => trigger());
+  const old = organizeButton();
+  await until(() => !trigger());
+  old.click();
+  assert.match(
+    document.body.textContent,
+    /Recording expiredIt wasn’t organized within 24 hours/,
+  );
+  assert.equal(organize.mock.callCount(), 0);
+  assert.doesNotMatch(
+    document.body.textContent,
+    /left to organize|Ready to organize/,
+  );
+});
+
+test("Offline pending recovery reopens the same decision and excludes paired iPad controllers", async (t) => {
+  const { render, local, user, organize } = await decisionFixture(t, {
+    platform: "ipad",
+    state: { phase: "pending", source: "room" },
+    lookup: async () => ({ workspace: basic, personal: [] }),
+  });
+  local.set("meeting", { ...recording, expires: Date.now() + 1_800_000 });
+  render();
+  await until(() => trigger());
+  assert.match(document.body.textContent, /1 h left to organize/);
+  assert.equal(organize.mock.callCount(), 0);
+  render([
+    {
+      ...waitingRow,
+      transcription: { ...waitingRow.transcription, source: "mac" },
+    },
+  ]);
+  assert.equal(trigger(), null);
+  render([waitingRow]);
+  await until(() => trigger());
+  await user.click(organizeButton());
+  assert.deepEqual(organize.mock.calls[0].arguments, [
+    "meeting",
+    {
+      scope: "workspace",
+      selectionKey: "economical",
+      allowPrivate: true,
+    },
+  ]);
+});
+
+test("An unpriced personal model never carries private workspace permission, a cost notice or a stored preference", async (t) => {
+  const { render, user, organize } = await decisionFixture(t, {
+    lookup: async () => ({
+      personal: [{ ...personal, costNotice: "unpriced" }],
+    }),
+  });
+  render();
+  await user.click(button("Stop", document));
+  await until(() => trigger());
+  assert.match(trigger().textContent, /WriterCost unknown/);
+  assert.match(
+    document.body.textContent,
+    /Sends the text to your personal model/,
+  );
+  assert.equal(organize.mock.callCount(), 0);
+  await user.click(organizeButton());
+  assert.deepEqual(organize.mock.calls[0].arguments, [
+    "meeting",
+    {
+      scope: "personal",
+      aiModelId: personal.aiModelId,
+      modelId: personal.modelId,
+      confirmedCost: true,
+    },
+  ]);
+  assert.equal(
+    Object.keys(localStorage).some((key) =>
+      key.startsWith("transcription-choice:"),
+    ),
+    false,
+  );
+});
+
+test("Only a captured file's local deadline is shown and an old posted event cannot change another recording", async (t) => {
+  const { render, select, posted, local, update, organize } =
+    await decisionFixture(t, {
+      state: { phase: "starting", source: "file", elapsedMs: 0 },
+    });
+  render();
+  select(recording);
+  await until(() => trigger());
+  assert.doesNotMatch(
+    document.body.textContent,
+    /left to organize|Starting microphone/,
+  );
+  local.set("meeting", { ...recording, expires: Date.now() + 2.5 * 3600000 });
+  update({ phase: "stopping" });
+  await until(() => document.body.textContent.includes("3 h left to organize"));
+  update({ phase: "idle", channelId: undefined, rootId: undefined });
+  posted("other", "other-room");
+  await delay(25);
+  assert.match(document.body.textContent, /3 h left to organize/);
+  assert.equal(organize.mock.callCount(), 0);
+});
+
+test("Offline Organize names the route only for the eligible recorder, normal processing never waits", async (t) => {
+  const { render, user, organize, update } = await decisionFixture(t);
+  render();
+  Object.defineProperty(window.navigator, "onLine", {
+    configurable: true,
+    value: false,
+  });
+  await user.click(button("Stop", document));
+  await until(() => trigger());
+  const body = () => document.body.textContent;
+  assert.doesNotMatch(body(), /Waiting for connection/);
+  await user.click(organizeButton());
+  await until(() => body().includes("Waiting for connection"));
+  assert.match(body(), /3 s · 21 h left to organize/);
+  assert.match(body(), /Organizes with Writer when you’re back online\./);
+  assert.doesNotMatch(
+    body(),
+    /Try again|Saving transcript|Analyzing conversation/,
+  );
+  assert.equal(document.querySelector(".animate-spin"), null);
+  assert.equal(organizeButton(), undefined);
+  render([waitingRow]);
+  assert.match(body(), /Organizes with Writer/);
+  Object.defineProperty(window.navigator, "onLine", {
+    configurable: true,
+    value: true,
+  });
+  window.dispatchEvent(new Event("online"));
+  await until(() => body().includes("Saving transcript"));
+  assert.doesNotMatch(body(), /Waiting for connection/);
+  update({
+    phase: "pending",
+    error: "Waiting for a connection to post this transcription.",
+  });
+  await until(() => body().includes("Waiting for connection"));
+  render([
+    {
+      ...waitingRow,
+      transcription: { ...waitingRow.transcription, canManage: false },
+    },
+  ]);
+  assert.doesNotMatch(body(), /Writer|Waiting for connection|left to organize/);
+  render([{ ...waitingRow, authorId: "member" }]);
+  assert.doesNotMatch(
+    body(),
+    /Writer|Waiting for connection|Ready to organize/,
+  );
+  render([
+    {
+      ...waitingRow,
+      transcription: { ...waitingRow.transcription, status: "separating" },
+    },
+  ]);
+  assert.match(body(), /Grouping speakers/);
+  assert.doesNotMatch(body(), /Waiting for connection|Writer/);
+  assert.equal(organize.mock.callCount(), 1);
+});
+
+test("An offline pending vault job with no remaining selection has no retry or guessed model name", async (t) => {
+  const { render, models, organize } = await decisionFixture(t, {
+    state: {
+      phase: "pending",
+      error: "Waiting for a connection to post this transcription.",
+    },
+  });
+  render();
+  await until(() =>
+    document.body.textContent.includes(
+      "Organizes with the selected model when you’re back online.",
+    ),
+  );
+  assert.equal(models.mock.callCount(), 0);
+  assert.equal(organize.mock.callCount(), 0);
+  assert.doesNotMatch(
+    document.body.textContent,
+    /Try again|Writer|left to organize|Ready to organize/,
+  );
+});
+
+test("The expired unbound server post never offers retry or model selection", async (t) => {
+  const { render, controller, models } = await decisionFixture(t, {
+    state: { phase: "idle", channelId: undefined, rootId: undefined },
+  });
+  render([
+    {
+      ...waitingRow,
+      transcription: {
+        ...waitingRow.transcription,
+        status: "failed",
+        canManage: false,
+        error: "The recording expired before a model was selected.",
+      },
+    },
+  ]);
+  assert.match(
+    document.body.textContent,
+    /3 sRecording expiredIt wasn’t organized within 24 hours\./,
+  );
+  assert.doesNotMatch(
+    document.body.textContent,
+    /Try again|organize$|left to organize|Writer/,
+  );
+  assert.equal(controller.getSelection.mock.callCount(), 0);
+  assert.equal(models.mock.callCount(), 0);
+  assert.equal(document.querySelector(".animate-spin"), null);
+});
+
+test("The iPad model action and selector use large controls without changing the desktop token", async (t) => {
+  const { render, user } = await decisionFixture(t, {
+    platform: "ipad",
+    lookup: async () => ({ workspace: basic, personal: [] }),
+  });
+  render();
+  await user.click(button("Stop", document));
+  await until(() => trigger());
+  assert.ok(
+    document.querySelector(
+      '[data-slot="thread-row-actions"] [aria-hidden="true"].h-8',
+    ),
+  );
+  assert.equal(trigger().getAttribute("data-size"), "lg");
+  assert.ok(organizeButton().classList.contains("h-9"));
+  assert.match(
+    document.querySelector('[data-transcription="organize"]').className,
+    /@max-\[640px\]:grid/,
+  );
+});
+
+test("A room interrupted by an invalid app channel at 500 ms stays partial through receipt and paid personal selection", async (t) => {
+  const { render, user, pick, posted, update, organize } =
+    await decisionFixture(t, {
+      state: {
+        phase: "paused",
+        source: "room",
+        elapsedMs: 500,
+        incomplete: true,
+        cannotResume: true,
+        error: "An audio segment could not be read.",
+      },
+      lookup: async () => ({
+        ...catalog,
+        personal: [{ ...personal, costNotice: "premium" }],
+      }),
+    });
+  const body = () => document.body.textContent;
+  const partial = {
+    ...waitingRow,
+    transcription: {
+      ...waitingRow.transcription,
+      incomplete: true,
+      durationMs: 500,
+    },
+  };
+  render();
+  await user.click(button("Stop", document));
+  await until(() => trigger());
+  assert.match(
+    body(),
+    /<1 s · 21 h left to organizePartial recordingSends the partial text to North’s model\./,
+  );
+  assert.doesNotMatch(body(), /Ready to organize|0 s ·/);
+  update({
+    phase: "idle",
+    incomplete: undefined,
+    rootId: undefined,
+    channelId: undefined,
+  });
+  posted("meeting", "room");
+  render([partial]);
+  await pick(personal.name);
+  render(null);
+  render([partial]);
+  assert.match(
+    body(),
+    /<1 s · 21 h left to organizePartial recordingSends the partial text to your personal model\./,
+  );
+  assert.match(trigger().textContent, /WriterHigher cost/);
+  assert.equal(organize.mock.callCount(), 0);
+  await user.click(organizeButton());
+  assert.deepEqual(organize.mock.calls[0].arguments, [
+    "meeting",
+    {
+      scope: "personal",
+      aiModelId: personal.aiModelId,
+      modelId: personal.modelId,
+      confirmedCost: true,
+    },
+  ]);
+});
+
+test("A restored iPad post uses the saved incomplete flag, never duration alone", async (t) => {
+  const { render, local, organize } = await decisionFixture(t, {
+    platform: "ipad",
+    state: { phase: "idle", rootId: undefined, channelId: undefined },
+    lookup: async () => ({ workspace: basic, personal: [] }),
+  });
+  local.set("meeting", recording);
+  function show(incomplete) {
+    render([
+      {
+        ...waitingRow,
+        transcription: {
+          ...waitingRow.transcription,
+          durationMs: 500,
+          incomplete,
+        },
+      },
+    ]);
+  }
+  show(false);
+  await until(() => trigger());
+  assert.match(document.body.textContent, /<1 sReady to organize/);
+  show(true);
+  assert.match(
+    document.body.textContent,
+    /<1 sPartial recordingSends the partial text to North’s model\./,
+  );
+  assert.equal(organize.mock.callCount(), 0);
 });

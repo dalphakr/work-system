@@ -59,9 +59,17 @@ async function checkChannel(ctx: CommandContext, channelId: string) {
 
 // All mutations serialize on the same root, including duplicate stops from a
 // reconnected device. Never recreate a deleted thread on a delayed completion.
-async function progress(ctx: CommandContext, rootId: string) {
+async function progress(
+  ctx: CommandContext,
+  rootId: string,
+  requireModel = false,
+) {
   const [row] = await ctx.db
-    .select({ status: transcriptPosts.status, channelId: threads.channelId })
+    .select({
+      status: transcriptPosts.status,
+      channelId: threads.channelId,
+      scope: transcriptPosts.modelScope,
+    })
     .from(threads)
     .innerJoin(transcriptPosts, eq(transcriptPosts.rootId, threads.id))
     .where(
@@ -73,6 +81,12 @@ async function progress(ctx: CommandContext, rootId: string) {
     );
   if (!row) missing();
   await checkChannel(ctx, row.channelId);
+  if (requireModel && !row.scope)
+    throw new CommandError(
+      "conflict",
+      "Choose a model on the recording device first.",
+      409,
+    );
   return { rootId, status: row.status };
 }
 async function serialize(ctx: CommandContext, rootId: string) {
@@ -93,21 +107,24 @@ export function registerTranscriptions(registry: Registry) {
     checkAccount(ctx, input);
     await checkModelSession(ctx);
     await checkChannel(ctx, input.channelId);
-    const { workspace, personal, hasFallback } =
-      await transcriptionOptions(ctx);
-    return {
-      ...(workspace && {
-        workspace: {
-          name: workspace.name,
-          ...(hasFallback && { hasFallback }),
-        },
+    const options = await transcriptionOptions(ctx);
+    const workspaceChoices = options.workspaceChoices.map(
+      ({ name, selectionKey, costNotice }, index) => ({
+        name,
+        selectionKey,
+        ...(costNotice && { costNotice }),
+        ...(index === 0 && options.hasFallback && { hasFallback: true }),
       }),
-      personal,
+    );
+    const [workspace] = workspaceChoices;
+    return {
+      ...(workspace && { workspace, workspaceChoices }),
+      personal: options.personal,
     };
   });
-  registry.register(commands.organize, async (input, ctx) => {
+  registry.registerTask(commands.organize, async (input, ctx, transaction) => {
     checkAccount(ctx, input);
-    return organizeBatch(ctx, input.rootId, input.batch);
+    return organizeBatch(ctx, input.rootId, input.batch, transaction);
   });
   registry.register(commands.personal, async (input, ctx) => {
     checkAccount(ctx, input);
@@ -131,7 +148,8 @@ export function registerTranscriptions(registry: Registry) {
     checkAccount(ctx, input);
     const { rootId, status } = input;
     await serialize(ctx, rootId);
-    const current = await progress(ctx, rootId);
+    await checkModelSession(ctx);
+    const current = await progress(ctx, rootId, true);
     const terminal: TranscriptionStatus[] = ["ready", "failed"];
     if (
       terminal.includes(current.status) ||
@@ -172,7 +190,8 @@ export function registerTranscriptions(registry: Registry) {
   registry.register(commands.retry, async ({ rootId }, ctx) => {
     checkAccount(ctx);
     await serialize(ctx, rootId);
-    const { status } = await progress(ctx, rootId);
+    await checkModelSession(ctx);
+    const { status } = await progress(ctx, rootId, true);
     if (status === "failed") {
       await setTranscriptionStatus(ctx, rootId, "receiving");
       await retainPrefix(ctx.db, rootId);

@@ -93,6 +93,8 @@ export interface CommandContext {
     effect: Record<string, unknown>;
   };
   textStream?: CommandTextStream;
+  /** A disconnected client can cancel admission until a task is dispatched. */
+  admissionSignal?: AbortSignal;
   db: Transaction;
   actor: Actor;
   emit(
@@ -118,6 +120,10 @@ export interface CommandContext {
   commitNow?<T>(work: (db: Transaction) => Promise<T>): Promise<T>;
 }
 export type Context = CommandContext;
+export type TransactionRunner = <T>(
+  work: (tx: Transaction) => Promise<T>,
+) => Promise<T>;
+
 export class CommandError extends Error {
   readonly code: string;
   readonly status: number;
@@ -216,6 +222,11 @@ export class Registry {
     {
       definition: CommandDefinition;
       run: (raw: unknown, ctx: CommandContext) => Promise<unknown>;
+      prepareTask?: (
+        raw: unknown,
+        ctx: CommandContext,
+        transaction: TransactionRunner,
+      ) => Promise<() => Promise<unknown>>;
     }
   >();
   readonly memberJoined: Array<(ctx: CommandContext) => Promise<void>> = [];
@@ -244,6 +255,34 @@ export class Registry {
     check: AccessCheck,
   ) {
     this.visibility.set(type, check);
+  }
+  // Only the authenticated member dispatcher can end its transaction before
+  // a task runs. Direct registry callers retain their caller-owned transaction.
+  registerTask<I extends z.ZodType, O extends z.ZodType>(
+    definition: CommandDefinition<I, O>,
+    prepare: (
+      input: z.output<I>,
+      ctx: CommandContext,
+      transaction?: TransactionRunner,
+    ) => Promise<() => Promise<z.input<O>>>,
+  ) {
+    if (this.commands.has(definition.name))
+      throw new Error(`Duplicate command: ${definition.name}`);
+    const prepareTask = async (
+      raw: unknown,
+      ctx: CommandContext,
+      transaction?: TransactionRunner,
+    ) => {
+      const result = definition.input.safeParse(raw);
+      if (!result.success) throw invalidInput(result.error);
+      const task = await prepare(result.data, ctx, transaction);
+      return async () => definition.output.parse(await task());
+    };
+    this.commands.set(definition.name, {
+      definition,
+      prepareTask,
+      run: async (raw, ctx) => (await prepareTask(raw, ctx))(),
+    });
   }
   register<I extends z.ZodType, O extends z.ZodType>(
     definition: CommandDefinition<I, O>,

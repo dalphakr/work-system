@@ -57,12 +57,24 @@ export type TranscriptionState = {
   cannotResume?: boolean;
   awaitingMacConsent?: boolean;
 };
+export type RecordingSelection = {
+  rootId: string;
+  channelId: string;
+  isPrivate: boolean;
+  incomplete?: boolean;
+  // Local vault deadline in epoch milliseconds, available once the row exists.
+  expires?: number;
+};
+export type RecordingConfirmation = {
+  name: string;
+  scope: "workspace" | "personal";
+  isPrivate: boolean;
+  costNotice?: "premium" | "unpriced";
+};
 export type StartTranscription = {
   channelId: string;
   isPrivate: boolean;
   source: TranscriptionSource;
-  // Only a request to a paired Mac defers selection to the recording host.
-  model?: TranscriptionModel;
   microphoneId?: string;
   appId?: string;
   file?: File;
@@ -92,6 +104,11 @@ export interface TranscriptionClient {
   subscribePosted(
     listener: (rootId: string, channelId: string) => void,
   ): () => void;
+  subscribeSelection(
+    listener: (recording: RecordingSelection) => void,
+  ): () => void;
+  getSelection(rootId: string): Promise<RecordingSelection | undefined>;
+  organize(rootId: string, model: TranscriptionModel): Promise<void>;
   devices(): Promise<CaptureDevices>;
   models(channelId: string): Promise<z.output<typeof commands.models.output>>;
   settings(): Promise<void>;
@@ -100,7 +117,10 @@ export interface TranscriptionClient {
   resume(): Promise<void>;
   discard(): Promise<void>;
   stop(): Promise<void>;
-  retry(rootId?: string): Promise<void>;
+  retry(
+    rootId?: string,
+    confirmModel?: (notice: RecordingConfirmation) => Promise<boolean>,
+  ): Promise<void>;
   setPrivate(value: boolean, allowPrivate?: true): Promise<void>;
   resetError(): void;
   dispose(): void;
@@ -110,7 +130,6 @@ export interface TranscriptionClient {
     microphoneId?: string;
     appId: string;
     isPrivate: boolean;
-    model: TranscriptionModel;
   }): Promise<void>;
   decline(id: string): Promise<void>;
   recordVoice(
@@ -176,7 +195,7 @@ type Session = {
   writes: Promise<void>;
   closed: boolean;
   stopping?: Promise<void>;
-  changingPrivacy?: Promise<void>;
+  changingPrivacy?: { isPrivate: boolean; ready: Promise<void> };
   sync?: ReturnType<typeof setInterval>;
   syncing: boolean;
   lastSync: number;
@@ -287,6 +306,14 @@ class Controller implements TranscriptionClient {
   private state = idle();
   private listeners = new Set<() => void>();
   private arrivals = new Set<(id: string, channelId: string) => void>();
+  private selections = new Set<(recording: RecordingSelection) => void>();
+  private ending = new Map<
+    string,
+    {
+      selection: RecordingSelection;
+      ready: Promise<void>;
+    }
+  >();
   private session?: Session;
   private voice?: () => Promise<void>;
   private disposed = false;
@@ -304,12 +331,12 @@ class Controller implements TranscriptionClient {
         if (this.disposed) return;
         if (
           error &&
-          row.state === "pending" &&
+          (row.state === "pending" || row.state === "failed") &&
           this.state.phase === "idle" &&
           !this.session
         ) {
           this.set({
-            phase: "pending",
+            phase: row.state === "failed" ? "error" : "pending",
             channelId: row.channelId,
             rootId: row.privateRootId ?? row.id,
             isPrivate: row.isPrivate,
@@ -482,6 +509,50 @@ class Controller implements TranscriptionClient {
       this.arrivals.delete(fn);
     };
   };
+  subscribeSelection = (fn: (recording: RecordingSelection) => void) => {
+    this.selections.add(fn);
+    return () => {
+      this.selections.delete(fn);
+    };
+  };
+  async getSelection(rootId: string) {
+    const selection = this.ending.get(rootId)?.selection;
+    if (!selection) return this.publisher.getSelection(rootId);
+    if (selection.expires !== undefined && selection.expires <= Date.now())
+      return;
+    return selection;
+  }
+  async organize(rootId: string, model: TranscriptionModel) {
+    // The picker may submit synchronously, including before the file is decoded.
+    const choice = { ...model };
+    const ending = this.ending.get(rootId);
+    await ending?.ready;
+    return this.publisher.organize(rootId, choice, ending?.selection.isPrivate);
+  }
+  private selectOnStop(s: Session, finalize: () => Promise<void>) {
+    if (s.row?.model) return finalize();
+    const rootId = s.row?.privateRootId ?? s.id;
+    const selection = Object.freeze({
+      rootId,
+      channelId: s.channelId,
+      ...(s.row && { expires: s.row.expires }),
+      ...(s.row?.incomplete && { incomplete: true }),
+      isPrivate:
+        !!s.changingPrivacy?.isPrivate ||
+        !!s.row?.isPrivate ||
+        this.state.isPrivate,
+    });
+    // Register the pending local save before notifying the UI. No receipt,
+    // permission lookup, file decoding or final speech pass gates this event.
+    const ready = Promise.resolve()
+      .then(finalize)
+      .finally(() => {
+        this.ending.delete(rootId);
+      });
+    this.ending.set(rootId, { selection, ready });
+    for (const listener of this.selections) listener(selection);
+    return ready;
+  }
   snapshot = () => this.state;
   private set(part: Partial<TranscriptionState>) {
     if (this.disposed) return;
@@ -532,23 +603,12 @@ class Controller implements TranscriptionClient {
   }
   private available() {
     if (this.disposed) throw new Error("Reopen this workspace.");
-    if (
-      this.voice ||
-      this.session ||
-      this.state.phase === "pending" ||
-      this.state.phase === "stopping"
-    )
+    if (this.voice || this.session || this.state.phase === "stopping")
       throw new Error("Finish the current recording first.");
   }
   private begin(input: StartTranscription, hostId?: string) {
     this.available();
-    const remote = !hostId && input.source === "mac";
-    const model = remote
-      ? undefined
-      : recordingModel(input.model, input.isPrivate);
-    if (model?.scope === "personal" && !canUsePersonal(this.options))
-      throw new Error("Choose a personal model on the recording Mac.");
-    input.model = model;
+    this.publisher.releaseDecoder();
     const session: Session = {
       id: hostId ?? crypto.randomUUID(),
       channelId: input.channelId,
@@ -568,7 +628,7 @@ class Controller implements TranscriptionClient {
       rootId: session.id,
       isPrivate: input.isPrivate,
       awaitingMacConsent: undefined,
-      model,
+      model: undefined,
       elapsedMs: 0,
       turns: [],
       error: undefined,
@@ -580,6 +640,8 @@ class Controller implements TranscriptionClient {
   async start(input: StartTranscription) {
     const capture = { ...input };
     const s = this.begin(capture);
+    if (capture.source === "file" && capture.file)
+      return this.selectOnStop(s, () => this.startSession(s, capture));
     await this.startSession(s, capture);
   }
   private async check(s: Session) {
@@ -639,13 +701,11 @@ class Controller implements TranscriptionClient {
         s.recorder = recorder;
         if (s.row) s.row.recordedAt = new Date().toISOString();
       };
-      const model = recordingModel(input.model, input.isPrivate);
       if (s.role === "host") {
         const link = await this.exchange(s);
         if (link.phase !== "requesting")
           throw new Error("The meeting request expired.");
         if (link.isPrivate) input.isPrivate = true;
-        recordingModel(model, input.isPrivate);
       }
       if (webCall) {
         s.opening = startCapture();
@@ -658,7 +718,6 @@ class Controller implements TranscriptionClient {
         scope: storageScope(this.options),
         channelId: s.channelId,
         isPrivate: input.isPrivate,
-        model,
         source: input.source,
         language: navigator.language || "en-US",
       });
@@ -667,11 +726,19 @@ class Controller implements TranscriptionClient {
       signal.throwIfAborted();
       if (input.source === "file") {
         if (!input.file) throw new Error("Choose an audio file.");
+        // File selection fires before the vault opens. Refresh lookups without
+        // mutating the original event or opening the picker a second time.
+        const ending = this.ending.get(s.id);
+        if (ending)
+          ending.selection = Object.freeze({
+            ...ending.selection,
+            expires: row.expires,
+          });
         await importAudio(input.file, signal, (chunk) =>
           appendPart(row, chunk),
         );
         signal.throwIfAborted();
-        return await this.finish(s);
+        return await this.finalize(s);
       }
       const engine = await localEngine(row, signal);
       signal.throwIfAborted();
@@ -698,7 +765,6 @@ class Controller implements TranscriptionClient {
         if (result.phase !== "recording")
           throw new Error("This request was canceled.");
         if (result.isPrivate) row.isPrivate = true;
-        recordingModel(row.model, row.isPrivate);
       }
       signal.throwIfAborted();
       if (!webCall) {
@@ -853,9 +919,12 @@ class Controller implements TranscriptionClient {
       (s.row?.isPrivate || this.state.isPrivate)
     )
       throw new Error("A linked private recording stays private.");
-    s.changingPrivacy = this.changePrivacy(s, value, allowPrivate);
+    s.changingPrivacy = {
+      isPrivate: value,
+      ready: this.changePrivacy(s, value, allowPrivate),
+    };
     try {
-      await s.changingPrivacy;
+      await s.changingPrivacy.ready;
     } finally {
       s.changingPrivacy = undefined;
     }
@@ -863,15 +932,14 @@ class Controller implements TranscriptionClient {
   private async changePrivacy(s: Session, value: boolean, allowPrivate?: true) {
     const row = s.row;
     const model =
-      row &&
+      row?.model &&
       recordingModel(
         value && row.model.scope === "workspace" && allowPrivate === true
-          ? { scope: "workspace", allowPrivate: true }
+          ? { ...row.model, allowPrivate: true }
           : row.model,
         value,
       );
-    // The phone can narrow the audience, but only the recording device
-    // knows the selected model and can grant this recording's consent.
+    // A phone may narrow the audience. It cannot approve processing on the Mac.
     if (
       s.role === "remote" ||
       (s.role === "host" && row?.isPrivate !== value)
@@ -885,22 +953,26 @@ class Controller implements TranscriptionClient {
       )
         return this.apply(s, result);
     }
-    if (!row || !model || s.closed || s.stopping) return;
+    if (!row || s.closed) return;
     await this.persist(s, async () => {
-      if (s.closed) return;
+      // Stop freezes the audience shown by the picker. If a public save
+      // already started, restore privacy while the vault is still recording.
+      const keepPrivate = () => s.stopping && row.isPrivate && !value;
+      if (s.closed || keepPrivate()) return;
       await saveMeeting({ ...row, isPrivate: value, model });
+      if (keepPrivate()) return saveMeeting(row);
       row.isPrivate = value;
       row.model = model;
+      if (!s.closed)
+        this.set({
+          isPrivate: value,
+          model,
+          awaitingMacConsent: undefined,
+          ...(this.state.error === privateConsent && { error: undefined }),
+        });
     });
-    if (!s.closed) {
-      this.set({
-        isPrivate: value,
-        model,
-        awaitingMacConsent: undefined,
-        ...(this.state.error === privateConsent && { error: undefined }),
-      });
-      if (s.role === "host" && row.stopPermit) await this.syncConsent(s);
-    }
+    if (!s.closed && s.role === "host" && row.stopPermit)
+      await this.syncConsent(s);
   }
   async discard() {
     const s = this.session;
@@ -998,11 +1070,11 @@ class Controller implements TranscriptionClient {
   async stop() {
     const s = this.session;
     if (!s || s.closed) return;
-    if (s.changingPrivacy) await s.changingPrivacy;
-    if (s.closed) return;
     if (s.discardPending)
       throw new Error("Wait for the Mac to confirm discard.");
     if (s.role === "remote") {
+      if (s.changingPrivacy) await s.changingPrivacy.ready;
+      if (s.closed) return;
       this.set({ phase: "stopping", turns: [] });
       try {
         await this.apply(s, await this.exchange(s, "stop"));
@@ -1016,19 +1088,29 @@ class Controller implements TranscriptionClient {
     await this.finish(s);
   }
   private finish(s: Session) {
-    s.stopping ??= this.finalize(s);
+    if (s.stopping) return s.stopping;
+    const current = this.ending.get(s.row?.privateRootId ?? s.id);
+    if (current) return current.ready;
+    const privacy = s.changingPrivacy?.ready;
+    s.stopping = this.selectOnStop(s, () => this.finalize(s, privacy));
+    void this.stopInput(s);
     return s.stopping;
   }
-  private async finalize(s: Session) {
+  private async finalize(s: Session, privacy?: Promise<void>) {
     clearInterval(s.sync);
     const row = s.row;
     if (!row) return this.drop(s);
     this.set({ phase: "stopping", turns: [] });
-    // The paired host may be waiting for confirmation indefinitely. It
-    // already has a local application bundle and can rebuild its decoder.
     if (s.role === "host") s.live?.stop();
     const prepared = s.live?.takeForFinal();
-    await this.stopInput(s);
+    try {
+      await Promise.all([this.stopInput(s), privacy]);
+    } catch (error) {
+      prepared?.dispose();
+      s.stopping = undefined;
+      this.set({ phase: "paused", cannotResume: true, error: message(error) });
+      throw error;
+    }
     await s.writes;
     if (s.closed || this.disposed) return;
     if ((row.source === "call" || row.source === "mac") && !s.heard?.has("app"))
@@ -1110,14 +1192,17 @@ class Controller implements TranscriptionClient {
       this.set({ phase: "error", error: safeDeviceError(e) });
       throw e;
     }
-    // The processing thread can appear before the queued decoder drains.
-    // An already-delivered receipt or lost access may skip recognition.
-    void this.publisher
-      .publish(row, false, prepared)
-      .finally(() => s.abort.abort())
-      .catch(() => {});
+    if (prepared) this.publisher.holdDecoder(row, prepared);
+    else s.abort.abort();
+    this.reset();
+    // Publication and any subsequent model work belong to the recording,
+    // independently of the next capture or draft in the composer.
+    void this.publisher.publish(row).catch(() => {});
   }
-  async retry(rootId?: string) {
+  async retry(
+    rootId?: string,
+    confirmModel?: (notice: RecordingConfirmation) => Promise<boolean>,
+  ) {
     const id = rootId ?? this.state.rootId;
     if (!id) throw new Error("No recording is waiting to post.");
     if (this.session?.role === "remote" && this.session.id === id) {
@@ -1125,7 +1210,7 @@ class Controller implements TranscriptionClient {
         throw new Error("No recording is waiting to post.");
       return this.stop();
     }
-    await this.publisher.retry(id);
+    await this.publisher.retry(id, confirmModel);
   }
 
   host(name: string) {
@@ -1178,7 +1263,6 @@ class Controller implements TranscriptionClient {
     microphoneId?: string;
     appId: string;
     isPrivate: boolean;
-    model: TranscriptionModel;
   }) {
     const request = this.state.request;
     if (!request || request.id !== options.id)
@@ -1187,7 +1271,6 @@ class Controller implements TranscriptionClient {
       source: "mac",
       channelId: request.channelId,
       isPrivate: options.isPrivate || request.isPrivate,
-      model: options.model,
       microphoneId: options.microphoneId,
       appId: options.appId,
     };
@@ -1237,7 +1320,8 @@ class Controller implements TranscriptionClient {
         ...(s.role === "host" && {
           elapsedMs: s.row?.durationMs,
           cannotResume: this.state.cannotResume,
-          ...(s.row?.stopPermit &&
+          ...(s.row?.model &&
+            s.row.stopPermit &&
             s.row.isPrivate && {
               awaitingMacConsent:
                 this.state.phase === "paused" &&
@@ -1402,6 +1486,14 @@ class Controller implements TranscriptionClient {
     }
     if (s.role !== "host" || !s.row) return;
     if (s.changingPrivacy) return;
+    if (response.phase === "stopping" && !s.recovered && !s.row.stopPermit) {
+      // Open the recording Mac's picker before any privacy write or network
+      // round trip. The phone may narrow the audience but cannot grant consent.
+      if (response.isPrivate) s.row.isPrivate = true;
+      if (response.isPrivate === s.row.isPrivate)
+        s.row.stopPermit = response.stopPermit;
+      return this.finish(s);
+    }
     if (response.isPrivate && !s.row.isPrivate) {
       s.row.isPrivate = true;
       this.set({
@@ -1414,21 +1506,17 @@ class Controller implements TranscriptionClient {
     }
     if (response.phase === "stopping") {
       // Polling a frozen stop must never simulate the recorder's next Stop.
-      if (s.recovered || s.row.stopPermit) {
-        if (!s.row.stopPermit && response.isPrivate && response.stopPermit) {
-          const row = s.row;
-          row.stopPermit = response.stopPermit;
-          await this.persist(s, () => saveMeeting(row));
-          if (s.closed || s.stopping) return;
-          return this.syncConsent(s);
-        }
-        const awaitingMacConsent =
-          (waiting && needsConsent(s.row)) || undefined;
-        if (awaitingMacConsent !== this.state.awaitingMacConsent)
-          this.set({ awaitingMacConsent });
-        return;
+      if (!s.row.stopPermit && response.isPrivate && response.stopPermit) {
+        const row = s.row;
+        row.stopPermit = response.stopPermit;
+        await this.persist(s, () => saveMeeting(row));
+        if (s.closed || s.stopping) return;
+        return this.syncConsent(s);
       }
-      return this.finish(s);
+      const awaitingMacConsent = (waiting && needsConsent(s.row)) || undefined;
+      if (awaitingMacConsent !== this.state.awaitingMacConsent)
+        this.set({ awaitingMacConsent });
+      return;
     }
     if (response.phase === "paused" && this.state.phase === "recording") {
       try {
@@ -1489,6 +1577,8 @@ class Controller implements TranscriptionClient {
     this.publisher.dispose();
     this.listeners.clear();
     this.arrivals.clear();
+    this.selections.clear();
+    this.ending.clear();
     clients.delete(clientKey(this.options));
     if (this.session) void this.drop(this.session).catch(() => {});
     void this.voice?.().catch(() => {});

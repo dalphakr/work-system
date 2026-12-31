@@ -14,6 +14,7 @@ const name = z
 export const transcriptionSource = z.enum(["room", "call", "mac", "file"]);
 export type TranscriptionSource = z.infer<typeof transcriptionSource>;
 export const transcriptionStatus = z.enum([
+  "selecting",
   "receiving",
   "separating",
   "organizing",
@@ -32,12 +33,27 @@ const personalModel = {
   aiModelId: z.uuid(),
   modelId: z.string().min(1).max(256),
 };
+const selectionKey = z.string().min(1).max(128);
+const costNotice = z.enum(["premium", "unpriced"]).optional();
+const workspaceChoice = z.object({
+  name: z.string(),
+  selectionKey,
+  costNotice,
+  hasFallback: z.boolean().optional(),
+});
+const confirmedCost = z.literal(true).optional();
 export const transcriptionModel = z.discriminatedUnion("scope", [
   z.strictObject({
     scope: z.literal("workspace"),
+    selectionKey: selectionKey.optional(),
+    confirmedCost,
     allowPrivate: z.literal(true).optional(),
   }),
-  z.strictObject({ scope: z.literal("personal"), ...personalModel }),
+  z.strictObject({
+    scope: z.literal("personal"),
+    ...personalModel,
+    confirmedCost,
+  }),
 ]);
 export type TranscriptionModel = z.infer<typeof transcriptionModel>;
 const speech = {
@@ -150,10 +166,11 @@ export const transcriptionCommands = {
       "List available models for organizing a conversation in this channel.",
     input: z.strictObject({ ...scope, channelId: id }),
     output: z.object({
-      workspace: z
-        .object({ name: z.string(), hasFallback: z.boolean().optional() })
-        .optional(),
-      personal: z.array(z.object({ ...personalModel, name: z.string() })),
+      workspace: workspaceChoice.optional(),
+      workspaceChoices: z.array(workspaceChoice).optional(),
+      personal: z.array(
+        z.object({ ...personalModel, name: z.string(), costNotice }),
+      ),
     }),
   }),
   organize: defineCommand({
@@ -206,13 +223,14 @@ export const transcriptionCommands = {
   }),
   create: defineCommand({
     name: "transcription.create",
-    description: "Start a processing thread for a conversation on this device.",
+    description:
+      "Post a recording for model selection or confirm its model on this device.",
     input: z.strictObject({
       ...scoped,
       channelId: id,
       isPrivate: z.boolean(),
       source: transcriptionSource,
-      model: transcriptionModel,
+      model: transcriptionModel.nullable(),
       stopPermit: z.string().max(200).optional(),
       durationMs: ms,
       recordedAt: z.iso.datetime().optional(),

@@ -238,6 +238,19 @@ function isCancellableSql(name: unknown) {
   );
 }
 
+// A signed-in recorder can capture and reopen the processing post before
+// a workspace model exists. Each handler still checks access to the channel.
+function recordingCommand(name: string) {
+  return (
+    name.startsWith("transcription.") ||
+    name === "channel.list" ||
+    name === "channel.get" ||
+    name === "thread.listInChannel" ||
+    name === "thread.get" ||
+    name === "thread.listReplies"
+  );
+}
+
 export async function execute(
   db: Database,
   registry: Registry,
@@ -246,10 +259,12 @@ export async function execute(
   state: RequestState,
   mcp = false,
   textStream?: CommandTextStream,
+  admissionSignal?: AbortSignal,
 ) {
   const external =
     !mcp && name === pluginCommands.callRunTool.name ? randomUUID() : null;
   const rollbacks: (() => Promise<void>)[] = [];
+  let task: (() => Promise<unknown>) | undefined;
   let agentCall = false;
   let createdInvitationId: string | undefined;
   let createdInvitation: CreatedInvitation | undefined;
@@ -296,6 +311,7 @@ export async function execute(
     const { actor, sessionId } =
       queryIdentity ?? (await principal(tx, state, mcp));
     externalRuntimes.get(registry)?.bindWorkspaceId(actor.workspaceId);
+    const agent = mcp || isAgentActor(actor);
     if (
       !name.startsWith("auth.") &&
       !name.startsWith("serverCodex.") &&
@@ -307,6 +323,7 @@ export async function execute(
       name !== "server.setLanAccess" &&
       name !== "push.unregister" &&
       name !== "me.get" &&
+      (agent || !recordingCommand(name)) &&
       !(await workspaceHasModel(tx))
     )
       throw new CommandError(
@@ -317,7 +334,6 @@ export async function execute(
     const command = registry.commands.get(name);
     if (!command)
       throw new CommandError("not_found", "Command not found.", 404);
-    const agent = mcp || isAgentActor(actor);
     agentCall = agent;
     const runWrite =
       !mcp &&
@@ -345,6 +361,16 @@ export async function execute(
     const ctx = { ...commandContext(db, tx, actor, rollbacks), textStream };
     if (name === "thread.syncPrivate") await checkRunAnswer(ctx, args);
     const request: ReturnType<typeof currentRequest> = { ...state, sessionId };
+    if (!agent && command.prepareTask) {
+      const prepare = command.prepareTask;
+      const dispatch = await requests.run(request, () =>
+        prepare(args, { ...ctx, admissionSignal }, (work) =>
+          db.transaction(work),
+        ),
+      );
+      task = () => requests.run(request, dispatch);
+      return;
+    }
     const read = agent && !runWrite ? beginDelegatedRead(ctx, name) : undefined;
     const result = await requests.run(request, () =>
       actor.agentId && delegatedActionName.safeParse(name).success
@@ -375,9 +401,16 @@ export async function execute(
       .catch((error) => afterRollback(error, rollbacks, name));
     if (replay !== undefined) return replay;
   }
-  const result = await db
-    .transaction((tx) => invoke(tx, false))
-    .catch((error) => afterRollback(error, rollbacks, name));
+  const failed = (error: unknown) =>
+    afterRollback(
+      admissionSignal?.aborted && admissionSignal.reason === error
+        ? new CommandError("cancelled", "The client disconnected.", 499)
+        : error,
+      rollbacks,
+      name,
+    );
+  const result = await db.transaction((tx) => invoke(tx, false)).catch(failed);
+  if (task) return task().catch(failed);
   if (state.resetEmail)
     void sendLink(state.resetEmail.email, state.resetEmail.link, "reset");
   if (name === accountCommands.createInvite.name) {

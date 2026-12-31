@@ -34,6 +34,7 @@ import {
   indexThreadBody,
 } from "../../thread-body-parts.ts";
 import {
+  checkModelSession,
   selectRecordingModel,
   validateChoice,
   verifyOrganization,
@@ -64,7 +65,8 @@ type CreatePost = {
   channelId: string;
   isPrivate: boolean;
   source: TranscriptionSource;
-  model: TranscriptionModel;
+  model: TranscriptionModel | null;
+  stopPermit?: string;
   durationMs: number;
   recordedAt?: string;
   incomplete?: boolean;
@@ -155,8 +157,18 @@ export async function createTranscriptionPost(
   input: CreatePost,
 ): Promise<void> {
   await recorder(ctx, input.channelId);
-  const { rootId, channelId, isPrivate, source, durationMs, incomplete } =
-    input;
+  const {
+    rootId,
+    channelId,
+    isPrivate,
+    source,
+    durationMs,
+    incomplete,
+    model,
+  } = input;
+  const stopPermitHash = input.stopPermit
+    ? createHash("sha256").update(input.stopPermit).digest("hex")
+    : null;
   // The device clock describes the recording only. Native feed and unread
   // cursors always use server time, even for an offline recording.
   const recordedAt =
@@ -181,25 +193,20 @@ export async function createTranscriptionPost(
     .returning();
   if (!root) {
     const [existing] = await ctx.db
-      .select({ post: transcriptPosts })
+      .select({ thread: threads, post: transcriptPosts })
       .from(threads)
       .innerJoin(transcriptPosts, eq(transcriptPosts.rootId, threads.id))
       .where(
         and(
           eq(threads.id, rootId),
+          eq(threads.rootId, rootId),
+          isNull(threads.parentThreadId),
           eq(threads.channelId, channelId),
           eq(threads.authorId, ctx.actor.memberId),
           isNull(threads.deletedAt),
           eq(threads.isPrivate, isPrivate),
           eq(transcriptPosts.isPrivate, isPrivate),
           eq(transcriptPosts.source, source),
-          eq(transcriptPosts.modelScope, input.model.scope),
-          input.model.scope === "personal"
-            ? and(
-                eq(transcriptPosts.aiModelId, input.model.aiModelId),
-                eq(transcriptPosts.modelId, input.model.modelId),
-              )
-            : eq(transcriptPosts.allowPrivate, !!input.model.allowPrivate),
           eq(transcriptPosts.durationMs, durationMs),
           recordedAt
             ? eq(transcriptPosts.recordedAt, recordedAt)
@@ -207,20 +214,65 @@ export async function createTranscriptionPost(
           eq(transcriptPosts.incomplete, !!incomplete),
         ),
       )
-      .for("share");
+      .for("update");
     if (!existing) conflict("Message ID is unavailable.");
-    await validateChoice(ctx, existing.post);
+    const { post, thread } = existing;
+    // Pre-migration bound posts have no digest. A newly stopped Mac
+    // recording must keep the exact signed permit even after a restart.
+    if (
+      (post.status === "selecting" || post.stopPermitHash !== null) &&
+      post.stopPermitHash !== stopPermitHash
+    )
+      denied("Use the original Stop confirmation on the recording Mac.");
+    // A slow metadata-only Stop can arrive after the explicit choice, or
+    // after publication. It never replaces a binding or renews its lifetime.
+    if (model === null) return;
+    if (post.status === "selecting") {
+      const binding = await selectRecordingModel(ctx, model, isPrivate);
+      await checkModelSession(ctx);
+      const [selected] = await ctx.db
+        .update(transcriptPosts)
+        .set({
+          ...binding,
+          status: "receiving",
+          progressAt: sql`clock_timestamp()`,
+        })
+        .where(
+          and(
+            eq(transcriptPosts.rootId, rootId),
+            eq(transcriptPosts.status, "selecting"),
+            sql`${transcriptPosts.progressAt} > clock_timestamp() - interval '24 hours'`,
+          ),
+        )
+        .returning({ id: transcriptPosts.rootId });
+      if (!selected)
+        conflict("The recording expired before a model was selected.");
+      await emitThread(ctx, thread, "thread.updated");
+      return;
+    }
+    if (
+      post.modelScope !== model.scope ||
+      (model.scope === "personal"
+        ? post.aiModelId !== model.aiModelId || post.modelId !== model.modelId
+        : post.allowPrivate !== (isPrivate && !!model.allowPrivate))
+    )
+      conflict("Use the model already selected for this recording.");
+    await validateChoice(ctx, post, model);
     return;
   }
-  const binding = await selectRecordingModel(ctx, input.model, isPrivate);
+  const binding =
+    model === null
+      ? { modelScope: null, aiModelId: null, modelId: null }
+      : await selectRecordingModel(ctx, model, isPrivate);
   await ctx.db.insert(transcriptPosts).values({
     rootId,
     ...binding,
+    stopPermitHash,
     source,
     durationMs,
     recordedAt,
     isPrivate,
-    status: "receiving",
+    status: model === null ? "selecting" : "receiving",
     incomplete: !!incomplete,
   });
   // Only the fixed processing title enters the normal follow and notice path.
@@ -280,6 +332,8 @@ export async function setTranscriptionStatus(
 ): Promise<void> {
   const { root, post } = await recording(ctx, rootId, true);
   if (post.status === "ready") return;
+  if (!post.modelScope || status === "selecting")
+    conflict("Choose a model on the recording device first.");
   if (status === "ready")
     conflict("Post the transcript before marking it ready.");
   const message =
@@ -455,6 +509,8 @@ export async function completeTranscriptionPost(
   input: TranscriptionResult,
 ): Promise<void> {
   const { root, post, owner } = await recording(ctx, rootId, true);
+  if (!post.modelScope)
+    conflict("Choose a model on the recording device first.");
   const parsed = transcriptionResult.safeParse(input);
   if (!parsed.success)
     throw new CommandError("invalid_input", "The transcript is invalid.");

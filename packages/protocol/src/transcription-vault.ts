@@ -19,7 +19,11 @@ export type LocalMeeting = {
   language: string;
   source: TranscriptionSource;
   isPrivate: boolean;
-  model: Readonly<TranscriptionModel>;
+  // A queued choice is explicit but still subject to server approval.
+  queuedModel?: Readonly<TranscriptionModel>;
+  model?: Readonly<TranscriptionModel>;
+  // Only versioned recordings may start without a model.
+  modelSelectionVersion?: 1;
   durationMs: number;
   recordedAt?: string;
   incomplete: boolean;
@@ -45,7 +49,7 @@ export const privateConsent =
 export function needsConsent(row: LocalMeeting) {
   return (
     (row.isPrivate || !!row.privateRootId) &&
-    row.model.scope === "workspace" &&
+    row.model?.scope === "workspace" &&
     row.model.allowPrivate !== true
   );
 }
@@ -58,8 +62,17 @@ export function recordingModel(model: unknown, isPrivate: boolean) {
     parsed.data.allowPrivate !== true
   )
     throw new Error(privateConsent);
+  if (!isPrivate && parsed.data.scope === "workspace")
+    delete parsed.data.allowPrivate;
   // Do not let the settings object or a subscriber change a running job.
   return Object.freeze(parsed.data);
+}
+
+export function newRecordingModel(model: unknown, isPrivate: boolean) {
+  const choice = recordingModel(model, isPrivate);
+  if (choice.scope === "workspace" && !choice.selectionKey)
+    throw new Error("Choose a model for this recording.");
+  return choice;
 }
 
 function result<T>(request: IDBRequest<T>) {
@@ -218,13 +231,30 @@ export async function savedMeetings(scope: string): Promise<LocalMeeting[]> {
       await forgetMeeting(entry.id, scope);
       continue;
     }
-    // Older queues have no selection. Never infer one from current settings
-    // or treat unsealed browser metadata as consent.
+    // Never treat unsealed browser metadata as consent.
     if (!send && !("data" in entry)) continue;
     const row = "data" in entry ? await readMetadata(entry) : entry;
-    const model = transcriptionModel.safeParse(row.model);
-    if (!model.success && row.state !== "discarding") continue;
-    if (model.success) row.model = Object.freeze(model.data);
+    if (row.state !== "discarding") {
+      if (row.model === undefined) {
+        if (row.modelSelectionVersion !== 1) continue;
+        if (row.queuedModel !== undefined) {
+          if (row.state === "recording") continue;
+          try {
+            row.queuedModel = newRecordingModel(
+              row.queuedModel,
+              row.isPrivate || !!row.privateRootId,
+            );
+          } catch {
+            continue;
+          }
+        }
+      } else {
+        if (row.queuedModel !== undefined) continue;
+        const model = transcriptionModel.safeParse(row.model);
+        if (!model.success) continue;
+        row.model = Object.freeze(model.data);
+      }
+    }
     saved.push(row);
   }
   return saved.sort((a, b) => a.expires - b.expires);
@@ -241,38 +271,35 @@ export async function saveMeeting(row: LocalMeeting) {
   return commit(tx);
 }
 export async function openMeeting(
-  input: Omit<
+  input: Pick<
     LocalMeeting,
-    "expires" | "key" | "durationMs" | "state" | "incomplete"
+    "id" | "scope" | "channelId" | "language" | "source" | "isPrivate"
   >,
 ): Promise<LocalMeeting> {
-  const model = recordingModel(input.model, input.isPrivate);
+  const { id, scope, channelId, language, source, isPrivate } = input;
+  const initial = {
+    id,
+    scope,
+    channelId,
+    language,
+    source,
+    isPrivate,
+    modelSelectionVersion: 1 as const,
+    durationMs: 0,
+    incomplete: false,
+    state: "recording" as const,
+    expires: Date.now() + day,
+  };
   if (vault(input.scope)) {
-    const row: LocalMeeting = {
-      ...input,
-      model,
-      durationMs: 0,
-      incomplete: false,
-      state: "recording",
-      expires: Date.now() + day,
-    };
-    await saveMeeting(row);
-    return row;
+    await saveMeeting(initial);
+    return initial;
   }
   const key = await crypto.subtle.generateKey(
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"],
   );
-  const row: LocalMeeting = {
-    ...input,
-    model,
-    durationMs: 0,
-    incomplete: false,
-    state: "recording",
-    expires: Date.now() + day,
-    key,
-  };
+  const row: LocalMeeting = { ...initial, key };
   const sealed = await sealMetadata(row);
   const tx = (await local()).transaction(meetings, "readwrite");
   tx.objectStore(meetings).add(sealed);
@@ -392,7 +419,8 @@ export async function readClip(
   return pcm;
 }
 export function endRecording(row: LocalMeeting) {
-  recordingModel(row.model, row.isPrivate || !!row.privateRootId);
+  if (row.model)
+    recordingModel(row.model, row.isPrivate || !!row.privateRootId);
   row.state = "pending";
   return saveMeeting(row);
 }

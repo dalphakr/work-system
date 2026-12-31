@@ -88,8 +88,13 @@ private final class TestPage: RoomPage {
         page.authorized = true
         let recording = UUID().uuidString
         let expiry = Int64(Date().timeIntervalSince1970 * 1000) + 600_000
+        let metadata: RoomTranscription.Packet = [
+            "id": recording, "expires": expiry, "scope": #"["workspace","member","server"]"#,
+            "channelId": "channel", "language": "en", "source": "room", "isPrivate": true,
+            "durationMs": 0, "incomplete": false, "state": "recording", "modelSelectionVersion": 1
+        ]
         var scope: RoomTranscription.Packet = ["op": "save", "workspaceId": "workspace", "memberId": "member",
-            "id": recording, "meta": #"{"id":"\#(recording)","expires":\#(expiry)}"#]
+            "id": recording, "meta": String(decoding: try JSONSerialization.data(withJSONObject: metadata), as: UTF8.self)]
         request("vault", scope)
         try await reply()
         scope["op"] = "list"

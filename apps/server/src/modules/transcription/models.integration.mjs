@@ -159,7 +159,21 @@ test("transcription model authorization, usage and recovery", async (t) => {
     durationMs: 120000,
     source: "call",
   });
-  const create = (input) => run("transcription.create", input);
+  const displayed = new Map();
+  const create = async (input) => {
+    if (input.model?.scope !== "workspace")
+      return run("transcription.create", input);
+    // Capture the displayed route once, including when a later retry has
+    // exhausted the remaining monthly allowance.
+    if (!displayed.has(input.rootId)) {
+      const { workspace } = await run("transcription.models", filters);
+      displayed.set(input.rootId, workspace?.selectionKey);
+    }
+    return run("transcription.create", {
+      ...input,
+      model: { ...input.model, selectionKey: displayed.get(input.rootId) },
+    });
+  };
   const send = (rootId, batch) =>
     run("transcription.organize", { ...who, rootId, batch });
   const finish = (rootId, result) =>
@@ -251,6 +265,7 @@ test("transcription model authorization, usage and recovery", async (t) => {
           aiModelId: choice.aiModelId,
           modelId: choice.modelId,
           name: "Voice editor",
+          costNotice: "unpriced",
         },
       ];
       assert.deepEqual(await run("transcription.models", filters), {
@@ -273,8 +288,12 @@ test("transcription model authorization, usage and recovery", async (t) => {
         secret: encrypt(JSON.stringify({ baseUrl, apiKey: "" }), secret),
         keyLast4: "",
       });
-      assert.deepEqual(await run("transcription.models", filters), {
-        workspace: { name: "Editor" },
+      const listed = await run("transcription.models", filters);
+      const { selectionKey } = listed.workspace;
+      assert.match(selectionKey, /^[A-Za-z0-9_-]{43}$/);
+      assert.deepEqual(listed, {
+        workspace: { name: "Editor", selectionKey },
+        workspaceChoices: [{ name: "Editor", selectionKey }],
         personal,
       });
       await assert.rejects(
@@ -357,11 +376,14 @@ test("transcription model authorization, usage and recovery", async (t) => {
         peer.run("aiModel.setWorkspaceFallbackOrder", { order });
       const set = (id, values) =>
         db.update(models).set(values).where(eq(models.id, id));
-      const check = async (expected) =>
+      const check = async (expected) => {
+        const actual = (await run("transcription.models", filters)).workspace;
+        if (expected) assert.match(actual.selectionKey, /^[A-Za-z0-9_-]{43}$/);
         assert.deepEqual(
-          (await run("transcription.models", filters)).workspace,
-          expected,
+          actual,
+          expected && { ...expected, selectionKey: actual.selectionKey },
         );
+      };
       const editor = { name: "Editor" };
       try {
         await check(editor);

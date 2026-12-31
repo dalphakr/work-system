@@ -13,6 +13,15 @@ struct RoomOwner: Equatable, Sendable {
         let fields = [registration, workspaceId, memberId].map { "\($0.utf8.count):\($0)" }.joined()
         return SHA256.hash(data: Data(fields.utf8)).map { String(format: "%02x", $0) }.joined()
     }
+
+    // PadSession identifies its registration by UUID/origin. Its transient
+    // loopback origin is never part of the publisher's storage scope.
+    func matches(_ scope: String) throws -> Bool {
+        let parts = registration.split(separator: "/", maxSplits: 1)
+        let tablet = parts.count == 2 && UUID(uuidString: String(parts[0])) != nil
+        let expected = [workspaceId, memberId, tablet ? "ipad" : registration]
+        return try Data(scope.utf8) == JSONSerialization.data(withJSONObject: expected, options: .withoutEscapingSlashes)
+    }
 }
 
 actor RoomVault {
@@ -133,6 +142,112 @@ actor RoomVault {
         try? sweep()
     }
 
+    // iPhone and iPad record locally with workspace models only. A paired
+    // meeting, including its personal route or stop permit, lives on the Mac.
+    private struct Metadata {
+        enum Choice: Equatable {
+            case unselected, legacy
+            case queued(key: String, confirmedCost: Bool)
+            case accepted(key: String, confirmedCost: Bool)
+        }
+        let fields: [String: Any]
+        let channel: String
+        let language: String
+        let source: String
+        let state: String
+        let isPrivate: Bool
+        let choice: Choice
+
+        private static func flag(_ value: Any?) throws -> Bool {
+            guard let flag = value as? NSNumber, CFGetTypeID(flag) == CFBooleanGetTypeID()
+            else { throw Failure.invalid }
+            return flag.boolValue
+        }
+
+        private static func consent(_ value: Any?) throws -> Bool {
+            guard let value else { return false }
+            guard try flag(value) else { throw Failure.invalid }
+            return true
+        }
+
+        init(_ fields: [String: Any], id: String, owner: RoomOwner) throws {
+            guard Set(fields.keys).isSubset(of: ["id", "scope", "channelId", "language", "source", "isPrivate",
+                    "durationMs", "incomplete", "state", "expires", "recordedAt", "model", "queuedModel",
+                    "modelSelectionVersion"]),
+                  fields["id"] as? String == id, let scope = fields["scope"] as? String, try owner.matches(scope),
+                  let channel = fields["channelId"] as? String, (1...200).contains(channel.utf16.count),
+                  let language = fields["language"] as? String, !language.isEmpty,
+                  let source = fields["source"] as? String, ["room", "file"].contains(source),
+                  let state = fields["state"] as? String,
+                  ["recording", "discarding", "pending", "processing", "failed"].contains(state),
+                  let duration = fields["durationMs"] as? NSNumber, CFGetTypeID(duration) != CFBooleanGetTypeID(),
+                  let ms = duration as? Int64, (0...RoomVault.day).contains(ms),
+                  fields["recordedAt"] == nil || fields["recordedAt"] is String
+            else { throw Failure.invalid }
+            _ = try Self.flag(fields["incomplete"])
+            isPrivate = try Self.flag(fields["isPrivate"])
+            self.fields = fields
+            self.channel = channel
+            self.language = language
+            self.source = source
+            self.state = state
+            let queued = fields["queuedModel"] != nil
+            if let marker = fields["modelSelectionVersion"] {
+                guard let version = marker as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(),
+                      version == 1 else { throw Failure.invalid }
+                if fields["model"] == nil && !queued {
+                    choice = .unselected
+                    return
+                }
+            }
+            guard !queued || (fields["modelSelectionVersion"] != nil && fields["model"] == nil),
+                  let model = fields[queued ? "queuedModel" : "model"] as? [String: Any],
+                  model["scope"] as? String == "workspace",
+                  Set(model.keys).isSubset(of: ["scope", "allowPrivate", "selectionKey", "confirmedCost"]),
+                  try Self.consent(model["allowPrivate"]) == isPrivate else { throw Failure.invalid }
+            if fields["modelSelectionVersion"] != nil {
+                guard ["pending", "processing", "failed"].contains(state), let key = model["selectionKey"] as? String,
+                      key.wholeMatch(of: #/[A-Za-z0-9_-]{1,128}/#) != nil else { throw Failure.invalid }
+                let cost = try Self.consent(model["confirmedCost"])
+                choice = queued ? .queued(key: key, confirmedCost: cost) : .accepted(key: key, confirmedCost: cost)
+            } else {
+                guard model["selectionKey"] == nil, model["confirmedCost"] == nil else { throw Failure.invalid }
+                choice = .legacy
+            }
+        }
+
+        func validateChange(from old: Metadata, save: Bool) throws {
+            guard channel.utf8.elementsEqual(old.channel.utf8), language == old.language, source == old.source,
+                  save || state == "recording",
+                  state != "recording" || old.state == "recording",
+                  old.state != "discarding" || state == "discarding" else { throw Failure.invalid }
+            guard old.isPrivate == isPrivate || (save && state == "recording" && old.state == "recording")
+            else { throw Failure.invalid }
+            if old.choice == choice {
+                if old.state != "recording" {
+                    guard try recordingFields(statusUpdate: true) == old.recordingFields(statusUpdate: true)
+                    else { throw Failure.invalid }
+                }
+                return
+            }
+            guard save, try recordingFields() == old.recordingFields() else { throw Failure.invalid }
+            switch (old.choice, choice) {
+            case (.unselected, .queued), (.unselected, .accepted), (.queued, .unselected), (.legacy, .accepted):
+                break
+            case (.queued(let key, let cost), .accepted(let accepted, let confirmed)):
+                guard key == accepted, cost == confirmed else { throw Failure.invalid }
+            default: throw Failure.invalid
+            }
+        }
+
+        private func recordingFields(statusUpdate: Bool = false) throws -> Data {
+            var omitted: Set<String> = ["model", "queuedModel", "modelSelectionVersion"]
+            if statusUpdate { omitted.formUnion(["state", "expires"]) }
+            let rest = fields.filter { !omitted.contains($0.key) }
+            return try JSONSerialization.data(withJSONObject: rest, options: .sortedKeys)
+        }
+    }
+
     func apply(_ request: Request, owner: RoomOwner) throws -> Reply {
         try Task.checkCancellation()
         let db = try open()
@@ -157,7 +272,7 @@ actor RoomVault {
             }
             return .rows(rows)
         }
-        guard let input = request.id, let uuid = UUID(uuidString: input) else { throw Failure.invalid }
+        guard let input = request.id, input.utf8.count == 36, let uuid = UUID(uuidString: input) else { throw Failure.invalid }
         let id = uuid.uuidString
         let row: [Binding] = [.text(scope), .text(id)]
         let identity = "\(scope)/\(id)"
@@ -165,12 +280,12 @@ actor RoomVault {
             try db.query("DELETE FROM meetings WHERE scope=? AND id=?", row)
             return .saved
         }
-        var previous: Int64?
-        try db.query("SELECT expiry FROM meetings WHERE scope=? AND id=?", row) { previous = sqlite3_column_int64($0, 0) }
         let track = request.track ?? ""
         let validTrack = track == "mic" || track == "app"
         if request.op == "read" {
-            guard previous != nil, validTrack, let from = request.from, let to = request.to,
+            var exists = false
+            try db.query("SELECT 1 FROM meetings WHERE scope=? AND id=?", row) { _ in exists = true }
+            guard exists, validTrack, let from = request.from, let to = request.to,
                   from >= 0, to >= from, to - from <= 28_000 else { throw Failure.invalid }
             var chunks = [(Int64, String)]()
             var total = 0
@@ -188,16 +303,23 @@ actor RoomVault {
         guard request.op == "save" || request.op == "append", let meta = request.meta,
               meta.utf8.count <= 4096,
               var fields = try JSONSerialization.jsonObject(with: Data(meta.utf8)) as? [String: Any],
-              fields["id"] as? String == input, let requested = fields["expires"] as? Int64,
+              let requested = fields["expires"] as? Int64,
               requested > now else { throw Failure.invalid }
-        let expiry = min(requested, previous ?? (now + Self.day))
-        var raw = Data(meta.utf8)
-        if expiry != requested {
-            fields["expires"] = expiry
-            raw = try JSONSerialization.data(withJSONObject: fields, options: [.withoutEscapingSlashes])
-        }
-        let body = try seal(raw, "\(identity)/meta/\(expiry)")
+        let next = try Metadata(fields, id: input, owner: owner)
         try db.transaction {
+            var previous: Int64?
+            try db.query("SELECT expiry,body FROM meetings WHERE scope=? AND id=?", row) { st in
+                let expiry = sqlite3_column_int64(st, 0)
+                let data = try unseal(Database.blob(st, 1), "\(identity)/meta/\(expiry)")
+                guard let old = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.invalid }
+                try next.validateChange(from: Metadata(old, id: input, owner: owner), save: request.op == "save")
+                previous = expiry
+            }
+            if previous == nil && next.choice != .unselected && next.choice != .legacy { throw Failure.invalid }
+            let expiry = min(requested, previous ?? (now + Self.day))
+            fields["expires"] = expiry
+            let raw = try JSONSerialization.data(withJSONObject: fields, options: .withoutEscapingSlashes)
+            let body = try seal(raw, "\(identity)/meta/\(expiry)")
             if request.op == "append" {
                 guard previous != nil, validTrack, let start = request.startMs, start >= 0, start < Self.day,
                       let encoded = request.pcm, encoded.utf8.count <= 170_668,

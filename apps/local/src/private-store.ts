@@ -151,6 +151,7 @@ export class PrivateStore {
       CREATE TABLE IF NOT EXISTS data_apply_requests(request_id TEXT PRIMARY KEY,rdb_id TEXT NOT NULL,fingerprint TEXT NOT NULL,targets TEXT NOT NULL,payload TEXT NOT NULL,state TEXT);
       CREATE INDEX IF NOT EXISTS pending_data_applies ON data_apply_requests(rdb_id) WHERE state IS NULL;
       CREATE TABLE IF NOT EXISTS private_pull_origins(thread_id TEXT PRIMARY KEY, issue_id TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS transcription_connections(recording TEXT PRIMARY KEY NOT NULL, version TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS data_pull_uploads(fingerprint TEXT PRIMARY KEY,request_id TEXT NOT NULL UNIQUE,payload TEXT,receipt TEXT);
       CREATE TABLE IF NOT EXISTS mixed_data_pull_attempts(attempt_id TEXT PRIMARY KEY,fingerprint TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS data_pull_recording_proofs(request_id TEXT PRIMARY KEY,proofs TEXT NOT NULL);

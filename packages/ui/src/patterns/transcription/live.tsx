@@ -563,9 +563,15 @@ export function LiveCapture(props: {
               size={tablet ? "lg" : "default"}
               onClick={props.onStop}
               disabled={busy}
+              className="gap-2"
             >
-              <Square className="size-3 fill-current text-destructive" />
-              Stop and post
+              <span
+                aria-hidden
+                className="inline-grid size-3 place-items-center"
+              >
+                <span className="size-2.5 rounded-xs bg-destructive" />
+              </span>
+              Stop
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger

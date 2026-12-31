@@ -19,10 +19,42 @@ import { messageOf, refreshChat, unavailable } from "./api";
 import { liveCapture, offset } from "./transcription";
 import { TranscriptActions } from "./transcription-dialog";
 import { waitingForMacConsent } from "./transcription-model";
+import {
+  modelQueryKey,
+  preferenceKey,
+  usePhoneModels,
+} from "./transcription-privacy";
+import { PhoneRecordings } from "./transcription-selection";
 import { useApp, useRead } from "./workspace";
 import "./transcription.css";
 
 const Capture = createContext<TranscriptionClient | null>(null);
+const Recordings = createContext<PhoneRecordings | null>(null);
+
+export function usePhoneRecordings() {
+  const recordings = useContext(Recordings);
+  if (!recordings) throw new Error("No workspace is open.");
+  return recordings;
+}
+
+export function useRecording(rootId: string) {
+  const recordings = usePhoneRecordings();
+  return useSyncExternalStore(recordings.subscribe, () =>
+    recordings.snapshot().get(rootId),
+  );
+}
+
+function ModelPrefetch() {
+  const client = useClient();
+  const channelId = useSyncExternalStore(client.subscribe, () => {
+    const state = client.snapshot();
+    return state.source === "room" && liveCapture(state)
+      ? state.channelId
+      : undefined;
+  });
+  usePhoneModels(channelId);
+  return null;
+}
 
 export function TranscriptionSession({ children }: { children: ReactNode }) {
   const { api, me } = useApp();
@@ -39,11 +71,54 @@ export function TranscriptionSession({ children }: { children: ReactNode }) {
       }),
     [api, me.member.id, me.member.name, me.workspace.id],
   );
+  const recordings = useMemo(
+    () =>
+      new PhoneRecordings(
+        client,
+        (channelId) => {
+          void cache.invalidateQueries({
+            queryKey: modelQueryKey(
+              api.origin,
+              me.workspace.id,
+              me.member.id,
+              channelId,
+            ),
+          });
+        },
+        (isPrivate, key) => {
+          try {
+            localStorage.setItem(
+              preferenceKey(
+                api.origin,
+                me.workspace.id,
+                me.member.id,
+                isPrivate,
+              ),
+              key,
+            );
+          } catch {
+            // Optional display preference. Device storage may be unavailable.
+          }
+        },
+      ),
+    [client, cache, api.origin, me.workspace.id, me.member.id],
+  );
   useLayoutEffect(() => {
+    const disconnect = recordings.listen();
+    const watch = client.subscribe(() => {
+      const current = client.snapshot();
+      if (
+        current.rootId &&
+        (current.phase === "error" || current.phase === "paused")
+      )
+        recordings.forget(current.rootId);
+    });
     const stop = client.subscribePosted(() => {
       void refreshChat(cache);
     });
     function dispose() {
+      disconnect();
+      watch();
       stop();
       client.dispose();
     }
@@ -53,10 +128,13 @@ export function TranscriptionSession({ children }: { children: ReactNode }) {
       signal.removeEventListener("abort", dispose);
       if (!signal.aborted) dispose();
     };
-  }, [api, client, cache]);
+  }, [api, client, cache, recordings]);
   return (
     <Capture.Provider value={client}>
-      <TranscriptActions>{children}</TranscriptActions>
+      <Recordings.Provider value={recordings}>
+        <ModelPrefetch />
+        <TranscriptActions>{children}</TranscriptActions>
+      </Recordings.Provider>
     </Capture.Provider>
   );
 }
@@ -75,9 +153,15 @@ export function useCapture() {
 // Observe only transitions here. Interim words should never repaint the editor.
 export function useCapturePhase(channelId?: string) {
   const client = useClient();
+  const recordings = usePhoneRecordings();
+  const ending = useSyncExternalStore(recordings.subscribe, () => {
+    const state = client.snapshot();
+    return state.rootId && recordings.snapshot().has(state.rootId);
+  });
   return useSyncExternalStore(client.subscribe, () => {
     const state = client.snapshot();
-    return state.channelId === channelId ? state.phase : undefined;
+    if (state.channelId !== channelId) return;
+    return ending && liveCapture(state) ? "stopping" : state.phase;
   });
 }
 
@@ -89,7 +173,7 @@ export function CaptureReturn() {
   const active =
     liveCapture(state) ||
     state.phase === "requesting" ||
-    state.phase === "starting";
+    (state.phase === "starting" && state.source !== "file");
   const error = state.phase === "error" ? state.error : undefined;
   const toast = ui.toast;
   useEffect(() => {

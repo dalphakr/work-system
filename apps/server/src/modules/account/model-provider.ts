@@ -1,6 +1,12 @@
 import { lookup } from "node:dns";
 import { isIP } from "node:net";
 import { modelCatalogItem } from "@work-system/protocol/ai-model";
+import {
+  connectionTestTokens,
+  reasoningConnectionCheck,
+  transcriptionCompletionOptions,
+  transcriptionReply,
+} from "@work-system/protocol/transcription-provider";
 import { Agent } from "undici";
 import { z } from "zod";
 import { metadataAddress, metadataDenied } from "../../metadata-address.ts";
@@ -186,38 +192,7 @@ export async function providerCatalog(provider: string, c: Credentials) {
 export async function discover(provider: string, c: Credentials) {
   return new Set((await providerCatalog(provider, c)).map((m) => m.id));
 }
-const textBlocks = z.object({
-  stop_reason: z.enum(["end_turn", "stop_sequence"]).nullish(),
-  content: z.array(z.object({ type: z.literal("text"), text: z.string() })),
-});
-const textChoice = z.object({
-  choices: z.tuple([
-    z.object({
-      finish_reason: z.literal("stop").nullish(),
-      message: z.object({
-        role: z.literal("assistant").optional(),
-        content: z.string(),
-        refusal: z.null().optional(),
-        tool_calls: z.array(z.never()).length(0).nullish(),
-        function_call: z.null().optional(),
-      }),
-    }),
-  ]),
-});
-
-const tokenCount = z.int().nonnegative().max(2_147_483_647).nullish();
-const measured = z.object({
-  usage: z
-    .object({
-      input_tokens: tokenCount,
-      output_tokens: tokenCount,
-      prompt_tokens: tokenCount,
-      completion_tokens: tokenCount,
-    })
-    .nullish(),
-});
-
-async function readTranscriptReply(response: Response, anthropic: boolean) {
+async function readTranscriptReply(response: Response, provider: string) {
   const reader = response.body?.getReader();
   try {
     if (!reader) throw new Error();
@@ -232,22 +207,7 @@ async function readTranscriptReply(response: Response, anthropic: boolean) {
       data += decoder.decode(part.value, { stream: true });
     }
     const json: unknown = JSON.parse(data + decoder.decode());
-    const { usage } = measured.parse(json);
-    // A truncated or tool-bearing response can still have measured usage.
-    // Account for it without returning that content to the recording device.
-    const text = anthropic
-      ? textBlocks
-          .safeParse(json)
-          .data?.content.map((part) => part.text)
-          .join("")
-      : textChoice.safeParse(json).data?.choices[0].message.content;
-    return {
-      text: text ?? "",
-      inputTokens:
-        (anthropic ? usage?.input_tokens : usage?.prompt_tokens) ?? null,
-      outputTokens:
-        (anthropic ? usage?.output_tokens : usage?.completion_tokens) ?? null,
-    };
+    return transcriptionReply(provider, json);
   } catch {
     throw new CommandError(
       "model_unavailable",
@@ -271,10 +231,11 @@ export async function complete(
 ) {
   const anthropic = provider === "anthropic";
   const budget = connectTest
-    ? 64
-    : anthropic || task === "transcription"
+    ? connectionTestTokens
+    : anthropic
       ? 2048
       : undefined;
+  const stream = task === "transcription" ? undefined : onText;
   const response = await request(
     c.baseUrl + (anthropic ? "/messages" : "/chat/completions"),
     {
@@ -284,12 +245,14 @@ export async function complete(
       body: JSON.stringify({
         model,
         messages: [{ role: "user", content: prompt }],
-        ...(budget &&
-          (provider === "openai"
-            ? { max_completion_tokens: budget }
-            : { max_tokens: budget })),
-        ...(onText ? { stream: true } : {}),
-        ...(onText && provider === "openai"
+        ...(task === "transcription" && !connectTest
+          ? transcriptionCompletionOptions(provider, model, c.baseUrl)
+          : budget &&
+            (provider === "openai"
+              ? { max_completion_tokens: budget }
+              : { max_tokens: budget })),
+        ...(stream ? { stream: true } : {}),
+        ...(stream && provider === "openai"
           ? { stream_options: { include_usage: true } }
           : {}),
       }),
@@ -297,9 +260,13 @@ export async function complete(
     connectTest ? c : undefined,
     task === "transcription" ? 90_000 : undefined,
   );
-  if (onText) return readModelStream(response, anthropic, onText);
-  if (task === "transcription") return readTranscriptReply(response, anthropic);
+  if (stream) return readModelStream(response, anthropic, stream);
+  if (task === "transcription") return readTranscriptReply(response, provider);
   const json: unknown = await response.json();
+  if (connectTest) {
+    const connected = reasoningConnectionCheck(provider, model, json);
+    if (connected) return connected;
+  }
   let text: string | undefined,
     inputTokens: number | undefined,
     outputTokens: number | undefined;

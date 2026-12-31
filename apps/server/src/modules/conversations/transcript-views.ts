@@ -210,7 +210,9 @@ export async function transcriptionViews(
     if (authorId === ctx.actor.memberId && personal && !writable.has(channelId))
       writable.set(channelId, await canWrite(ctx, channelId));
     const canManage =
-      authorId === ctx.actor.memberId && !!writable.get(channelId);
+      authorId === ctx.actor.memberId &&
+      !!writable.get(channelId) &&
+      !(post.status === "failed" && !post.modelScope);
     views.set(id, {
       rootId: post.rootId,
       source: post.source,
@@ -290,7 +292,7 @@ export async function failedTranscriptModels(
           ? row.alias
           : undefined
     )?.trim();
-    if (post && name)
+    if (post && name && row.scope)
       failures.set(row.id, {
         ...post,
         modelFailure: { scope: row.scope, name },
