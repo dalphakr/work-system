@@ -1258,3 +1258,218 @@ test("collapse identical normalized labels only for adjacent speech with another
     source.turns.map((t) => t.text),
   );
 });
+
+test("restore Korean heading spaces only for one contiguous sequence of complete spoken stems", async () => {
+  const value = "행사자료보관기간";
+  const source = raw(["s1", "행사 자료의 보관 기간을 확인해 봅시다."]);
+  let calls = 0;
+  const result = await composeTranscript(
+    source,
+    mock(() => {
+      calls++;
+      return { title: value, through: 0, topics: { B0: value } };
+    }),
+  );
+  assert.equal(calls, 1);
+  assert.equal(result.title, "행사 자료 보관 기간");
+  assert.equal(result.turns[0].topicTitle, result.title);
+  assert.equal(result.turns[0].text, source.turns[0].text);
+  for (const [name, ...lines] of [
+    [value, "행사 자료보관 기간과 행사자료 보관 기간을 확인합니다."],
+    [value, "행사 자료. 보관 기간은 별건입니다."],
+    [value, "행사 자료", "보관 기간"],
+    [value, "행사 자료의 임시 보관 기간을 확인합니다."],
+    [`${value}확정`, "행사 자료 보관 기간 확정 여부는 미정입니다."],
+    [`${value}10`, "행사 자료 보관 기간을 확인합니다."],
+    ["행사자료<보관>기간", "행사 자료 보관 기간을 확인합니다."],
+  ]) {
+    await assert.rejects(
+      composeTranscript(
+        raw(...lines.map((text) => ["s1", text])),
+        mock({ title: name, topics: [[0, name, lines.map((_, i) => i)]] }),
+      ),
+      /Invalid transcript/,
+    );
+  }
+});
+
+// One saved checkpoint map per window, using the production block boundaries.
+function windowPlans(plans) {
+  let cursor = 0;
+  return async (p) => {
+    const batch = input(p);
+    const [title, name, extra] = plans[cursor++];
+    const topics = Object.fromEntries(
+      [...p.matchAll(/^BLOCK (B\d+)\n(\d+) V/gmu)].map(([, key, id]) => [
+        key,
+        typeof name === "function" ? name(+id) : name,
+      ]),
+    );
+    return JSON.stringify({
+      title,
+      topics: { ...topics, ...extra },
+      through: batch.turns.at(-1)[0],
+    });
+  };
+}
+const repeatedRows = (text, n = 40) =>
+  Array.from({ length: n }, () => ["s1", text]);
+
+test("coalesce a recurring spoken subject across windows and cover distinct agendas in the root", async () => {
+  const source = raw(
+    ...repeatedRows("Orchard irrigation keeps the water pressure even."),
+    ...repeatedRows("Orchard irrigation valves regulate the water pressure."),
+    ...repeatedRows("The greenhouse lighting needs replacement bulbs."),
+    ...repeatedRows("Printer supplies are downstairs.", 2),
+  );
+  const ranges = [];
+  const result = await composeTranscript(
+    source,
+    windowPlans([
+      ["Orchard irrigation", "Irrigation"],
+      ["Orchard irrigation valves", "Irrigation valves"],
+      ["Greenhouse lighting", "Greenhouse lighting"],
+      ["Printer supplies", "Printer supplies"],
+    ]),
+    undefined,
+    (r) => ranges.push(r),
+  );
+  assert.equal(ranges.length, 4);
+  assert.deepEqual(
+    [0, 39, 40, 79, 80, 120].map((i) => result.turns[i].topic),
+    [0, 0, 0, 0, 1, 2],
+  );
+  assert.match(result.title, /Orchard irrigation.*Greenhouse lighting/u);
+  assert.equal(result.turns[0].topicTitle, result.turns[79].topicTitle);
+  assert.deepEqual(
+    result.turns.map((t) => t.text),
+    source.turns.map((t) => t.text),
+  );
+});
+
+test("a shared generic heading word cannot collapse sibling agendas or an explicit model split", async () => {
+  const source = raw(
+    ...repeatedRows("The travel budget covers flights."),
+    ...repeatedRows("The training budget covers books."),
+    ["s1", "The equipment budget covers laptops."],
+    ["s1", "The equipment budget covers laptop repairs."],
+  );
+  const result = await composeTranscript(
+    source,
+    windowPlans([
+      ["Travel budget", "Travel budget"],
+      ["Training budget", "Training budget"],
+      ["Equipment budget", "Equipment budget", { T81: "Laptop repairs" }],
+    ]),
+  );
+  assert.deepEqual(
+    [0, 40, 80, 81].map((i) => result.turns[i].topic),
+    [0, 1, 2, 3],
+  );
+  assert.equal(result.turns[81].topicTitle, "Laptop repairs");
+});
+
+test("Korean inflections support nested subjects while new business and prior-topic corrections stay separate", async () => {
+  const source = raw(
+    ...repeatedRows("외부 강사 교육에 필요한 장소를 검토합니다."),
+    ...repeatedRows("외부 강사 교육의 장소와 교육 일정을 확인합니다."),
+    ["s2", "다음은 사내 교육 일정과 예산입니다."],
+    ["s1", "안전 점검은 이번 주에 끝납니다."],
+    ["s2", "정정할게요. 사내 교육 일정은 아직 확정하지 않았습니다."],
+  );
+  const result = await composeTranscript(
+    source,
+    windowPlans([
+      ["외부 강사 교육", "교육"],
+      ["외부 강사 교육 일정", "교육 일정"],
+      [
+        "사내 교육 일정",
+        "사내 교육 일정",
+        { T81: "안전 점검", T82: "사내 교육 일정" },
+      ],
+    ]),
+  );
+  assert.deepEqual(
+    [0, 40, 80, 81, 82].map((i) => result.turns[i].topic),
+    [0, 0, 1, 2, 1],
+  );
+  assert.match(result.title, /외부 강사 교육/u);
+  assert.equal(result.turns[82].text, source.turns[82].text);
+  assert.equal(result.turns[82].body, undefined);
+});
+
+test("a weak-only subject yields to a model noun repeated in clear original turns", async () => {
+  const source = raw(
+    ["unknown", "An attic, an attic, an attic.", true],
+    ["s1", "Did anyone check the greenhouse?"],
+    ["s2", "I measured the greenhouse for blinds."],
+  );
+  const result = await composeTranscript(
+    source,
+    mock({
+      title: "Attic and Greenhouse Plan",
+      through: 2,
+      topics: { B0: "Attic" },
+    }),
+  );
+  assert.equal(result.title, "Greenhouse");
+  assert.ok(result.turns.every((t) => t.topicTitle === "Greenhouse"));
+  assert.equal(result.turns[0].text, source.turns[0].text);
+  assert.equal(result.turns[0].uncertain, true);
+  const single = await composeTranscript(
+    raw(
+      ["s1", "An attic.", true],
+      ["s2", "A greenhouse, greenhouse, greenhouse."],
+    ),
+    mock({ title: "Attic", through: 1, topics: { B0: "Attic" } }),
+  );
+  assert.equal(single.title, "Attic");
+  const anchored = await composeTranscript(
+    raw(
+      ["s1", "도서관 회의실입니다.", true],
+      ["s2", "공원 입구에서 만나요."],
+      ["s1", "공원 근처에 있어요."],
+    ),
+    mock({ title: "도서관", through: 2, topics: { B0: "도서관" } }),
+  );
+  assert.equal(anchored.title, "공원");
+  assert.ok(anchored.turns.every((t) => t.topicTitle === "공원"));
+});
+
+test("a missing map brace is repairable only before the two empty terminal patch arrays", async () => {
+  const source = raw(
+    ["s1", "I will book the shuttle."],
+    ["s2", "What about lunch orders?"],
+  );
+  const start = '{"title":"Shuttle and lunch","through":1,"topics":{';
+  const map = '"B0":"Shuttle","B1":"Lunch orders"';
+  const suffix = ',"edits":[],"speakers":[]}';
+  const good = start + map + suffix;
+  let calls = 0;
+  const result = await composeTranscript(source, async () => {
+    calls++;
+    return good;
+  });
+  assert.equal(calls, 1);
+  assert.deepEqual(
+    result.turns.map((t) => t.topic),
+    [0, 1],
+  );
+  for (const bad of [
+    `${start}"B0":"Shuttle"${suffix}`,
+    `${start + map},"B0":"Lunch"${suffix}`,
+    `${start + map},"B\\u0031":"Lunch"${suffix}`,
+    good.replace('"through":1', '"through":0'),
+    good.replace('"topics":', '"edits":[],"topics":'),
+    good.replace('"edits":[]', '"edits":[[0,"book","cancel"]]'),
+    good.replace('"speakers":[]', '"speakers":[[0,1,1]]'),
+    good.replace('"B1":"Lunch orders"', '"B1":"<hidden>"'),
+    good.replace('"topics":', '"tool_calls":[],"topics":'),
+    `${good} {}`,
+    `${good} extra`,
+  ])
+    await assert.rejects(
+      composeTranscript(source, async () => bad),
+      /Invalid transcript/,
+    );
+});

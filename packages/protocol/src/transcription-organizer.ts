@@ -170,6 +170,40 @@ function representative(group: Subject) {
   return best;
 }
 
+// Recover missing spaces only when a whole heading matches exactly one
+// sequence of spoken stems. Never bridge punctuation or separate turns.
+function koreanSpacing(value: string, speech: string) {
+  if (!/^\p{Script=Hangul}{4,}$/u.test(value)) return;
+  const matches = new Set<string>();
+  for (const phrase of speech.split(/[^\p{L}\p{N} \t]+/u)) {
+    const parts = tokens(phrase).map(stem);
+    for (const [i, first] of parts.entries()) {
+      if (!value.startsWith(first)) continue;
+      let rest = value;
+      for (let j = i; j < parts.length; j++) {
+        const w = parts[j];
+        if (
+          !w ||
+          w.length < 2 ||
+          !rest.startsWith(w) ||
+          protectedWord.test(w) ||
+          claim.test(w) ||
+          omit.has(w)
+        )
+          break;
+        rest = rest.slice(w.length);
+        if (!rest) {
+          if (i === j) return;
+          matches.add(parts.slice(i, j + 1).join(" "));
+          if (matches.size > 1) return;
+          break;
+        }
+      }
+    }
+  }
+  return matches.values().next().value;
+}
+
 function label(
   value: unknown,
   speech: string,
@@ -223,6 +257,8 @@ function label(
   // A model paraphrase may have no literal matches. Only use the supplied
   // group's extract or previously grounded model titles after validation.
   if (!keep.length) {
+    const spaced = koreanSpacing(value.trim(), speech);
+    if (spaced && spaced.length <= limit) return spaced;
     if (
       backchannel(speech) &&
       words.length &&
@@ -591,6 +627,28 @@ function readPlan(document: string): unknown {
   try {
     return JSON.parse(document);
   } catch {
+    // Some models close only the outer map. Restore exactly one brace at
+    // the boundary with the two empty optional lists, then validate every
+    // key and every block as usual. Never guess the end of a nonempty edit.
+    const empty =
+      /,\s*"edits"\s*:\s*\[\s*\]\s*,\s*"speakers"\s*:\s*\[\s*\]\s*\}$/u.exec(
+        document,
+      );
+    if (empty) {
+      const fixed = `${document.slice(0, empty.index)}}${empty[0]}`;
+      const parsed: unknown = JSON.parse(fixed);
+      uniqueKeys(fixed);
+      check(
+        record(parsed) &&
+          integer(parsed.through) &&
+          record(parsed.topics) &&
+          Array.isArray(parsed.edits) &&
+          !parsed.edits.length &&
+          Array.isArray(parsed.speakers) &&
+          !parsed.speakers.length,
+      );
+      return parsed;
+    }
     const patch = [
       ...document.matchAll(/,\s*"(edits|speakers)"\s*:\s*(?=\[)/gu),
     ].at(-1);
@@ -763,7 +821,7 @@ function unpack(
         headingWords(title).some((w) => group.words.has(w)));
     const name = label(
       group.name,
-      group.lines.join(" "),
+      group.lines.join("\n"),
       80,
       canExtract ? () => representative(group) : undefined,
     );
@@ -796,7 +854,7 @@ function unpack(
     priorTitle,
     ...batch.context.map((t) => t[1][3]),
     ...rows.values(),
-  ].join(" ");
+  ].join("\n");
   // Only a complete, validated model partition can supply a missing title.
   // Keep whole labels in speech order even when the model listed them out of order.
   const labels: string[] = [];
@@ -1065,7 +1123,11 @@ async function request(
 // stable throughout all requests.
 function combineHeadings(turns: Reply[]) {
   const evidence = new Map<number, Set<string>>();
-  const key = (t: Reply) => t.topicTitle?.normalize("NFKC").toLowerCase();
+  const key = (t: Reply) =>
+    t.topicTitle
+      ?.normalize("NFKC")
+      .toLowerCase()
+      .replace(/\b[a-z]{3,}s\b/gu, stem);
   for (const [i, t] of turns.entries()) {
     const prev = turns[i - 1];
     if (prev && prev.topic !== t.topic && key(t) === key(prev)) {
@@ -1117,6 +1179,402 @@ function combineHeadings(turns: Reply[]) {
   }
 }
 
+// Topic IDs and prompts are frozen until every model response has passed.
+// A mandatory B marker can split one discussion. An extra T marker is an
+// intentional boundary, even for a short aside.
+type WindowPlan = { start: number; title: string; blocks: Set<number> };
+type Discussion = {
+  id: number;
+  start: number;
+  window: WindowPlan;
+  title: string;
+  keys: Set<string>;
+  words: Map<string, number>;
+  intro: string;
+};
+
+const conversational = new Set(
+  (
+    "know probably whole stuff thing cause maybe point little kind gonna wanna seem always though way obviously " +
+    "somebody anyone everyone everybody quite anyway example using use make guess thought together alright talking " +
+    "exactly another look perhaps looked said tell part feel sorry around coming later whatever such getting rather " +
+    "saying trying worried everything every easy better first last end start same looking single individual nobody " +
+    "different new one two three four simply thank thanks down see not too lot work put come moment don isn didn " +
+    "couldn doesn won 말씀 생각 그러니까 그리고 그런데 맞아요 얘기 저희가 있습니다 같은 같습니다 합니다"
+  ).split(" "),
+);
+
+function agendaWords(text: string) {
+  const words = new Set<string>();
+  const normalized = text.replace(/\b(?:[a-z]_){2,}[a-z]?\b/giu, (v) =>
+    v.replaceAll("_", ""),
+  );
+  for (const w of terms(normalized)) {
+    if (
+      conversational.has(w) ||
+      joiners.has(w) ||
+      (descriptors.has(w) && w !== "meeting") ||
+      /^[a-z]{1,2}$|\p{N}/u.test(w)
+    )
+      continue;
+    words.add(w.replace(/^([a-z]{4,})(?:ing|ed)$/u, "$1"));
+  }
+  return words;
+}
+
+function shared(
+  words: Iterable<string>,
+  other: { has: (w: string) => boolean },
+) {
+  return [...words].filter((w) => other.has(w));
+}
+const subjectChange =
+  /^(?:moving on\b|next (?:up|issue|item|topic)\b|separate(?:ly| question| topic)\b|unrelated\b|new topic\b|correction\b|changing (?:the )?subject\b|다음(?:은|으로| 안건)|별개|별건|정정|새로운 (?:안건|주제)|다른 (?:얘기|이야기)|화제를)/iu;
+const continuation =
+  /^(?:that|it's|it|this|there's|there|like|for example|also|those|these|which|mm|uh|oh|ah|그럼|그러면|네|음|그건|이건|그래서)(?:\s|[,.])/iu;
+function continuesDiscussion(
+  blocks: Discussion[],
+  i: number,
+  group: Discussion[],
+) {
+  const a = blocks[i - 1],
+    b = blocks[i];
+  if (
+    !a ||
+    !b?.window.blocks.has(b.start) ||
+    shift(b.intro) ||
+    subjectChange.test(b.intro)
+  )
+    return false;
+  const parent = agendaWords(b.window.title);
+  const adjacent = shared(a.words.keys(), b.words);
+  const backed = adjacent.filter(
+    (w) => a.keys.has(w) || b.keys.has(w) || parent.has(w),
+  );
+  const common = shared(a.keys, b.keys);
+  const direct = backed.some((w) => b.keys.has(w));
+  const link =
+    followOn.test(b.intro) ||
+    answer.test(b.intro) ||
+    continuation.test(b.intro);
+  const repeated = [...b.keys].some((w) => (b.words.get(w) ?? 0) > 1);
+  const nextQuestion =
+    question.test(b.intro) &&
+    !backchannel(b.intro.split(/[,，]/u).at(-1) ?? "");
+  if (
+    common.length &&
+    common.length < b.keys.size &&
+    /\b(?:vs|versus)\b|비교|대비/iu.test(b.title)
+  )
+    return false;
+
+  // A narrower version of a heading can elaborate the previous subject.
+  // Sibling topics sharing only a generic noun need independent evidence.
+  if (
+    common.length &&
+    backed.length &&
+    common.length === Math.min(a.keys.size, b.keys.size) &&
+    a.keys.size !== b.keys.size
+  )
+    return true;
+  if (
+    common.length === 1 &&
+    a.keys.size > 1 &&
+    b.keys.size > 1 &&
+    adjacent.length < 3 &&
+    !backed.some((w) => !common.includes(w) && (a.keys.has(w) || b.keys.has(w)))
+  )
+    return false;
+  if (common.length && !adjacent.some((w) => !common.includes(w))) return false;
+  if (a.window !== b.window)
+    return (
+      backed.length >= 2 ||
+      (backed.length > 0 && adjacent.length >= 3) ||
+      (direct && adjacent.some((w) => (b.words.get(w) ?? 0) > 1))
+    );
+
+  const after = blocks[i + 1];
+  // Prefer a newly introduced subject sustained in the following block to
+  // a reference back to the preceding one in its opening sentence.
+  if (!common.length && after) {
+    const forward = shared(b.keys, after.words).filter((w) => !a.words.has(w));
+    for (const w of forward) {
+      if (backed.length < 2 && after.keys.has(w)) return false;
+      if (link) continue;
+      if (
+        !direct &&
+        (repeated || !backed.length || (after.words.get(w) ?? 0) > 1)
+      )
+        return false;
+      if ((b.words.get(w) ?? 0) > 1 && b.keys.size > 1 && !parent.has(w))
+        return false;
+    }
+  }
+  // A recurring parent subject can span an incidental exchange in this
+  // window. An independent new subject requires stronger evidence.
+  const active = group.slice(-b.window.blocks.size);
+  const continuing = [...parent].filter((w) =>
+    active.some((t) => t.window === b.window && t.words.has(w)),
+  );
+  // A follow-up after an aside can refer directly to a multi-word subject
+  // even when the immediately preceding reply did not mention it.
+  if (nextQuestion && !backed.length)
+    return shared(continuing, b.words).length >= 2;
+  if (
+    continuing.some((w) => b.words.has(w)) &&
+    (link ||
+      direct ||
+      (!repeated && b.words.size <= 5) ||
+      continuing.length > 1)
+  )
+    return true;
+  if (!direct && !link && repeated) return false;
+  const bridge =
+    after &&
+    after.window === b.window &&
+    (continuing.some((w) => after.words.has(w)) ||
+      shared(a.words.keys(), after.words).some(
+        (w) => a.keys.has(w) || after.keys.has(w),
+      ));
+  return (
+    backed.length > 0 ||
+    adjacent.length >= 2 ||
+    (adjacent.length > 0 && link) ||
+    (!!bridge && (link || (!repeated && b.words.size <= 5))) ||
+    (link &&
+      !nextQuestion &&
+      !repeated &&
+      (b.keys.size < 2 || b.words.size <= 4) &&
+      b.words.size <= 10) ||
+    (!b.keys.size &&
+      !b.words.size &&
+      !nextQuestion &&
+      !/\p{N}|\b[A-Z]{2,}\b/u.test(b.intro))
+  );
+}
+
+function groundedSubject(
+  title: string,
+  words: { has: (w: string) => boolean },
+) {
+  if (
+    title.includes(",") ||
+    digits(title).length ||
+    tokens(title).some((w) => claim.test(w))
+  )
+    return;
+  const keys = agendaWords(title);
+  if (keys.size && shared(keys, words).length === keys.size) return keys;
+}
+
+// Choose a complete validated heading supported inside the merged section.
+// Reward coverage across blocks and cap the impact of repeated speech.
+function discussionTitle(group: Discussion[]) {
+  const first = group[0];
+  check(first);
+
+  const counts = new Map<string, number>(),
+    coverage = new Map<string, number>();
+  const titles = new Set<string>();
+  const parents = new Map<string, number>();
+  for (const b of group) {
+    titles.add(b.title);
+    parents.set(b.window.title, (parents.get(b.window.title) ?? 0) + 1);
+    for (const [w, n] of b.words) {
+      counts.set(w, (counts.get(w) ?? 0) + n);
+      coverage.set(w, 1 + (coverage.get(w) ?? 0));
+    }
+  }
+  let name = first.title,
+    best = 0;
+  for (const title of [...titles, ...parents.keys()]) {
+    const keys = groundedSubject(title, counts);
+    if (!keys || title.length > 80) continue;
+    if (
+      group.length === 1 &&
+      (keys.size <= first.keys.size ||
+        shared(first.keys, keys).length < first.keys.size)
+    )
+      continue;
+    const covered = Math.max(...[...keys].map((w) => coverage.get(w) ?? 0));
+    const repeated = Math.max(
+      ...[...keys].map((w) => Math.min(4, counts.get(w) ?? 0)),
+    );
+    const score =
+      covered +
+      Math.min(keys.size, 2) +
+      repeated +
+      (2 * (parents.get(title) ?? 0)) / group.length +
+      (tokens(title).length <= 4 ? 1 : 0);
+    if (score > best) {
+      best = score;
+      name = title;
+    }
+  }
+  // A one-word heading can hide the second side of a comparison. Retain
+  // both original phrases only if each has independent recurring support.
+  if (group.length > 1 && tokens(name).length === 1 && !parents.has(name)) {
+    const main = groundedSubject(name, counts);
+    if (main && [...main].some((w) => (counts.get(w) ?? 0) > 1)) {
+      for (const title of titles) {
+        const keys = groundedSubject(title, counts);
+        if (
+          !keys ||
+          shared(keys, main).length ||
+          tokens(title).length > 3 ||
+          ![...keys].some((w) => (counts.get(w) ?? 0) > 1)
+        )
+          continue;
+        const pair = [...titles]
+          .filter((t) => t === name || t === title)
+          .join(", ");
+        if (pair.length <= 48) return pair;
+      }
+    }
+  }
+  return name;
+}
+
+// Use the breadth of each model title across the whole meeting, not how
+// often a term is repeated in one window. Select distinct complete phrases
+// and present them in speaking order.
+function meetingTitle(regions: Map<WindowPlan, Set<string>>) {
+  const support = new Map<string, number>();
+  for (const group of regions.values())
+    for (const w of group) support.set(w, 1 + (support.get(w) ?? 0));
+  const candidates = [...regions].flatMap(([w, words]) => {
+    const keys = groundedSubject(w.title, words);
+    if (!keys) return [];
+    const hits = [...keys].map((w) => support.get(w) ?? 0);
+    const score =
+      hits.reduce((s, n) => s + Math.sqrt(n), 0) / keys.size ** 0.75;
+    return [{ start: w.start, title: w.title, keys, score }];
+  });
+  const used = new Set<string>();
+  const labels: { start: number; title: string }[] = [];
+  for (const c of candidates.sort((a, b) => b.score - a.score)) {
+    if (
+      shared(c.keys, used).length ||
+      [...labels, c].map((x) => x.title).join(", ").length > 108
+    )
+      continue;
+    labels.push(c);
+    for (const k of c.keys) used.add(k);
+    if (labels.length === 3) break;
+  }
+  return labels
+    .sort((a, b) => a.start - b.start)
+    .map((x) => x.title)
+    .join(", ");
+}
+
+function agenda(turns: Reply[], windows: WindowPlan[]) {
+  const blocks: Discussion[] = [];
+  let pos = 0;
+  const seen = new Set<number>(),
+    returns = new Set<number>();
+  const regions = new Map<WindowPlan, Set<string>>();
+  for (const [i, t] of turns.entries()) {
+    if (windows[pos + 1]?.start === i) pos++;
+    const current = windows[pos];
+    check(current && t.topicTitle);
+    let b = blocks.at(-1);
+    if (!b || b.id !== t.topic) {
+      if (seen.has(t.topic)) returns.add(t.topic);
+      seen.add(t.topic);
+      b = {
+        id: t.topic,
+        start: i,
+        window: current,
+        title: t.topicTitle,
+        keys: agendaWords(t.topicTitle),
+        words: new Map(),
+        intro: t.text.trim(),
+      };
+      blocks.push(b);
+    }
+    const region = regions.get(current) ?? new Set<string>();
+    if (!t.uncertain)
+      for (const w of agendaWords(t.text)) {
+        region.add(w);
+        b.words.set(w, 1 + (b.words.get(w) ?? 0));
+      }
+    regions.set(current, region);
+  }
+  // Never split a model-assigned topic or fold a return into the intervening one.
+  const sections: Discussion[][] = [];
+  for (const [i, b] of blocks.entries()) {
+    const a = blocks[i - 1];
+    const prior = sections.at(-1);
+    if (
+      prior &&
+      a &&
+      !returns.has(a.id) &&
+      !returns.has(b.id) &&
+      continuesDiscussion(blocks, i, prior)
+    )
+      prior.push(b);
+    else sections.push([b]);
+  }
+  const map = new Map<number, Assignment>();
+  let next = 0;
+  for (const group of sections) {
+    const first = group[0];
+    if (!first || map.has(first.id)) continue;
+    const assignment = {
+      topic: next++,
+      topicTitle: returns.has(first.id) ? first.title : discussionTitle(group),
+    };
+    for (const b of group) map.set(b.id, assignment);
+  }
+  for (const t of turns) {
+    const a = map.get(t.topic);
+    check(a);
+    t.topic = a.topic;
+    t.topicTitle = a.topicTitle;
+  }
+  return meetingTitle(regions);
+}
+
+// Count distinct clear source turns, never proposed edits or repetitions
+// inside one uncertain utterance. Prefer a phrase the model itself selected.
+function reliableHeading(title: string, rows: Reply[], parent = "") {
+  if (!rows.some((r) => r.uncertain)) return title;
+  const weak = new Set<string>();
+  const clear = new Map<string, number>();
+  for (const row of rows) {
+    for (const w of headingWords(row.text)) {
+      if (row.uncertain) weak.add(w);
+      else clear.set(w, 1 + (clear.get(w) ?? 0));
+    }
+  }
+  const words = headingWords(title);
+  if (!words.some((w) => weak.has(w) && !clear.has(w))) return title;
+  const recurring = (w: string) =>
+    (clear.get(w) ?? 0) >= 2 && !conversational.has(w) && !claim.test(w);
+  for (const candidate of [title, parent]) {
+    const phrase = candidate
+      .split(/\s+/u)
+      .filter((w) => /^\p{L}{2,}$/u.test(w) && recurring(stem(w.toLowerCase())))
+      .join(" ");
+    if (phrase && phrase.length <= 80 && candidate.includes(phrase))
+      return phrase;
+  }
+  if (words.some((w) => clear.has(w))) return title;
+  const hits = [...clear.keys()].filter(recurring);
+  if (hits.length === 1) {
+    for (const row of rows) {
+      if (row.uncertain) continue;
+      for (const token of row.text.split(/\s+/u)) {
+        const word = token.replace(/[.,?!。！？]+$/u, "");
+        if (/^\p{L}{2,40}$/u.test(word) && stem(word.toLowerCase()) === hits[0])
+          return word;
+      }
+    }
+  }
+  return title;
+}
+
 export async function composeTranscript(
   raw: { turns: readonly SourceTurn[] },
   invoke: (prompt: string) => Promise<string>,
@@ -1134,6 +1592,7 @@ export async function composeTranscript(
   const replies: Reply[] = [];
   const history: Topic[] = [];
   let title = "";
+  const windows: WindowPlan[] = [];
   while (replies.length < turns.length) {
     signal?.throwIfAborted();
     const start = replies.length;
@@ -1155,6 +1614,7 @@ export async function composeTranscript(
     }
     check(plan);
     title = plan.title;
+    windows.push({ start, title, blocks: new Set(checkpoints(batch)) });
     for (const [id] of batch.turns) {
       const original = turns[id],
         group = plan.assignments.get(id);
@@ -1186,6 +1646,25 @@ export async function composeTranscript(
     onAccepted?.({ start, endExclusive: replies.length });
     signal?.throwIfAborted();
   }
+  if (windows.length > 1)
+    title = agenda(replies, windows) || windows[0]?.title || title;
   combineHeadings(replies);
+  if (replies.some((t) => t.uncertain)) {
+    const groups = new Map<number, Reply[]>();
+    for (const t of replies) {
+      const group = groups.get(t.topic) ?? [];
+      group.push(t);
+      groups.set(t.topic, group);
+    }
+    // A short independent topic may have only one weak turn. Other
+    // subjects cannot displace it from a multi-topic conversation title.
+    if (groups.size === 1) title = reliableHeading(title, replies);
+    for (const group of groups.values()) {
+      const name = group[0]?.topicTitle;
+      if (!name) continue;
+      const grounded = reliableHeading(name, group, title);
+      for (const t of group) t.topicTitle = grounded;
+    }
+  }
   return { title, turns: replies };
 }
