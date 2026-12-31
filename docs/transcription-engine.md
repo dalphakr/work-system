@@ -21,7 +21,7 @@ In the post menu, choose **View original transcript** to see the words in record
 
 ## Choose where to process text
 
-The workspace provides the default language model. A Mac with an enabled personal text model can use that connection instead. When requesting a recording from a phone or tablet, confirm the model on the Mac. For a private post, the workspace model can process the text only with permission for that recording. The phone can restrict who sees a paired thread. It cannot grant the Mac permission to send private text to the workspace model.
+Open **Model and privacy** below the recording controls to see which model receives the text. The workspace provides the default. A Mac with an enabled personal text model can use that connection. If a workspace fallback is available, the details explain that another workspace model may receive the text. When requesting a recording from a phone or tablet, confirm the model on the Mac. For a private post, the workspace model can process the text only with permission for that recording. The phone can restrict who sees a paired thread. It cannot grant the Mac permission to send private text to the workspace model.
 
 The selected provider receives recognized words, temporary speaker numbers, uncertainty markers and short relevant excerpts. Words can include names and confidential details spoken aloud. The processing request has no tools, workspace search or access to other conversations. The Mac keeps personal credentials local. The server records usage for the selected model and stores the original text and resulting posts under the thread’s visibility rules.
 
@@ -72,17 +72,21 @@ The organizer keeps speech in chronological order and joins short continuations.
 
 ## Organizing replies
 
-The [organizer](../packages/protocol/src/transcription-organizer.ts) sends bounded groups of consecutive turns. Repeated terms, topic changes and likely recognition errors provide hints. The model returns headings, grouping decisions, targeted text corrections and speaker changes. It can resume an earlier topic and propose a different speaker based on the conversation. The client checks coverage, source spans and evidence, then applies the changes to the original turns. A proposed speaker cannot sign in, gain permissions or be linked to a member by the model. A person's explicit correction takes precedence.
+The [organizer](../packages/protocol/src/transcription-organizer.ts) sends bounded groups of consecutive turns. Repeated terms, topic changes and likely recognition errors provide hints. The model returns headings, grouping decisions, targeted text corrections and speaker changes. For example, a term split into several similar-sounding words can be repaired when the same dialogue gives a clear spelling. The recording keeps the recognized words and the initial voice assignment. It can resume an earlier topic and propose a different speaker based on the conversation. The client checks coverage, source spans and evidence, then applies the changes to the original turns. A proposed speaker cannot sign in, gain permissions or be linked to a member by the model. A person's explicit correction takes precedence.
 
-Live captions do not spend language-model tokens. Each batch covers up to 40 turns, with a separate byte limit for long turns. Instead of rewriting the whole conversation, the model supplies topic labels and changes. An invalid plan can trigger one retry for that batch. Each new batch receives selected evidence from earlier turns. The original transcript stays available in chronological order, including initial proposals that were later withdrawn. The model can still miss a correction or assign an answer to the wrong person. Check the original when an amount, deadline, condition or speaker attribution matters.
+Live captions do not spend language-model tokens. Each batch covers up to 40 turns, with a separate byte limit for long turns. The response lists topic labels and changes. Unchanged lines are copied locally. The client checks the proposed groups together across a long conversation to combine related fragments and select a title without sending the transcript for a second full pass. An invalid plan can trigger one retry for that batch. Each new batch receives selected evidence from earlier turns. The original transcript stays available in chronological order, including initial proposals that were later withdrawn. The model can still miss a correction or assign an answer to the wrong person. Check the original when an amount, deadline, condition or speaker attribution matters.
 
-Workspace processing checks access immediately before dispatch and verifies the final result against the active recording’s encrypted model responses. The server can replay the same batch without a second provider call during the same attempt. A personal call requires a recording-specific grant and an idempotent usage receipt. A lost delivery acknowledgment can reuse a completed result. Restarting a failed attempt can use more tokens.
+Workspace processing checks access immediately before dispatch and verifies the final result against the active recording’s encrypted model responses. A personal call requires a recording-specific grant and an idempotent usage receipt. If a device sees another publisher working on the same recording, it waits for the result. A lost delivery acknowledgment can reuse a completed result.
+
+When a later batch fails, **Try again** can reuse earlier responses for the same recording and model after verifying access and matching the exact requests. The server keeps encrypted workspace responses for up to 24 hours and removes them on completion. Personal responses stay in the recording device’s memory until completion, dismissal or expiry. Restarting the client can lose this personal cache. An unconfirmed batch, an expired response or a different request may incur another model call.
+
+To compare processing costs, open the model’s usage history and look for **Transcription**. Multiply each reported input and output token count by the provider’s corresponding rate. Missing counts mean the provider did not report them. Access to a shared model’s usage history does not grant access to a private conversation. People without access see **Private** in place of the thread link.
 
 Run the focused tests from the repository root using the workspace Node version.
 
 ```sh
 node --test packages/protocol/test/speech-engine.test.mjs
-node --test packages/protocol/test/transcription-{client,organizer}.test.mjs
+node --test packages/protocol/test/transcription-{client,organizer,phrases}.test.mjs
 pnpm --filter @work-system/mobile exec tsc --noEmit
 ```
 
