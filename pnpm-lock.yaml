@@ -307,8 +307,8 @@ catalogs:
       specifier: ^8.4.0
       version: 8.4.0
     ws:
-      specifier: ^8.23.0
-      version: 8.23.0
+      specifier: ^8.23.4
+      version: 8.23.4
     zod:
       specifier: ^4.6.7
       version: 4.6.7
@@ -317,7 +317,7 @@ overrides:
   monaco-editor@0.58.0>dompurify: 3.5.2
   micromark-extension-math@3.1.0>katex: 0.18.2
   '@esbuild-kit/core-utils@3.3.2>esbuild': 0.25.12
-  '@joshwooding/vite-plugin-react-docgen-typescript@0.7.0>glob': 14.0.9
+  '@joshwooding/vite-plugin-react-docgen-typescript@0.7.0>glob': 15.0.20
 
 patchedDependencies:
   '@earendil-works/pi-ai@0.74.2': 9d7695d8b761620ae3c598995eb81a76d7b8223c2f0bcfd2cd69958b7e785a0c
@@ -346,7 +346,7 @@ importers:
         version: 7.0.2
       ws:
         specifier: 'catalog:'
-        version: 8.23.0
+        version: 8.23.4
 
   apps/desktop:
     devDependencies:
@@ -394,7 +394,7 @@ importers:
         version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
       ws:
         specifier: 'catalog:'
-        version: 8.23.0
+        version: 8.23.4
 
   apps/ipad:
     devDependencies:
@@ -418,10 +418,10 @@ importers:
     dependencies:
       '@earendil-works/pi-agent-core':
         specifier: 0.74.2
-        version: 0.74.2(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.0)(zod@4.6.7)
+        version: 0.74.2(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.4)(zod@4.6.7)
       '@earendil-works/pi-ai':
         specifier: 0.74.2
-        version: 0.74.2(patch_hash=9d7695d8b761620ae3c598995eb81a76d7b8223c2f0bcfd2cd69958b7e785a0c)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.0)(zod@4.6.7)
+        version: 0.74.2(patch_hash=9d7695d8b761620ae3c598995eb81a76d7b8223c2f0bcfd2cd69958b7e785a0c)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.4)(zod@4.6.7)
       '@modelcontextprotocol/sdk':
         specifier: 'catalog:'
         version: 1.32.2(zod@4.6.7)
@@ -621,7 +621,7 @@ importers:
         version: 11.0.5
       ws:
         specifier: 'catalog:'
-        version: 8.23.0
+        version: 8.23.4
       yaml:
         specifier: 2.9.1
         version: 2.9.1
@@ -1015,6 +1015,12 @@ importers:
 
   packages/protocol:
     dependencies:
+      '@fugood/node-whisper-wasm':
+        specifier: 1.2.0-rc.4
+        version: 1.2.0-rc.4
+      onnxruntime-web:
+        specifier: 1.31.1
+        version: 1.31.1
       zod:
         specifier: 'catalog:'
         version: 4.6.7
@@ -2167,6 +2173,9 @@ packages:
 
   '@fontsource-variable/geist@5.3.0':
     resolution: {integrity: sha512-j0m+vLQuG5XAYoHtGCVu0spvlGreR3EzpECUVzkFmI1mTVnAO38l/NEPDCFgZ177JxzYJCLSmTQibIiYPilGrA==}
+
+  '@fugood/node-whisper-wasm@1.2.0-rc.4':
+    resolution: {integrity: sha512-aBmHzDjW5ny2kC2xKZPVWsQi/yElXNZkB2BcG6WYurC76KwuZ2hVIkItFkzZ8Ky2DqzD+hOzB5I0k6Gwtp9q7w==}
 
   '@google/genai@1.52.0':
     resolution: {integrity: sha512-gwSvbpiN/17O9TbsqSsE/OzZcpv5Fo4RQjdngGgogtuB9RsyJ8ZHhX5KjHj1bp5N9snN2eK8LDGXSaWW2hof8Q==}
@@ -4742,6 +4751,9 @@ packages:
     resolution: {integrity: sha512-1yD6RmLI1XBfxugvORwlck6f75tYL+iR0jqwsOrOxMZyGYqUuDhJ0l4AXdO1iX/FTs9cBAMEk1gWSEx1kSbylg==}
     engines: {node: '>=6'}
 
+  flatbuffers@25.9.23:
+    resolution: {integrity: sha512-MI1qs7Lo4Syw0EOzUl0xjs2lsoeqFku44KpngfIduHBYvzm8h2+7K8YMQh1JtVVVrUvhLpNwqVi4DERegUJhPQ==}
+
   format@0.2.2:
     resolution: {integrity: sha512-wzsgA6WOq+09wrU1tsJ09udeR/YZRaeArL9e1wPbFg3GG2yDnC2ldKpxs4xunpFF9DgqCqOIra3bc1HWrJ37Ww==}
     engines: {node: '>=0.4.x'}
@@ -4823,9 +4835,9 @@ packages:
     resolution: {integrity: sha512-AOIgSQCepiJYwP3ARnGx+5VnTu2HBYdzbGP45eLw1vr3zB3vZLeyed1sC9hnbcOc9/SrMyM5RPQrkGz4aS9Zow==}
     engines: {node: '>= 6'}
 
-  glob@14.0.9:
-    resolution: {integrity: sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==}
-    engines: {node: 18 || 20 || >=22}
+  glob@15.0.20:
+    resolution: {integrity: sha512-zbhDoU5polLwHCs+HMtGxj9JmcOtIu/hZu1nJ2l5HPpG/63m5/RN+hxbbrkQ482YYTgcOLiU0XL8tTuHACVrzQ==}
+    engines: {node: 20 || >=22}
 
   google-auth-library@10.9.1:
     resolution: {integrity: sha512-i1ydyHrqcIxXkWh/uBmVkzCvIuq5yiK2ATndIe5XxKholrG/MTYP9xGYka4sQhrbIAgGjL2B6NOE7rFaiF3fXw==}
@@ -4841,6 +4853,9 @@ packages:
 
   graceful-fs@4.2.12:
     resolution: {integrity: sha512-iuyGF2E4oafQfPsRrG2wtY2ILupMhvtdrhzrxB+0VcjsPpSPttpfYdjnGFGsTi5MaJFjI1jOKHPQ6UTbTj9TAw==}
+
+  guid-typescript@1.0.9:
+    resolution: {integrity: sha512-Y8T4vYhEfwJOTbouREvG+3XDsjr8E3kIr7uf+JZ0BYloFsttiHU0WfvANVsR7TxNUJa/WpCnw/Ino/p+DeBhBQ==}
 
   has-symbols@1.1.0:
     resolution: {integrity: sha512-1cDNdwJ2Jaohmb3sg4OmKaMBwuC48sYni5HUw2DvsC8LjGTLK9h+eb1X6RyuOHe4hT0ULCW68iomhjUoKUqlPQ==}
@@ -5524,15 +5539,15 @@ packages:
     resolution: {integrity: sha512-7jF/p7FDA/FuNluiP75H1ZBHTpJLQNAVOv4GLorK2Dua+jONERuMawbEJ3Za5UHmK4RxIe4Nth/44zpMQDD+uw==}
     engines: {node: 20 || >=22}
 
+  minimatch@11.0.31:
+    resolution: {integrity: sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==}
+    engines: {node: 20 || >=22}
+
   minimist@1.2.8:
     resolution: {integrity: sha512-2yyAR8qBkN3YuheJanUpWC5U3bb5osDywNB8RzDVlDwDHbocAJveqqj1u8+SVD7jkWT4yvsHCpWqqWqAxb0zCA==}
 
   minimisted@2.0.1:
     resolution: {integrity: sha512-1oPjfuLQa2caorJUM8HV8lGgWCc0qqAO1MNv/k05G4qslmsndV/5WdNZrqCiyqiz3wohia2Ij2B7w2Dr7/IyrA==}
-
-  minipass@7.1.3:
-    resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
-    engines: {node: '>=16 || 14 >=14.17'}
 
   monaco-editor@0.58.0:
     resolution: {integrity: sha512-Lj5hlfT4zdM5GSG9VxTHslWnwibGBvO6d9Mq/+9zmb1CkTZnib4+uAZUKl1zg+tMHRgY2OGax6hHKZNBtldR1g==}
@@ -5616,6 +5631,12 @@ packages:
 
   oniguruma-to-es@4.3.6:
     resolution: {integrity: sha512-csuQ9x3Yr0cEIs/Zgx/OEt9iBw9vqIunAPQkx19R/fiMq2oGVTgcMqO/V3Ybqefr1TBvosI6jU539ksaBULJyA==}
+
+  onnxruntime-common@1.31.1:
+    resolution: {integrity: sha512-F+nnYNiQtmNJ95V6R/isBJqiVpdANCrsMEg1OaF+Bkbl3GAtzWLR7Ng17Ld0QtYtYJyotOHPJzOQn1Y6PLZjpg==}
+
+  onnxruntime-web@1.31.1:
+    resolution: {integrity: sha512-5GeH+bWQ+HxM10z7erGlsWqryrwMbSvm/1tkIsKTT48g0fI19VXVVC435t4t7VsPdSQeS7NmuZPXrQ73k82URw==}
 
   open@10.2.0:
     resolution: {integrity: sha512-YgBpdJHPyQ2UE5x+hlSXcnejzAvD0b22U2OuAP+8OnlJT+PjWPxtgmGqKKc+RgTM63U9gN0YzrYc71R2WT/hTA==}
@@ -5709,9 +5730,9 @@ packages:
   path-parse@1.0.7:
     resolution: {integrity: sha512-LDJzPVEEEPR+y48z93A0Ed0yXb8pAByGWo/k5YYdYgpY2/2EsOsksJrq7lOHxryrVOn1ejG6oAp8ahvOIQD8sw==}
 
-  path-scurry@3.0.3:
-    resolution: {integrity: sha512-Ie3c3F+7WJOUCr0r8V8uEunY5Sj4PGFDoBZvFw7JmHJs/+H5GZK+GsIM8tHMcZy7c27Zj+U1NOcVzqlC7tBJpg==}
-    engines: {node: 18 || 20 || >=22}
+  path-scurry@4.1.8:
+    resolution: {integrity: sha512-Mv6fY5Eyc8PaF4BzBYbAWaTzpcF8nEzFF9O6hRVuiPI7TdJg5HYVtqgkilP8HbGAHpfHzI5jtlaB8GDKFMAr3Q==}
+    engines: {node: 20 || >=22}
 
   path-to-regexp@8.4.2:
     resolution: {integrity: sha512-qRcuIdP69NPm4qbACK+aDogI5CBDMi1jKe0ry5rSQJz8JVLsC7jV8XpiJjGRLLol3N+R5ihGYcrPLTno6pAdBA==}
@@ -5787,6 +5808,9 @@ packages:
   pkg-up@3.1.0:
     resolution: {integrity: sha512-nDywThFk1i4BQK4twPQ6TA4RT8bDY96yeuCVBWL3ePARCiEKDRSrNGbFIgUJpLp+XeIR65v8ra7WuJOFUBtkMA==}
     engines: {node: '>=8'}
+
+  platform@1.3.6:
+    resolution: {integrity: sha512-fnWVljUchTro6RiCFvCXBbNhJc2NijN7oIQxbwsyL0buWJPG85v81ehlHI9fXrJsMNgTofEoWIQeClKpgxFLrg==}
 
   playwright-core@1.65.1:
     resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
@@ -6599,8 +6623,8 @@ packages:
   wrappy@1.0.2:
     resolution: {integrity: sha512-l4Sp/DRseor9wL6EvV2+TuQn63dMkPjZ/sp9XkghTEbV9KlPS1xUsZ3u7/IQO4wxtcFB4bgpQPRcR3QCvezPcQ==}
 
-  ws@8.23.0:
-    resolution: {integrity: sha512-wCkmX8QMOrKjgO8HW2WyDbTSGeqkocxgDzS9iR79rEAexty6/2qzilx3Ag8Tqf9ykop3irLKle0MtVn5qjVnoQ==}
+  ws@8.23.4:
+    resolution: {integrity: sha512-fCvBW950sCPQdxt9hnxMvBNfEuoVX+yoX47AfFV1lrNkH2UVa51ek9M44MbNYqJ8yL6akB3JNdzSYGjeDv3DMw==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -7238,9 +7262,9 @@ snapshots:
 
   '@drizzle-team/brocli@0.10.2': {}
 
-  '@earendil-works/pi-agent-core@0.74.2(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.0)(zod@4.6.7)':
+  '@earendil-works/pi-agent-core@0.74.2(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.4)(zod@4.6.7)':
     dependencies:
-      '@earendil-works/pi-ai': 0.74.2(patch_hash=9d7695d8b761620ae3c598995eb81a76d7b8223c2f0bcfd2cd69958b7e785a0c)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.0)(zod@4.6.7)
+      '@earendil-works/pi-ai': 0.74.2(patch_hash=9d7695d8b761620ae3c598995eb81a76d7b8223c2f0bcfd2cd69958b7e785a0c)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.4)(zod@4.6.7)
       ignore: 7.0.17
       typebox: 1.4.8
       yaml: 2.9.1
@@ -7256,7 +7280,7 @@ snapshots:
       - ws
       - zod
 
-  '@earendil-works/pi-ai@0.74.2(patch_hash=9d7695d8b761620ae3c598995eb81a76d7b8223c2f0bcfd2cd69958b7e785a0c)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.0)(zod@4.6.7)':
+  '@earendil-works/pi-ai@0.74.2(patch_hash=9d7695d8b761620ae3c598995eb81a76d7b8223c2f0bcfd2cd69958b7e785a0c)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.9.0)(ws@8.23.4)(zod@4.6.7)':
     dependencies:
       '@anthropic-ai/sdk': 0.91.1(zod@4.6.7)
       '@aws-sdk/client-bedrock-runtime': 3.1185.0
@@ -7264,7 +7288,7 @@ snapshots:
       '@mistralai/mistralai': 2.7.0(@opentelemetry/api@1.9.0)
       http-proxy-agent: 7.0.2
       https-proxy-agent: 7.0.6
-      openai: 6.26.0(ws@8.23.0)(zod@4.6.7)
+      openai: 6.26.0(ws@8.23.4)(zod@4.6.7)
       partial-json: 0.1.7
       typebox: 1.4.8
     transitivePeerDependencies:
@@ -7542,12 +7566,14 @@ snapshots:
 
   '@fontsource-variable/geist@5.3.0': {}
 
+  '@fugood/node-whisper-wasm@1.2.0-rc.4': {}
+
   '@google/genai@1.52.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))':
     dependencies:
       google-auth-library: 10.9.1
       p-retry: 4.6.2
       protobufjs: 7.6.6
-      ws: 8.23.0
+      ws: 8.23.4
     optionalDependencies:
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
     transitivePeerDependencies:
@@ -7563,7 +7589,7 @@ snapshots:
 
   '@joshwooding/vite-plugin-react-docgen-typescript@0.7.0(typescript@7.0.2)(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))':
     dependencies:
-      glob: 14.0.9
+      glob: 15.0.20
       react-docgen-typescript: 2.4.0(typescript@7.0.2)
       vite: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1)
     optionalDependencies:
@@ -7591,7 +7617,7 @@ snapshots:
   '@mistralai/mistralai@2.7.0(@opentelemetry/api@1.9.0)':
     dependencies:
       '@opentelemetry/semantic-conventions': 1.45.0
-      ws: 8.23.0
+      ws: 8.23.4
       zod: 4.6.7
       zod-to-json-schema: 3.25.2(zod@4.6.7)
     optionalDependencies:
@@ -9715,6 +9741,8 @@ snapshots:
     dependencies:
       locate-path: 3.0.0
 
+  flatbuffers@25.9.23: {}
+
   format@0.2.2: {}
 
   formdata-polyfill@4.0.10:
@@ -9797,11 +9825,10 @@ snapshots:
     dependencies:
       is-glob: 4.0.3
 
-  glob@14.0.9:
+  glob@15.0.20:
     dependencies:
-      minimatch: 11.0.30
-      minipass: 7.1.3
-      path-scurry: 3.0.3
+      minimatch: 11.0.31
+      path-scurry: 4.1.8
 
   google-auth-library@10.9.1:
     dependencies:
@@ -9819,6 +9846,8 @@ snapshots:
   gopd@1.2.0: {}
 
   graceful-fs@4.2.12: {}
+
+  guid-typescript@1.0.9: {}
 
   has-symbols@1.1.0: {}
 
@@ -10146,7 +10175,7 @@ snapshots:
       webidl-conversions: 8.0.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 15.1.0
-      ws: 8.23.0
+      ws: 8.23.4
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - '@noble/hashes'
@@ -10748,13 +10777,16 @@ snapshots:
       '@isaacs/nonrecursive-glob-match': 1.1.14
       brace-expansion: 5.1.6
 
+  minimatch@11.0.31:
+    dependencies:
+      '@isaacs/nonrecursive-glob-match': 1.1.14
+      brace-expansion: 5.1.6
+
   minimist@1.2.8: {}
 
   minimisted@2.0.1:
     dependencies:
       minimist: 1.2.8
-
-  minipass@7.1.3: {}
 
   monaco-editor@0.58.0:
     dependencies:
@@ -10826,6 +10858,17 @@ snapshots:
       regex: 6.1.0
       regex-recursion: 6.0.2
 
+  onnxruntime-common@1.31.1: {}
+
+  onnxruntime-web@1.31.1:
+    dependencies:
+      flatbuffers: 25.9.23
+      guid-typescript: 1.0.9
+      long: 5.3.2
+      onnxruntime-common: 1.31.1
+      platform: 1.3.6
+      protobufjs: 7.6.6
+
   open@10.2.0:
     dependencies:
       default-browser: 5.5.1
@@ -10848,9 +10891,9 @@ snapshots:
       is-docker: 2.2.1
       is-wsl: 2.2.0
 
-  openai@6.26.0(ws@8.23.0)(zod@4.6.7):
+  openai@6.26.0(ws@8.23.4)(zod@4.6.7):
     optionalDependencies:
-      ws: 8.23.0
+      ws: 8.23.4
       zod: 4.6.7
 
   ora@8.2.0:
@@ -10961,10 +11004,7 @@ snapshots:
 
   path-parse@1.0.7: {}
 
-  path-scurry@3.0.3:
-    dependencies:
-      lru-cache: 11.5.3
-      minipass: 7.1.3
+  path-scurry@4.1.8: {}
 
   path-to-regexp@8.4.2: {}
 
@@ -11026,6 +11066,8 @@ snapshots:
   pkg-up@3.1.0:
     dependencies:
       find-up: 3.0.0
+
+  platform@1.3.6: {}
 
   playwright-core@1.65.1: {}
 
@@ -11643,7 +11685,7 @@ snapshots:
       recast: 0.23.21
       semver: 7.8.6
       use-sync-external-store: 1.7.0(react@19.3.1)
-      ws: 8.23.0
+      ws: 8.23.4
     optionalDependencies:
       '@types/react': 19.3.3
     transitivePeerDependencies:
@@ -11965,7 +12007,7 @@ snapshots:
 
   wrappy@1.0.2: {}
 
-  ws@8.23.0: {}
+  ws@8.23.4: {}
 
   wsl-utils@0.1.0:
     dependencies:

@@ -131,6 +131,7 @@ import {
   useRunningPrompts,
 } from "./prompt-queue";
 import { type PreviousPrompt, resendPrompt } from "./resend-prompt";
+import { useCaptureComposer } from "./transcription/composer";
 import { UploadCancelled, useUploads, withoutAttachment } from "./upload-queue";
 
 type Props = ScreenProps & {
@@ -1496,9 +1497,26 @@ export function PostComposer(p: Props) {
       }
     },
   });
+  const capture = useCaptureComposer(p, {
+    enabled:
+      kind === "thread" &&
+      !sendsAgentPrompt &&
+      !send.isPending &&
+      p.channel.canPost,
+    isPrivate,
+    draft: !!body.trim() || uploads.inProgress,
+    onError: setMessage,
+    attach: (file) => insertSelectedFiles([file]),
+    focus: () =>
+      container.current
+        ?.querySelector<HTMLElement>('[contenteditable="true"]')
+        ?.focus(),
+  });
   function submit() {
     if (
       body.trim() &&
+      !capture.voiceActive &&
+      !capture.panel &&
       !busy.current &&
       !uploads.busy &&
       !unavailableSkill &&
@@ -1713,8 +1731,9 @@ export function PostComposer(p: Props) {
         {issueContext.dialog}
       </>
     );
-  return (
+  const messageComposer = (
     <div
+      hidden={!!capture.panel}
       ref={focus.container}
       data-ipad-composer={tablet ? kind : undefined}
       className="[&_.work-markdown-editor-content:focus]:outline-none"
@@ -1772,6 +1791,8 @@ export function PostComposer(p: Props) {
         </Button>
       )}
       <Composer
+        recordingStatus={capture.status}
+        recordingIndicator={capture.pill}
         error={composerError}
         size={
           p.placement === "split"
@@ -2005,6 +2026,7 @@ export function PostComposer(p: Props) {
           saveKey.mutate(value === "mod-enter" ? "mod_enter" : "enter")
         }
         sendDisabled={
+          capture.voiceActive ||
           send.isPending ||
           uploads.busy ||
           !body.trim() ||
@@ -2193,7 +2215,7 @@ export function PostComposer(p: Props) {
               finalFocus={() =>
                 focusFilePicker.current ? false : attachmentButton.current
               }
-              className="min-w-44 rounded-lg bg-popover p-1 shadow-md ring-1 ring-border"
+              className={`min-w-44 rounded-lg bg-popover p-1 shadow-md ring-1 ring-border ${capture.menu ? "w-70 max-w-[calc(100vw-2rem)]" : ""}`}
             >
               <DropdownMenuItem
                 onClick={() => {
@@ -2217,6 +2239,7 @@ export function PostComposer(p: Props) {
                 <LayoutGridIcon />
                 {tablet ? "Insert built-in app…" : "Add app…"}
               </DropdownMenuItem>
+              {capture.menu}
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
@@ -2233,5 +2256,11 @@ export function PostComposer(p: Props) {
         />
       )}
     </div>
+  );
+  return (
+    <>
+      {capture.panel}
+      {messageComposer}
+    </>
   );
 }

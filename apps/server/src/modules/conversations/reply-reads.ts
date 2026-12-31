@@ -17,6 +17,7 @@ import {
   visiblePost,
 } from "./access.ts";
 import type { InboxFilter } from "./scope.ts";
+import { notTranscriptReply } from "./transcript-views.ts";
 
 // Old mentions have no origin. If the post was edited, read them in its detail.
 const editMention = sql`(${notifications.type} = 'mention' and coalesce(
@@ -131,20 +132,23 @@ export async function markThreadRead(
   let reply: Thread | undefined;
   if (lastVisibleReplyId !== null) {
     // Older clients acknowledge the latest readable direct reply at command time.
-    [reply] = await ctx.db
-      .select()
+    const [visible] = await ctx.db
+      .select({ post: threads, manual: notTranscriptReply })
       .from(threads)
       .where(
         and(
           children,
           lastVisibleReplyId === undefined
-            ? undefined
+            ? notTranscriptReply
             : eq(threads.id, lastVisibleReplyId),
         ),
       )
       .orderBy(desc(postedAt), desc(threads.createdAt), desc(threads.id))
       .limit(1);
-    if (lastVisibleReplyId !== undefined && !reply) missing();
+    if (lastVisibleReplyId !== undefined && !visible) missing();
+    // Generated rows precede human replies, even if a human sent one during
+    // processing. Seeing that prefix must not mark the human reply read.
+    if (visible?.manual) reply = visible.post;
   }
   const advanced = await savePosition(ctx, root, reply);
   const eligiblePost = or(

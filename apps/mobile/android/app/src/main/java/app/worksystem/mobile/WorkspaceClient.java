@@ -38,6 +38,8 @@ final class WorkspaceClient {
     final AndroidPush push;
     private final Runnable pushChanged;
     private String verifiedWorkspace, verifiedMember;
+    private int recordingEpoch;
+    private Runnable recordingChanged;
     private boolean signingOut;
     private final Set<String> allowed = new HashSet<>();
     private final Set<String> queued = ConcurrentHashMap.newKeySet();
@@ -85,7 +87,25 @@ final class WorkspaceClient {
         return value;
     }
 
+    synchronized void observeRecordingSession(Runnable changed) {
+        recordingChanged = changed;
+    }
+
+    private void invalidateRecording() {
+        recordingEpoch++;
+        if (recordingChanged != null) recordingChanged.run();
+    }
+
+    synchronized int recordingSession() {
+        return closed || signingOut || cookie.isEmpty() || verifiedWorkspace == null ? -1 : recordingEpoch;
+    }
+
+    synchronized RoomVault.Owner recordingOwner() {
+        return recordingSession() < 0 ? null : new RoomVault.Owner(origin, verifiedWorkspace, verifiedMember, recordingEpoch);
+    }
+
     private void forgetEnrollment() {
+        invalidateRecording();
         verifiedWorkspace = null;
         verifiedMember = null;
         push.controller.revoke();
@@ -100,6 +120,9 @@ final class WorkspaceClient {
                 || !PushBinding.validIdentity(workspace.optString("id"), member.optString("id"))) {
             forgetEnrollment();
             return;
+        }
+        if (!workspace.optString("id").equals(verifiedWorkspace) || !member.optString("id").equals(verifiedMember)) {
+            invalidateRecording();
         }
         verifiedWorkspace = workspace.optString("id");
         verifiedMember = member.optString("id");
@@ -160,6 +183,7 @@ final class WorkspaceClient {
 
     synchronized void close() {
         closed = true;
+        recordingChanged = null;
         push.controller.detach(pushChanged);
         generation++;
         queued.clear();

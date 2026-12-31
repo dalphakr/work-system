@@ -84,6 +84,7 @@ import { registerTableCreate } from "./modules/structured-data/table-create.ts";
 import { registerTableDrop } from "./modules/structured-data/table-drop.ts";
 import { registerTableIndexes } from "./modules/structured-data/table-index.ts";
 import { registerViewDdl } from "./modules/structured-data/view-ddl.ts";
+import { registerTranscriptions } from "./modules/transcription/index.ts";
 import {
   CommandError,
   type CommandTextStream,
@@ -162,6 +163,7 @@ export function makeRegistry(
   registerCloudAgentRuntime(registry);
   registerCloudAgentRequests(registry);
   registerCloudAgentAuthorization(registry);
+  registerTranscriptions(registry);
   registerConversations(
     registry,
     undefined,

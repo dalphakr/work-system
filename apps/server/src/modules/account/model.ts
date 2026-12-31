@@ -18,6 +18,7 @@ import type { modelCatalogItem } from "@work-system/protocol/ai-model";
 import {
   and,
   asc,
+  count,
   desc,
   eq,
   gte,
@@ -242,8 +243,8 @@ function recheckDue(row: Row) {
 }
 // Rule 12-23: the default model, then the fallback order, keeping only the
 // models the server can call now.
-async function callableTargets(ctx: CommandContext) {
-  const all = await rows(ctx);
+async function callableTargets(ctx: CommandContext, registrations?: Row[]) {
+  const all = registrations ?? (await rows(ctx));
   const first = all.find(available);
   const targets: Target[] = [];
   const firstUnreadable = first && !(await connection(first));
@@ -283,6 +284,192 @@ export async function readWorkspaceDefault(ctx: CommandContext) {
       : healthState(first)),
   };
 }
+function personalTextModel(row: Row, memberId: string) {
+  return (
+    row.scope === "personal" &&
+    row.creatorId === memberId &&
+    row.method !== "subscription" &&
+    row.provider !== "chatgpt" &&
+    row.provider !== "claude"
+  );
+}
+
+type RecordingTarget = Target & { modelScope: "workspace" | "personal" };
+
+// Admission includes available quota. Receipt and publication check the
+// authorization again, but do not charge or admit another provider call.
+export async function transcriptionRegistration(
+  ctx: CommandContext,
+  target: RecordingTarget,
+  lock = false,
+) {
+  const query = ctx.db
+    .select()
+    .from(models)
+    .where(
+      and(
+        eq(models.workspaceId, ctx.actor.workspaceId),
+        eq(models.id, target.aiModelId),
+        eq(models.scope, target.modelScope),
+      ),
+    );
+  const [row] = await (lock ? query.for("update") : query);
+  if (
+    !row ||
+    !enabledChoice(row, target.modelId) ||
+    (target.modelScope === "personal"
+      ? !personalTextModel(row, ctx.actor.memberId)
+      : !available(row) || (row.serverCodex && !row.subscriptionBound))
+  )
+    throw new CommandError(
+      "model_unavailable",
+      "The selected transcription model is unavailable.",
+      409,
+    );
+  return row;
+}
+
+const startOfMonth = () => {
+  const now = new Date();
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+};
+
+export async function admitPersonalTranscription(
+  ctx: CommandContext,
+  target: RecordingTarget,
+) {
+  const row = await transcriptionRegistration(ctx, target);
+  if (healthState(row).reason)
+    throw new CommandError(
+      "model_unavailable",
+      "The selected model needs attention.",
+      409,
+    );
+  if (
+    row.monthlyLimit &&
+    (await tokensSince(ctx, row, startOfMonth())) >= row.monthlyLimit
+  )
+    throw new CommandError(
+      "model_limit_reached",
+      "The monthly token limit was reached.",
+      429,
+    );
+  const [recent] = await ctx.db
+    .select({ calls: count() })
+    .from(modelUsage)
+    .where(
+      and(
+        eq(modelUsage.memberId, ctx.actor.memberId),
+        eq(modelUsage.personalOwnerId, ctx.actor.memberId),
+        eq(modelUsage.purpose, "transcription"),
+        eq(modelUsage.aiModelId, row.id),
+        gte(modelUsage.createdAt, new Date(Date.now() - 60_000)),
+      ),
+    );
+  if ((recent?.calls ?? 0) >= 120)
+    throw new CommandError(
+      "model_busy",
+      "Too many model requests. Try again shortly.",
+      429,
+    );
+}
+
+export async function recordTranscriptionUsage(
+  ctx: CommandContext,
+  target: RecordingTarget & { rootId: string },
+  receipt: {
+    callId: string;
+    inputTokens: number | null;
+    outputTokens: number | null;
+  },
+) {
+  await lockWorkspace(ctx);
+  const row = await transcriptionRegistration(ctx, target, true);
+  if (row.scope !== "personal")
+    throw new CommandError("forbidden", "Use your personal model.", 403);
+  const used = row.monthlyLimit
+    ? await tokensSince(ctx, row, startOfMonth())
+    : 0;
+  const [inserted] = await ctx.db
+    .insert(modelUsage)
+    .values({
+      id: receipt.callId,
+      personalOwnerId: row.creatorId,
+      aiModelId: row.id,
+      modelId: target.modelId,
+      purpose: "transcription",
+      targetId: target.rootId,
+      memberId: ctx.actor.memberId,
+      inputTokens: receipt.inputTokens,
+      outputTokens: receipt.outputTokens,
+    })
+    .onConflictDoNothing()
+    .returning({ id: modelUsage.id });
+  if (!inserted)
+    throw new CommandError(
+      "conflict",
+      "The model call was already recorded.",
+      409,
+    );
+  await warnMonthlyLimit(
+    ctx,
+    row,
+    used,
+    (receipt.inputTokens ?? 0) + (receipt.outputTokens ?? 0),
+  );
+}
+
+// Return only display names and opaque registrations. A personal provider
+// is invoked by the Mac's direct text client, never by an Agent harness.
+export async function transcriptionOptions(
+  ctx: CommandContext,
+  scope?: "workspace" | "personal",
+) {
+  const all = await rows(ctx);
+  const [selected, ...remaining] =
+    scope === "personal" ? [] : (await callableTargets(ctx, all)).targets;
+  // The selected model may itself be the first healthy fallback. Only a
+  // distinct configured choice after it can back up that selection.
+  const backups = new Set(
+    remaining
+      .filter((target) => selected && targetKey(target) !== targetKey(selected))
+      .map((target) => target.aiModelId),
+  );
+  let hasFallback = false;
+  const personal: (Target & { name: string })[] = [];
+  let workspace: (Target & { name: string }) | undefined;
+  const month = startOfMonth();
+  for (const row of all) {
+    if (scope && scope !== row.scope) continue;
+    const backup = !scope && !hasFallback && backups.has(row.id);
+    if (row.scope === "workspace") {
+      if (!backup && row.id !== selected?.aiModelId) continue;
+    } else if (
+      !personalTextModel(row, ctx.actor.memberId) ||
+      healthState(row).reason
+    )
+      continue;
+    if (
+      row.monthlyLimit &&
+      (await tokensSince(ctx, row, month)) >= row.monthlyLimit
+    )
+      continue;
+    if (backup) hasFallback = true;
+    if (row.scope === "workspace" && row.id !== selected?.aiModelId) continue;
+    for (const option of choices(row)) {
+      if (!option.enabled) continue;
+      const target = {
+        aiModelId: row.id,
+        modelId: option.modelId,
+        name: option.alias,
+      };
+      if (row.scope === "personal") personal.push(target);
+      else if (option.modelId === selected?.modelId) workspace = target;
+    }
+  }
+  return { workspace, personal, hasFallback };
+}
+
 async function describe(row: Row) {
   const saved = await connection(row);
   const { reason, resumesAt } = saved
@@ -381,6 +568,7 @@ export async function recordAgentUsage(
   const used = row.monthlyLimit ? await tokensSince(ctx, row, month) : 0;
   await ctx.db.insert(modelUsage).values({
     runId: run.id,
+    personalOwnerId: row.scope === "personal" ? row.creatorId : null,
     aiModelId: report.aiModelId,
     modelId: report.modelId,
     purpose: "agent_run",
@@ -718,17 +906,21 @@ async function update(
   )
     await verify(...verification);
   const today = new Date();
-  const limit = input.monthlyLimit;
+  const limit =
+    scope !== old.scope && input.monthlyLimit === undefined
+      ? old.monthlyLimit
+      : input.monthlyLimit;
   const localQuota =
     limit === undefined
       ? undefined
       : limit !== null &&
         (await tokensSince(
           ctx,
-          old,
+          { ...old, scope },
           new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1)),
         )) >= limit;
   const repaired =
+    scope !== old.scope ||
     scope === "personal" ||
     ((old.attentionReason === "credentials_rejected" ||
       old.attentionReason === "unreachable" ||
@@ -807,6 +999,16 @@ function legacy(row: Row, baseUrl: string) {
     keyLast4: row.keyLast4,
   };
 }
+// Usage visibility, warnings and admission must read the same ledger.
+function billingScope(row: Row) {
+  return and(
+    eq(modelUsage.aiModelId, row.id),
+    row.scope === "personal"
+      ? eq(modelUsage.personalOwnerId, row.creatorId)
+      : isNull(modelUsage.personalOwnerId),
+  );
+}
+
 async function tokensSince(ctx: CommandContext, row: Row, month: Date) {
   const [usage] = await ctx.db
     .select({
@@ -816,9 +1018,7 @@ async function tokensSince(ctx: CommandContext, row: Row, month: Date) {
         ),
     })
     .from(modelUsage)
-    .where(
-      and(eq(modelUsage.aiModelId, row.id), gte(modelUsage.createdAt, month)),
-    );
+    .where(and(billingScope(row), gte(modelUsage.createdAt, month)));
   return usage?.tokens ?? 0;
 }
 async function warnMonthlyLimit(
@@ -1047,41 +1247,9 @@ async function callTarget(
     );
   const credential = (await connection(row)) ?? unreadableConnection();
   signal?.throwIfAborted();
-  const prompt =
-    typeof call.prompt === "string" ? call.prompt : await call.prompt();
-  signal?.throwIfAborted();
-  const run = async () =>
-    row.serverCodex
-      ? await sampleText(
-          homeKey(row),
-          target.modelId,
-          prompt,
-          signal,
-          call.write,
-          limitReporter(ctx, row),
-        )
-      : await complete(
-          row.provider,
-          credential,
-          target.modelId,
-          prompt,
-          signal,
-          call.write,
-        );
-  const result = await run().catch(async (error: unknown) => {
-    if (!signal?.aborted) await observeFailure(ctx, row, error);
-    throw error;
-  });
-  signal?.throwIfAborted();
-  if (call.parallel) {
-    // The provider call holds no registration lock. Recheck in configuration
-    // lock order before committing a result for the observed account.
-    await lockWorkspace(ctx);
-    const [current] = await ctx.db
-      .select()
-      .from(models)
-      .where(eq(models.id, row.id))
-      .for("share");
+  const verifySubscription = async (lock: boolean) => {
+    const query = ctx.db.select().from(models).where(eq(models.id, row.id));
+    const [current] = await (lock ? query.for("share") : query);
     if (
       !current?.subscriptionBound ||
       !current.serverCodex ||
@@ -1096,6 +1264,56 @@ async function callTarget(
         409,
       );
     }
+  };
+  const run = async () => {
+    if (row.serverCodex) {
+      // No transcript crosses into the subscription until its ephemeral
+      // thread exists and both provider and recording grants are current.
+      const text =
+        purpose === "transcription"
+          ? async () => {
+              if (call.parallel) await verifySubscription(false);
+              if (call.expected) await checkExpected(ctx, call.expected);
+              return typeof call.prompt === "string"
+                ? call.prompt
+                : call.prompt();
+            }
+          : typeof call.prompt === "string"
+            ? call.prompt
+            : await call.prompt();
+      return sampleText(
+        homeKey(row),
+        target.modelId,
+        text,
+        signal,
+        call.write,
+        limitReporter(ctx, row),
+      );
+    }
+    const prompt =
+      typeof call.prompt === "string" ? call.prompt : await call.prompt();
+    signal?.throwIfAborted();
+    return complete(
+      row.provider,
+      credential,
+      target.modelId,
+      prompt,
+      signal,
+      call.write,
+      false,
+      purpose === "transcription" ? "transcription" : undefined,
+    );
+  };
+  const result = await run().catch(async (error: unknown) => {
+    if (!signal?.aborted) await observeFailure(ctx, row, error);
+    throw error;
+  });
+  signal?.throwIfAborted();
+  if (call.parallel) {
+    // The provider call holds no registration lock. Recheck in configuration
+    // lock order before committing a result for the observed account.
+    await lockWorkspace(ctx);
+    await verifySubscription(true);
   }
   const total = used + (result.inputTokens ?? 0) + (result.outputTokens ?? 0);
   if (row.monthlyLimit && total >= row.monthlyLimit)
@@ -1123,6 +1341,13 @@ async function callTarget(
     outputTokens: result.outputTokens,
   });
   await warnMonthlyLimit(ctx, row, used, total - used);
+  // Never expose an echoed workspace credential to the recording device.
+  if (
+    purpose === "transcription" &&
+    credential.apiKey &&
+    result.text.includes(credential.apiKey)
+  )
+    return "";
   return result.text;
 }
 async function refreshCatalog(
@@ -1469,7 +1694,7 @@ export function registerModels(registry: Registry) {
   registry.register(commands.listUsage, async (input, ctx) => {
     const row = await lookup(ctx, input.aiModelId);
     const where = and(
-      eq(modelUsage.aiModelId, row.id),
+      billingScope(row),
       input.from ? gte(modelUsage.createdAt, new Date(input.from)) : undefined,
       input.to ? lte(modelUsage.createdAt, new Date(input.to)) : undefined,
     );

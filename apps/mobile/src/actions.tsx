@@ -13,6 +13,7 @@ import {
   ChevronRightIcon,
   CopyIcon,
   CornerLeftUpIcon,
+  FileTextIcon,
   LinkIcon,
   ListTodoIcon,
   ListXIcon,
@@ -21,6 +22,7 @@ import {
   MailIcon,
   MessageCircleIcon,
   PencilIcon,
+  SearchIcon,
   SendIcon,
   Share2Icon,
   SmilePlusIcon,
@@ -28,6 +30,7 @@ import {
   TextCursorInputIcon,
   Trash2Icon,
   UserRoundIcon,
+  UserRoundPenIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Channel, Thread } from "./api";
@@ -58,6 +61,8 @@ import { PrivateBadge } from "./private-badge";
 import { usePublication } from "./private-publication";
 import { readableBranch, visibleTo } from "./private-threads";
 import { pauseChannelReads } from "./reading";
+import { isRecordingRoot, unidentified } from "./transcription";
+import { showTranscript } from "./transcription-dialog";
 import { Confirm, Filter, Problem, State } from "./ui";
 import { useApp, useCommand, useCopy, useRead } from "./workspace";
 import "./message-menu.css";
@@ -298,13 +303,17 @@ function Delete({ post }: { post: Thread }) {
         action="Delete"
         danger
         pending={task.isPending}
-        description={deleteDescription(
-          {
-            body: post.body,
-            replyCount: post.replyCount,
-          },
-          ui.api.origin,
-        )}
+        description={
+          isRecordingRoot(post)
+            ? "This deletes the transcript and its transcribed replies. Replies written by people will stay. This can't be undone."
+            : deleteDescription(
+                {
+                  body: post.body,
+                  replyCount: post.replyCount,
+                },
+                ui.api.origin,
+              )
+        }
         onAccept={() => {
           if (accepted.current) return;
           accepted.current = true;
@@ -650,6 +659,36 @@ export function useMessageMenu(
       image: "book",
       run: () => ui.go({ kind: "context", id: threadId }),
     });
+  const record = post.transcription;
+  if (active && record?.status === "ready") {
+    context.push({
+      title: "View original transcript",
+      image: "doc.text",
+      icon: FileTextIcon,
+      run: () => showTranscript(ui, post),
+    });
+    if (isRecordingRoot(post))
+      context.push({
+        title: "Search transcript",
+        image: "magnifyingglass",
+        icon: SearchIcon,
+        run: () => showTranscript(ui, post, "search"),
+      });
+    else if (
+      record.turn &&
+      record.canManage &&
+      writable &&
+      post.authorId === ui.me.member.id
+    )
+      context.push({
+        title: unidentified(record.turn.speaker)
+          ? "Identify speaker…"
+          : "Change speaker…",
+        image: "person.crop.circle.badge.pencil",
+        icon: UserRoundPenIcon,
+        run: () => showTranscript(ui, post, "identify"),
+      });
+  }
   const parent = post.parentThreadId;
   if (parent && !(ui.route.kind === "thread" && ui.route.id === parent))
     context.push({
@@ -732,7 +771,13 @@ export function useMessageMenu(
           <MakeIssue post={post} projectId={channel?.projectId ?? undefined} />,
         ),
     });
-  if (own)
+  if (
+    own ||
+    (writable &&
+      record?.canManage &&
+      isRecordingRoot(post) &&
+      post.authorId === ui.me.member.id)
+  )
     remove.push({
       title: "Delete",
       icon: Trash2Icon,

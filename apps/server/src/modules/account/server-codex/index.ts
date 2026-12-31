@@ -81,7 +81,7 @@ export function serverModels(homeId: string) {
 export async function sampleText(
   homeId: string,
   model: string,
-  prompt: string,
+  prompt: string | (() => Promise<string>),
   signal?: AbortSignal,
   onText?: (text: string) => Promise<void>,
   reportLimits?: (windows: AccountWindow[]) => void,

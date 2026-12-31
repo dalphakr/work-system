@@ -280,7 +280,7 @@ export function useAppleTabs(
       : activePanel?.querySelector(":scope > .m-emoji-picker")
         ? "picker"
         : activePanel?.querySelector(
-              ":scope > :is(.m-file-picker, .m-reactors, .fr-posted-query)",
+              ":scope > :is(.m-file-picker, .m-reactors, .fr-posted-query, .tx-sheet, .tx-voice)",
             )
           ? "sheet"
           : undefined;

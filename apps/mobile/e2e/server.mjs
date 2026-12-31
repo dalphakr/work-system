@@ -1,7 +1,9 @@
 // The app cannot create or edit product data. Seed an isolated database in the
 // server fixture, never in the client or an existing workspace.
+import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { openDatabase } from "../../../packages/db/src/connection.ts";
 import { agentMentionReplies } from "../../../packages/db/src/schema/agent-mention-replies.ts";
 import { cloudAgents } from "../../../packages/db/src/schema/cloud-agents.ts";
@@ -45,6 +47,34 @@ if (process.env.MOBILE_SIMULATOR_ID || process.env.PAD_SIMULATOR_ID) {
 if (process.env.PAD_SIMULATOR_ID) {
   const tablet = (request) =>
     request.method === "POST" && request.headers.get("X-XCTest") === "ipad";
+  // Acknowledge only when the host has finished switching the disposable
+  // device. XCTest still verifies both rendered panes on the installed app.
+  const device = process.env.PAD_SIMULATOR_ID;
+  if (["conversations", "all"].includes(process.env.PAD_TEST_SUITE)) {
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(device))
+      throw Error("Expected a dedicated iPad simulator");
+    for (const mode of ["dark", "light"]) {
+      server.beforeNextCommand(`simulator.${mode}`, async (request) => {
+        if (!tablet(request)) return new Response(null, { status: 403 });
+        const start = Date.now();
+        await promisify(execFile)(
+          "xcrun",
+          ["simctl", "ui", device, "appearance", mode],
+          { timeout: 45_000 },
+        );
+        console.log(
+          "iPad simctl completed",
+          mode,
+          "after ms",
+          Date.now() - start,
+        );
+        return new Response(null, {
+          status: 204,
+          headers: { Connection: "close" },
+        });
+      });
+    }
+  }
   function watch(name, command) {
     server.beforeNextCommand(`simulator.watch${name}`, (request) => {
       if (!tablet(request)) return new Response(null, { status: 403 });
@@ -193,13 +223,37 @@ async function answerMention() {
   );
   process.send?.(reply.id);
 }
-// Hold the first two independent lists and interrupt one read. This exercises
+// Hold the first two independent lists and interrupt the feed. This exercises
 // real in-flight and recovery UI, without changing a production response path.
 function exerciseRecovery() {
   for (const command of ["projects.list", "channel.list"])
     server.beforeNextCommand(command, () => delay(5000));
-  server.beforeNextCommand("thread.listFollowed", () =>
-    Response.json(
+  // A live refresh can replace the first 503 before XCTest inspects it.
+  // Keep only this iPhone feed unavailable until the error has been observed.
+  const phone =
+    process.env.MOBILE_SIMULATOR_ID &&
+    (!process.env.MOBILE_IPHONE_SUITE ||
+      process.env.MOBILE_IPHONE_SUITE === "PhoneFlow");
+  let failures = 0;
+  let restored = false;
+  if (phone) {
+    server.beforeNextCommand("simulator.restoreFeed", (request) => {
+      if (
+        request.method !== "POST" ||
+        request.headers.get("X-XCTest") !== "iphone"
+      )
+        return new Response(null, { status: 403 });
+      if (!failures) return new Response(null, { status: 409 });
+      console.log("Interrupted iPhone feed reads before retry", failures);
+      restored = true;
+      return new Response(null, { status: 204 });
+    });
+  }
+  server.beforeNextCommand("thread.listFollowed", function interrupt() {
+    if (restored) return;
+    failures++;
+    if (phone) server.beforeNextCommand("thread.listFollowed", interrupt);
+    return Response.json(
       {
         error: {
           code: "unavailable",
@@ -208,8 +262,8 @@ function exerciseRecovery() {
         },
       },
       { status: 503 },
-    ),
-  );
+    );
+  });
   process.send?.("recovery-ready");
 }
 // Another member links a pull after the client has read its issue but before

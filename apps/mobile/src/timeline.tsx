@@ -60,6 +60,7 @@ import { DeliveryHost } from "./composer-delivery";
 import { visibleText } from "./composer-text";
 import { distinctIssues, issuePages } from "./issue-pages";
 import { useMessageEdits } from "./message-edit";
+import { editScrollOffset } from "./message-edit-state";
 import { firstLine, nameOf, publicThreads, type Route } from "./navigation";
 import { ParentIssue, useThreadPull } from "./post-issue-panel";
 import { IssueRow, ParentPost, Post, SharePost, usePostMenu } from "./posts";
@@ -83,6 +84,9 @@ import {
   tabOffset,
   threadFirstLine,
 } from "./timeline-state";
+import { followupBoundary } from "./transcription";
+import { SpeakerNotice, useTranscriptActions } from "./transcription-dialog";
+import { PendingRecording, useProcessing } from "./transcription-status";
 import {
   Avatar,
   Empty,
@@ -847,6 +851,8 @@ export function Conversation({
       view.bottom();
     }
   };
+  useProcessing(visiblePosts, id);
+  const { receipt: correction } = useTranscriptActions();
   const canPost =
     !denied && (channel ? channel.canPost && !channel.archived : !!first);
   const edits = useMessageEdits(view.el, canPost, (key) => {
@@ -894,6 +900,15 @@ export function Conversation({
               move={() => move()}
             />
           )}
+          {canPost &&
+            correction &&
+            visiblePosts.some(
+              (row) =>
+                row.id === correction.undo.rootId &&
+                row.transcription?.canManage &&
+                !row.deletedAt &&
+                visibleTo(row, ui.me.member.id),
+            ) && <SpeakerNotice rootId={correction.undo.rootId} />}
           <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
         </>
       }
@@ -998,6 +1013,9 @@ export function Conversation({
             </Fragment>
           );
         })}
+        {canPost && ordinary && (
+          <PendingRecording channelId={id} rows={visiblePosts} move={move} />
+        )}
         {!denied && later && (
           <More pending={busy} label="Later messages" load={loadLater} />
         )}
@@ -1083,8 +1101,10 @@ function ParentQuote({ post, target }: { post: Thread; target: string }) {
   if (!visibleTo(post, ui.me.member.id)) return null;
   const when = post.publishedAt ?? post.createdAt;
   const date = new Date(when);
-  const member = post.authorId ? people.get(post.authorId) : undefined;
+  const speaker = post.transcription?.turn?.speaker;
+  const member = people.get((speaker ? speaker.memberId : post.authorId) ?? "");
   const name =
+    speaker?.name ||
     post.authorAgent ||
     post.githubAuthor?.login ||
     member?.name ||
@@ -1204,6 +1224,9 @@ function Replies({
     threadId = post.id,
     summary = useSummary();
   const ui = useApp();
+  useProcessing([post]);
+  const recording = post.transcription;
+  const { receipt } = useTranscriptActions();
   const ios = ui.api.platform === "ios";
   const fullSections = ios || size !== "compact";
   const wideOriginal = size === "regular" || (!ios && size === "large");
@@ -1422,6 +1445,59 @@ function Replies({
         : 0;
     view.remember(port);
   }, [view, ready, section, ui.entryId, ui.scroll]);
+  // Undo and the reply composer are siblings of the scrollport. Keep only
+  // the corrected post in view as the keyboard closes and its byline reflows.
+  useLayoutEffect(() => {
+    const port = view.el.current;
+    if (
+      !port ||
+      !receipt ||
+      receipt.entryId !== ui.entryId ||
+      receipt.undo.rootId !== recording?.rootId
+    )
+      return;
+    const row = port.querySelector<HTMLElement>(
+      `article[data-post="${CSS.escape(receipt.threadId)}"]`,
+    );
+    if (!row) return;
+    const tabs = row.closest(".m-thread-panel")?.previousElementSibling;
+    const stop = new AbortController();
+    const adjust = () => {
+      if (stop.signal.aborted || !row.isConnected || !row.offsetHeight) return;
+      const bounds = port.getBoundingClientRect();
+      const style = tabs && getComputedStyle(tabs);
+      const inset =
+        tabs && style?.position === "sticky"
+          ? tabs.getBoundingClientRect().height +
+            (Number.parseFloat(style.top) || 0)
+          : 0;
+      const delta = editScrollOffset(
+        row.getBoundingClientRect(),
+        bounds.top + inset,
+        bounds.bottom,
+      );
+      if (Math.abs(delta) < 0.5) return;
+      port.scrollTop += delta;
+      view.remember(port);
+    };
+    adjust();
+    const resize = new ResizeObserver(adjust);
+    resize.observe(port);
+    resize.observe(row);
+    if (tabs) resize.observe(tabs);
+    if (port.firstElementChild) resize.observe(port.firstElementChild);
+    const release = () => {
+      stop.abort();
+      resize.disconnect();
+    };
+    for (const type of ["pointerdown", "touchmove", "wheel", "keydown"])
+      port.parentElement?.addEventListener(type, release, {
+        capture: true,
+        passive: true,
+        signal: stop.signal,
+      });
+    return release;
+  }, [receipt, recording?.rootId, ui.entryId, view.el, view.remember]);
   function showLatest() {
     if (target && replies.hasPreviousPage) setLatest(true);
     select("Replies", true);
@@ -1576,6 +1652,8 @@ function Replies({
     post.replyCount,
     direct.length - loaded + privateCount,
   );
+  const followup = followupBoundary(post, list);
+  const separatedReply = followup === divider ? undefined : followup;
   const noShares = !shared.length && !post.shareCount;
   const noIssues = !linked.length && !issues.hasNextPage;
   const showIssueState = wideOriginal;
@@ -1590,6 +1668,9 @@ function Replies({
         <>
           {view.newer && section === "Replies" && (
             <ArrivalJump label="New replies" move={showLatest} />
+          )}
+          {recording?.canManage && !deleted && (
+            <SpeakerNotice rootId={recording.rootId} />
           )}
           <PublicationReceipt key={post.id} post={post} />
           <DeliveryHost value={deliveryHost}>{composer}</DeliveryHost>
@@ -1630,7 +1711,11 @@ function Replies({
             label="Thread sections"
             reserveCounts
             options={[
-              { value: "Replies", label: "Replies", count: directCount },
+              {
+                value: "Replies",
+                label: "Replies",
+                count: directCount,
+              },
               {
                 value: "Shares",
                 label: "Shares",
@@ -1742,6 +1827,9 @@ function Replies({
                       />
                     )}
                     <div
+                      className={
+                        row.id === separatedReply ? "tx-followup" : undefined
+                      }
                       data-target={
                         (!latest && ready && row.id === route.target) ||
                         undefined
@@ -1752,6 +1840,7 @@ function Replies({
                           : undefined
                       }
                     >
+                      {row.id === separatedReply && <hr />}
                       <Post
                         post={row}
                         edits={deleted ? undefined : edits}

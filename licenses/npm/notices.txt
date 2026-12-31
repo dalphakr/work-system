@@ -686,6 +686,10 @@ https://registry.npmjs.org/@fontsource-variable/geist-mono/-/geist-mono-5.3.0.tg
 https://registry.npmjs.org/@fontsource-variable/geist/-/geist-5.3.0.tgz
   [f6304442364c4b2bd65a] LICENSE
 
+@fugood/node-whisper-wasm 1.2.0-rc.4 (MIT, runtime)
+https://registry.npmjs.org/@fugood/node-whisper-wasm/-/node-whisper-wasm-1.2.0-rc.4.tgz
+  [10aa7ab828b3b76e7c65] https://raw.githubusercontent.com/mybigday/whisper.node/deafbc9014974a668428f4a946dfcf3b91efd703/LICENSE
+
 @google/genai 1.52.0 (Apache-2.0, runtime)
 https://registry.npmjs.org/@google/genai/-/genai-1.52.0.tgz
   [283ea6cc2997a1a70da0] LICENSE
@@ -2775,6 +2779,10 @@ find-up 3.0.0 (MIT, runtime)
 https://registry.npmjs.org/find-up/-/find-up-3.0.0.tgz
   [c9808a775260db5602f6] license
 
+flatbuffers 25.9.23 (Apache-2.0, runtime)
+https://registry.npmjs.org/flatbuffers/-/flatbuffers-25.9.23.tgz
+  [283ea6cc2997a1a70da0] LICENSE
+
 format 0.2.2 (MIT, runtime)
 https://registry.npmjs.org/format/-/format-0.2.2.tgz
   [a086796b2b1f7d42c382] README
@@ -2860,8 +2868,8 @@ glob-parent 5.1.2 (ISC, runtime)
 https://registry.npmjs.org/glob-parent/-/glob-parent-5.1.2.tgz
   [7717b8ffed1f5beb6292] LICENSE
 
-glob 14.0.9 (BlueOak-1.0.0, development)
-https://registry.npmjs.org/glob/-/glob-14.0.9.tgz
+glob 15.0.20 (BlueOak-1.0.0, development)
+https://registry.npmjs.org/glob/-/glob-15.0.20.tgz
   [e80af3fc41092353787e] LICENSE.md
 
 google-auth-library 10.9.1 (Apache-2.0, runtime)
@@ -2879,6 +2887,11 @@ https://registry.npmjs.org/gopd/-/gopd-1.2.0.tgz
 graceful-fs 4.2.12 (BlueOak-1.0.0, runtime)
 https://registry.npmjs.org/graceful-fs/-/graceful-fs-4.2.12.tgz
   [1a9975c75cfc205b5461] LICENSE.md
+
+guid-typescript 1.0.9 (ISC, runtime)
+https://registry.npmjs.org/guid-typescript/-/guid-typescript-1.0.9.tgz
+  [f2ff9e66e9a9acdbffbc] https://raw.githubusercontent.com/spdx/license-list-data/60e0de29cbcf3e83bf9d5e299972a1969516d918/text/ISC.txt
+  [80405d53e1d798c1b01d] package.json
 
 has-symbols 1.1.0 (MIT, runtime)
 https://registry.npmjs.org/has-symbols/-/has-symbols-1.1.0.tgz
@@ -3632,6 +3645,10 @@ minimatch 11.0.30 (BlueOak-1.0.0, runtime)
 https://registry.npmjs.org/minimatch/-/minimatch-11.0.30.tgz
   [aa4c6585f201d6525bf7] LICENSE.md
 
+minimatch 11.0.31 (BlueOak-1.0.0, development)
+https://registry.npmjs.org/minimatch/-/minimatch-11.0.31.tgz
+  [aa4c6585f201d6525bf7] LICENSE.md
+
 minimist 1.2.8 (MIT, runtime)
 https://registry.npmjs.org/minimist/-/minimist-1.2.8.tgz
   [2cd23e64d69941c70a6a] LICENSE
@@ -3640,10 +3657,6 @@ minimisted 2.0.1 (MIT, runtime)
 https://registry.npmjs.org/minimisted/-/minimisted-2.0.1.tgz
   [77361b97446d3e66ccbe] SPDX/MIT.txt
   [cca0274002b420c46f5a] package.json
-
-minipass 7.1.3 (BlueOak-1.0.0, development)
-https://registry.npmjs.org/minipass/-/minipass-7.1.3.tgz
-  [1a9975c75cfc205b5461] LICENSE.md
 
 monaco-editor 0.58.0 (MIT, runtime)
 https://registry.npmjs.org/monaco-editor/-/monaco-editor-0.58.0.tgz
@@ -3729,6 +3742,14 @@ https://registry.npmjs.org/oniguruma-parser/-/oniguruma-parser-0.12.2.tgz
 oniguruma-to-es 4.3.6 (MIT, runtime)
 https://registry.npmjs.org/oniguruma-to-es/-/oniguruma-to-es-4.3.6.tgz
   [84a6a26e0f609d20e8b0] LICENSE
+
+onnxruntime-common 1.31.1 (MIT, runtime)
+https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.31.1.tgz
+  [e9861036987ef519430f] https://raw.githubusercontent.com/microsoft/onnxruntime/6af1a932e2286d5c58166085d24c68783033edee/LICENSE
+
+onnxruntime-web 1.31.1 (MIT, runtime)
+https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.1.tgz
+  [e9861036987ef519430f] https://raw.githubusercontent.com/microsoft/onnxruntime/6af1a932e2286d5c58166085d24c68783033edee/LICENSE
 
 open 10.2.0 (MIT, development)
 https://registry.npmjs.org/open/-/open-10.2.0.tgz
@@ -3826,8 +3847,8 @@ path-parse 1.0.7 (MIT, development)
 https://registry.npmjs.org/path-parse/-/path-parse-1.0.7.tgz
   [77bc892db218ea7644c6] LICENSE
 
-path-scurry 3.0.3 (BlueOak-1.0.0, development)
-https://registry.npmjs.org/path-scurry/-/path-scurry-3.0.3.tgz
+path-scurry 4.1.8 (BlueOak-1.0.0, development)
+https://registry.npmjs.org/path-scurry/-/path-scurry-4.1.8.tgz
   [1a9975c75cfc205b5461] LICENSE.md
 
 path-to-regexp 8.4.2 (MIT, runtime)
@@ -3917,6 +3938,10 @@ https://registry.npmjs.org/pkce-challenge/-/pkce-challenge-5.0.2.tgz
 pkg-up 3.1.0 (MIT, runtime)
 https://registry.npmjs.org/pkg-up/-/pkg-up-3.1.0.tgz
   [c9808a775260db5602f6] license
+
+platform 1.3.6 (MIT, runtime)
+https://registry.npmjs.org/platform/-/platform-1.3.6.tgz
+  [701af9df0b613036a1df] LICENSE
 
 playwright-core 1.65.1 (Apache-2.0, development)
 https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.1.tgz
@@ -4727,8 +4752,8 @@ wrappy 1.0.2 (ISC, runtime)
 https://registry.npmjs.org/wrappy/-/wrappy-1.0.2.tgz
   [0ae52fe329ccfd23fedb] LICENSE
 
-ws 8.23.0 (MIT, runtime)
-https://registry.npmjs.org/ws/-/ws-8.23.0.tgz
+ws 8.23.4 (MIT, runtime)
+https://registry.npmjs.org/ws/-/ws-8.23.4.tgz
   [7adebaeee45b60d99584] LICENSE
 
 wsl-utils 0.1.0 (MIT, development)
@@ -7855,6 +7880,30 @@ MIT License
 
 Copyright (c) 2018 Tamino Martinius
 
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+------ [10aa7ab828b3b76e7c65] ------
+MIT License
+
+Copyright (c) 2025 ggml / whisper.cpp contributors
+Copyright (c) 2025 Jhen-Jie Hong <developer@jhen.me>
+Copyright (c) 2025 Hans Chen <hans.chen@bricks.tools>
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights
@@ -15531,6 +15580,29 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+------ [701af9df0b613036a1df] ------
+Copyright 2014-2020 Benjamin Tan
+Copyright 2011-2013 John-David Dalton
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ------ [7035d87fb9e418f84605] ------
 The MIT License (MIT)
 
@@ -16858,6 +16930,9 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
+
+------ [80405d53e1d798c1b01d] ------
+Author: nicolas. License: ISC.
 
 ------ [806766baa9009e389d01] ------
 The MIT License (MIT)
@@ -23293,6 +23368,29 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
+------ [e9861036987ef519430f] ------
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
 ------ [e9c49f7790ad63f2fbe9] ------
 The MIT License (MIT)
 
@@ -23919,6 +24017,16 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+------ [f2ff9e66e9a9acdbffbc] ------
+ISC License:
+
+Copyright (c) 2004-2010 by Internet Systems Consortium, Inc. ("ISC")
+Copyright (c) 1995-2003 by Internet Software Consortium
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND ISC DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL ISC BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ------ [f36671a5487c9c5050ef] ------
 The MIT License (MIT)

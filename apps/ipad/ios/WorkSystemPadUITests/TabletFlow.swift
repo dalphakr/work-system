@@ -232,14 +232,13 @@ import XCTest
         #endif
     }
 
-    private func checkpoint(_ step: String, at origin: String) async throws {
+    private func checkpoint(_ step: String, at origin: String, timeout: TimeInterval = 15) async throws {
         let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
         guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
-        var request = URLRequest(url: url, timeoutInterval: 15)
+        var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"
         request.setValue("ipad", forHTTPHeaderField: "X-XCTest")
-        // Only a fresh HTTP 200 from the installed app completes the check.
-        // A poll never repeats the link, login, consent or app command.
+        // Only observation requests may be polled. Never repeat an action.
         let waiting = step.hasPrefix("wait")
         let deadline = ContinuousClock.now + .seconds(step == "waitRows" ? 105 : 60)
         repeat {
@@ -312,14 +311,16 @@ import XCTest
         try wait(label("1 private thread"), "Private disclosure").tap()
         XCTAssertTrue(own.waitForNonExistence(timeout:6))
         capture("11 Folded reply")
-        NSLog("PAD_TEST_DARK")
+        // Wait for the host's simctl command before starting the independent
+        // pixel check. A log marker alone can arrive after the capture.
+        try await checkpoint("dark", at:address, timeout:50)
         try reading("11 Dark while open", source:source, reply:reply, dark:true)
         app.terminate()
         app.launch()
         let opening = app.staticTexts["Opening workspace…"].firstMatch
         if opening.exists { capture("12 Opening in dark mode") }
         try reading("12 Restored in dark mode", source:source, reply:reply, dark:true)
-        NSLog("PAD_TEST_LIGHT")
+        try await checkpoint("light", at:address, timeout:50)
         try reading("12 Back to light", source:source, reply:reply, dark:false)
     }
 

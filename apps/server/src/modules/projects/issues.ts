@@ -365,6 +365,8 @@ async function privateIssueOwner(ctx: CommandContext, threadId: string) {
   return owner;
 }
 
+import { isTranscriptPost } from "../conversations/transcript-views.ts";
+
 async function designationValues(
   ctx: CommandContext,
   thread: typeof threads.$inferSelect,
@@ -373,6 +375,11 @@ async function designationValues(
   fields: Partial<IssueProperties>,
   existingThread: boolean,
 ) {
+  if (existingThread && (await isTranscriptPost(ctx, thread.id)))
+    throw new CommandError(
+      "invalid_input",
+      "Create an issue from a reply to this transcription.",
+    );
   const [prAncestor] = thread.path.length
     ? await ctx.db
         .select({ id: threads.id })

@@ -465,8 +465,9 @@ function inPlace(
   const request = s.visitMarks?.[id];
   if (
     request &&
-    location.kind === "pull-request" &&
-    (location.replyId || location.activityId)
+    ((location.kind === "pull-request" &&
+      (location.replyId || location.activityId)) ||
+      (location.kind === "thread" && location.replyId))
   )
     request.reveal = request.mark;
 }

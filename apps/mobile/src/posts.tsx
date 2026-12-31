@@ -3,6 +3,7 @@ import {
   type ThreadReaction,
 } from "@work-system/protocol/conversations";
 import { type Issue, issueCommands } from "@work-system/protocol/projects";
+import type { TranscriptionSpeaker } from "@work-system/protocol/transcriptions";
 import {
   BookmarkCheckIcon,
   BookmarkIcon,
@@ -61,6 +62,9 @@ import { keepDraftFocus, useHold } from "./press";
 import { PrivateBadge } from "./private-badge";
 import { PublicationShortcut } from "./private-publication";
 import { visibleTo } from "./private-threads";
+import { processingRecording } from "./transcription";
+import { SpeakerFace } from "./transcription-dialog";
+import { Status, TranscriptBadge } from "./transcription-status";
 import { Avatar, IconButton, Problem, State } from "./ui";
 import {
   useApp,
@@ -84,10 +88,22 @@ const threadTime = new Intl.DateTimeFormat("en-US", {
 });
 type Author = Pick<
   Thread,
-  "authorId" | "authorAgent" | "authorCloudAgent" | "githubAuthor"
->;
+  | "authorId"
+  | "authorAgent"
+  | "authorCloudAgent"
+  | "githubAuthor"
+  | "transcription"
+> & {
+  speaker?: TranscriptionSpeaker;
+};
 type People = ReturnType<typeof usePeople>["people"];
 function byline(post: Author, people: People) {
+  const speaker = post.transcription?.turn?.speaker ?? post.speaker;
+  if (speaker)
+    return {
+      name: speaker.name,
+      url: speaker.memberId ? people.get(speaker.memberId)?.avatar : null,
+    };
   const member = post.authorId && people.get(post.authorId);
   const name =
     post.authorAgent ||
@@ -105,6 +121,15 @@ function Face({
   people: People;
   size?: number;
 }) {
+  const speaker = who.transcription?.turn?.speaker ?? who.speaker;
+  if (speaker)
+    return (
+      <SpeakerFace
+        speaker={speaker}
+        size={size}
+        url={people.get(speaker.memberId ?? "")?.avatar}
+      />
+    );
   const author = byline(who, people);
   return who.authorAgent ? (
     <span
@@ -315,7 +340,7 @@ function ReactionBar({
             </span>
           </button>
         )}
-        {root && writable && post.isPrivate && (
+        {root && writable && post.isPrivate && !post.transcription && (
           <PublicationShortcut post={post} />
         )}
       </div>
@@ -349,7 +374,8 @@ function Actions({
     (post.linkCounts?.draftPullRequests ?? 0) +
     (post.linkCounts?.openPullRequests ?? 0) +
     (post.linkCounts?.mergedPullRequests ?? 0);
-  const replies = post.replyCount > 0 && !root;
+  const replyCount = post.replyCount;
+  const replies = replyCount > 0 && !root;
   if (
     !replies &&
     !post.reactions.length &&
@@ -370,8 +396,8 @@ function Actions({
               type="button"
               data-unread={unread || undefined}
               aria-label={
-                post.replyCount +
-                (post.replyCount === 1 ? " reply" : " replies") +
+                replyCount +
+                (replyCount === 1 ? " reply" : " replies") +
                 (unread ? ", unread" : "")
               }
               onClick={open}
@@ -384,6 +410,7 @@ function Actions({
                       .map((who) => (
                         <Face
                           key={
+                            who.speaker?.id ??
                             who.authorCloudAgent?.id ??
                             who.authorAgent ??
                             who.authorId ??
@@ -399,7 +426,7 @@ function Actions({
                   )}
                   {unread && <span className="m-reply-dot" />}
                 </span>
-                {post.replyCount} {post.replyCount === 1 ? "reply" : "replies"}
+                {replyCount} {replyCount === 1 ? "reply" : "replies"}
               </span>
             </button>
           )}
@@ -736,7 +763,8 @@ function Message({
     if (root) onReply?.();
     else ui.go({ kind: "thread", id: post.id });
   };
-  const author = post.authorId;
+  const speaker = post.transcription?.turn?.speaker;
+  const author = speaker ? speaker.memberId : post.authorId;
   const active = !post.deletedAt;
   if (!active) {
     return (
@@ -779,6 +807,7 @@ function Message({
     (post.subChannel?.canPost ?? channel?.canPost) === true;
   const own = writable && canEdit(post, ui.me.member.id);
   const editing = own && edits?.editing === post.id;
+  const processing = processingRecording(post);
   if (post.type === "activity" && post.activity) {
     const names =
       post.activity.type === "added"
@@ -864,6 +893,7 @@ function Message({
           <small>
             <Face who={source} size={20} people={people} />
             <strong>{byline(source, people).name}</strong>
+            {processingRecording(source) && <TranscriptBadge />}
             <span className="m-ellipsis">
               {source.location} · {postDate(source.postedAt)}
             </span>
@@ -970,9 +1000,20 @@ function Message({
         <button
           className="m-when"
           type="button"
+          data-transcript={
+            (!root && post.transcription?.status === "ready") || undefined
+          }
           data-apple-trigger={root ? undefined : system?.token}
           onClick={(e) => {
             if (root) return open();
+            // Otherwise the closing sheet restores the extended touch target
+            // as a keyboard focus ring over the first line of speech.
+            if (
+              post.transcription?.status === "ready" &&
+              document.documentElement.dataset.input === "touch" &&
+              e.detail > 0
+            )
+              e.currentTarget.blur();
             if (system) {
               system.present(e.currentTarget);
               const draft = document.activeElement;
@@ -1002,6 +1043,7 @@ function Message({
           )}
         </button>
         {post.isPrivate && <PrivateBadge />}
+        {processing && <TranscriptBadge />}
         {editing && (
           <span className="m-edit-marker">
             <PencilIcon size={14} aria-hidden />
@@ -1027,7 +1069,17 @@ function Message({
             <GitPullRequestIcon size={14} /> Pull request
           </small>
         )}
-        {root && post.type === "pr" ? (
+        {processing ? (
+          <>
+            <button type="button" className="tx-feed-title" onClick={open}>
+              Transcribed conversation
+            </button>
+            <Status
+              post={processing}
+              recorder={post.authorId === ui.me.member.id}
+            />
+          </>
+        ) : root && post.type === "pr" ? (
           <PullDiscussion post={post} summary={pullSummary}>
             {content}
           </PullDiscussion>

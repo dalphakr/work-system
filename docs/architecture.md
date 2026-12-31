@@ -53,6 +53,10 @@ Work System 앱의 구조와, 여러 세션이 같은 저장소에서 병렬로 
 - 상태가 바뀌면 명령이 이벤트를 발행한다. 이벤트는 워크스페이스 단위의 순번과 함께 DB에 저장되고 WebSocket으로 전달된다. 클라이언트는 마지막 순번을 기억하고, 다시 접속하면 그 뒤의 이벤트를 받는다.
 - 이벤트에는 볼 수 있는 범위(채널, 사용자)가 붙고, 서버는 연결마다 권한이 있는 이벤트만 보낸다.
 
+## Recorded conversations
+
+[Channel transcription](transcription-engine.md) turns local microphone and meeting audio into ordinary channel posts. The recording device performs speech recognition and initial speaker separation. The server checks channel access and creates a processing post before the selected workspace or personal model groups the text into topics and proposes wording and speaker corrections. Each private recording requires explicit permission before its text can go to a workspace model. It then commits one child post per topic and all speaker turns under their topics in a single transaction. Ordinary replies work at every level. Only generated posts have transcript metadata. Each recorded turn links to its topic and its own post. Authorized readers can use those links to move between the discussion and the chronological original, which excludes later replies. Paired control sessions exchange temporary text, timing and control signals. Audio and speaker features stay on the device that captured them.
+
 ## Thread context and agent history
 
 A turn has three independent coordinates. The selected post identifies the task. The conversation boundary determines which parent turns and completed items can be referenced. The current reader determines which of those sources are still visible. Neither a cached answer nor a previous approval grants access to a source or permission to act.

@@ -147,6 +147,9 @@ export interface ThreadMenuItemsProps {
   canReact?: boolean;
   /** The viewer wrote the thread: Edit, Make public, and Delete. */
   isAuthor?: boolean;
+  /** Generated posts are managed at the recording root. */
+  generated?: boolean;
+  transcriptActions?: React.ReactNode;
   /**
    * The owner's prompt of a finished run in their AI thread or side chat,
    * including the side chat's root prompt (04 4-13, D-36). Edit and resend
@@ -198,6 +201,8 @@ export function ThreadMenuItems({
   canReply = false,
   canReact = false,
   isAuthor = false,
+  generated = false,
+  transcriptActions,
   canEditAndResend = false,
   canStopAgent = false,
   agentReply,
@@ -280,6 +285,7 @@ export function ThreadMenuItems({
           onSelect={() => onAction?.("view-context")}
         />
       )}
+      {transcriptActions}
       {inChannelFeed ? (
         <MenuAction
           icon={<MailIcon aria-hidden />}
@@ -318,7 +324,7 @@ export function ThreadMenuItems({
           onSelect={() => onAction?.("save-for-later")}
         />
       )}
-      {isAuthor ? (
+      {isAuthor && !generated ? (
         <MenuAction
           icon={<PencilIcon aria-hidden />}
           label="Edit"
@@ -333,7 +339,7 @@ export function ThreadMenuItems({
           onSelect={() => onAction?.("edit-and-resend")}
         />
       ) : null}
-      {isAuthor && isPrivate ? (
+      {isAuthor && isPrivate && !generated ? (
         <MenuAction
           icon={<LockOpenIcon aria-hidden />}
           label="Make public"

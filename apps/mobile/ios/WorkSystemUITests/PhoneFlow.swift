@@ -613,7 +613,7 @@ final class PhoneFlow: XCTestCase {
     }
 
     @MainActor
-    func test03Home() throws {
+    func test03Home() async throws {
         let p = Phone(self)
         try p.launch()
         // The native title is ready before the restored channel list. Let
@@ -624,6 +624,16 @@ final class PhoneFlow: XCTestCase {
             if label == "Threads" {
                 p.wait(p.button("Try again"), "Interrupted first load")
                 p.capture("81-feed-failed")
+                // Only release the fixture outage after observing it. The
+                // actual retry must still come from the visible button.
+                let origin = try XCTUnwrap(ProcessInfo.processInfo.environment["MOBILE_TEST_ORIGIN"])
+                let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator.restoreFeed"))
+                guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+                var request = URLRequest(url: url, timeoutInterval: 15)
+                request.httpMethod = "POST"
+                request.setValue("iphone", forHTTPHeaderField: "X-XCTest")
+                let (_, response) = try await URLSession.shared.data(for: request)
+                XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 204)
                 p.exact("Try again")
                 p.text("Kicking off the mobile pass")
                 p.capture("82-feed-recovered")

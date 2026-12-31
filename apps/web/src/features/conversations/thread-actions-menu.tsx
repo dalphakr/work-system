@@ -68,6 +68,8 @@ import {
   useThreadPreference,
 } from "./thread-preferences";
 import { useThreadRowOpen } from "./thread-row-open";
+import { recordingRoot } from "./transcription/native";
+import { TranscriptMenu } from "./transcription/reader";
 
 const Items = createContext<ReactNode>(null);
 export function ThreadMore({
@@ -367,7 +369,13 @@ function ActionSurface(
     thread.subChannel?.type ?? (room.isSuccess ? room.data.type : undefined);
   const canCreateIssueInProject =
     visibleThread && !!sourceType && isDataChannel(sourceType);
-  const isAuthor = thread.authorId === p.session.member.id && writable;
+  // Attribution never grants account actions. Only the recorder can
+  // withdraw the whole recording. Topic titles and speech are generated.
+  const isAuthor =
+    thread.authorId === p.session.member.id &&
+    writable &&
+    (!thread.transcription ||
+      (recordingRoot(thread) && thread.transcription.canManage));
   // Matches the menu's Delete: an Issue with pull requests can't be deleted (03 IS-18).
   const deleteBlocked = !!thread.isIssue && p.issueHasPullRequests !== false;
   const loc = threadLocation(thread);
@@ -510,6 +518,12 @@ function ActionSurface(
           showShare={visibleThread}
           canViewContext={visibleThread}
           isAuthor={isAuthor}
+          generated={!!thread.transcription}
+          transcriptActions={
+            visibleThread && thread.transcription?.status === "ready" ? (
+              <TranscriptMenu row={thread} />
+            ) : undefined
+          }
           followed={displayed.isFollowing}
           saved={!!displayed.savedState}
           parentIsPrivate={p.parentPrivate && thread.type !== "pr"}
@@ -593,6 +607,7 @@ function ActionSurface(
           ref={row}
           render={
             <div
+              data-transcript-turn={thread.transcription?.turn?.id}
               data-visible-reply={p.visibleReplyId}
               data-thread-row-focus={p.rowFocusable ? thread.id : undefined}
               tabIndex={p.rowFocusable ? 0 : undefined}
@@ -672,7 +687,7 @@ function ActionSurface(
                 void action("mark-unread");
                 return;
               }
-              if (key === "e" && isAuthor) {
+              if (key === "e" && isAuthor && !thread.transcription) {
                 event.preventDefault();
                 void action("edit");
                 return;

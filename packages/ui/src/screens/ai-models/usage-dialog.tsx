@@ -40,6 +40,7 @@ export type UsagePurpose =
   | "agent_run"
   | "channel_context"
   | "thread_context"
+  | "transcription"
   | "issue_title"
   | "pr_description"
   | "pr_summary"
@@ -49,6 +50,7 @@ const purposeLabels: Record<UsagePurpose, string> = {
   agent_run: "Agent run",
   channel_context: "Channel context",
   thread_context: "Thread context",
+  transcription: "Transcription",
   issue_title: "Issue title",
   pr_description: "PR description",
   pr_summary: "PR summary",
@@ -285,17 +287,20 @@ export function UsageDialogContent(props: UsageDialogContentProps) {
                           {record.modelId}
                         </TableCell>
                       )}
-                      <TableCell>
-                        {record.target && (
+                      <TableCell className="max-w-40 whitespace-normal">
+                        {record.target ? (
                           <Button
                             variant="link"
                             size="sm"
-                            className="h-auto p-0"
+                            title={record.target}
+                            className="line-clamp-2 h-auto max-w-full p-0 text-left wrap-anywhere whitespace-normal"
                             onClick={() => onOpenTarget?.(record)}
                           >
                             {record.target}
                           </Button>
-                        )}
+                        ) : record.purpose === "transcription" ? (
+                          <span className="text-muted-foreground">Private</span>
+                        ) : null}
                       </TableCell>
                       <TableCell>{record.member}</TableCell>
                     </TableRow>

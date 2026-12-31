@@ -296,21 +296,23 @@ export function ThreadRow({
           parent ? () => open({ kind: "thread", id: parent.id }) : undefined
         }
         author={
-          row.authorCloudAgent
-            ? postAuthor(row, [
-                author ?? {
-                  id: row.authorId ?? "",
-                  name: row.authorName,
-                  active: true,
-                },
-              ])
-            : {
-                name: row.authorAgent ?? row.authorName,
-                isAgent: Boolean(row.authorAgent),
-                avatarSrc: row.authorAgent
-                  ? undefined
-                  : (author?.avatar ?? undefined),
-              }
+          row.transcription?.turn
+            ? postAuthor(row, people.data?.members, access.session.member)
+            : row.authorCloudAgent
+              ? postAuthor(row, [
+                  author ?? {
+                    id: row.authorId ?? "",
+                    name: row.authorName,
+                    active: true,
+                  },
+                ])
+              : {
+                  name: row.authorAgent ?? row.authorName,
+                  isAgent: Boolean(row.authorAgent),
+                  avatarSrc: row.authorAgent
+                    ? undefined
+                    : (author?.avatar ?? undefined),
+                }
         }
         withAgent={!row.authorCloudAgent && (row.authorAgent?.trim() || false)}
         {...postTimestamp(

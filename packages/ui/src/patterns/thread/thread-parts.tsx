@@ -16,6 +16,7 @@ import {
   CloudIcon,
   CloudOffIcon,
   LockIcon,
+  UserRoundIcon,
   XIcon,
 } from "lucide-react";
 import type * as React from "react";
@@ -33,6 +34,8 @@ import { ThreadTimestamp } from "./thread-timestamp";
 export type ThreadSize = "standard" | "compact" | "floating";
 
 export interface ThreadPerson {
+  /** An unassigned speaker has no initials or member profile. */
+  unknownSpeaker?: boolean;
   id?: string;
   name: string;
   /** Member name used for initials when the displayed name includes a status. */
@@ -108,7 +111,8 @@ export function ThreadAuthorName({
   );
 }
 
-function avatarInitials(person: ThreadPerson) {
+function avatarFallback(person: ThreadPerson) {
+  if (person.unknownSpeaker) return <UserRoundIcon aria-hidden />;
   return person.isGitHub
     ? person.name.charAt(0).toUpperCase()
     : nameInitials(person.avatarName ?? person.name);
@@ -192,7 +196,7 @@ export function ThreadAvatar({
       {person.avatarSrc ? (
         <AvatarImage src={person.avatarSrc} alt={person.name} />
       ) : null}
-      <AvatarFallback>{avatarInitials(person)}</AvatarFallback>
+      <AvatarFallback>{avatarFallback(person)}</AvatarFallback>
       {withAgent ? (
         <AvatarBadge
           role="img"
@@ -233,7 +237,7 @@ export function ThreadStackAvatar({
         ) : person.isAgent ? (
           <BotIcon />
         ) : (
-          avatarInitials(person)
+          avatarFallback(person)
         )}
       </AvatarFallback>
     </Avatar>
@@ -285,6 +289,7 @@ export interface ThreadHeaderProps
   timestamp: string;
   /** Exact local date and time for the Tooltip (01 T-08). */
   timestampTitle?: string;
+  afterTimestamp?: React.ReactNode;
   /** Where the post is, such as `# general`. Shown in the Shares section of a thread. */
   location?: string;
   status?: ThreadStatus;
@@ -309,6 +314,7 @@ export function ThreadHeader({
   viaPlugin,
   timestamp,
   timestampTitle,
+  afterTimestamp,
   location,
   status,
   runStatus,
@@ -338,6 +344,7 @@ export function ThreadHeader({
         exact={timestampTitle}
         className="shrink-0 text-paragraph-small text-muted-foreground"
       />
+      {status !== "private" && afterTimestamp}
       {notSynced ? <NotSyncedMark /> : null}
       {saved ? (
         <BookmarkIcon
@@ -361,6 +368,7 @@ export function ThreadHeader({
           byCloudAgent={cloudAgent !== undefined}
         />
       ) : null}
+      {status === "private" && afterTimestamp}
       {runStatus && (
         <AgentRunBadge status={runStatus} pending={pendingRequests} />
       )}

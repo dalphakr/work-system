@@ -5,6 +5,8 @@ import {
   notifications,
   threadReactions,
   threads,
+  transcriptPosts,
+  transcriptTopics,
 } from "@work-system/db/schema/conversations";
 import { dataOnlyPulls } from "@work-system/db/schema/data-pulls";
 import {
@@ -97,6 +99,7 @@ import {
   type TimelineSide,
   timelineWindow,
 } from "./timeline-window.ts";
+import { isTranscriptPost } from "./transcript-views.ts";
 import { firstUnreadReplyId } from "./unread.ts";
 import { threadView, threadViews } from "./views.ts";
 
@@ -300,6 +303,7 @@ export async function postThread(
       previous.dataReviewRdbId !==
         (input.dataReviewRdbId ?? parent?.dataReviewRdbId ?? null) ||
       previous.deletedAt ||
+      (await isTranscriptPost(ctx, id)) ||
       previous.isPrivate !== !!input.isPrivate ||
       !!input.sendToChannel !== previous.sendToChannel
     ) {
@@ -471,7 +475,16 @@ async function listPage(
     swaps && cursor
       ? sql`coalesce((select ${swaps.orderId} from ${swaps} where ${swaps.postId} = ${cursor.id}), ${cursor.id})`
       : cursor?.id;
-  const rowKey = sql`(${postedAt}, ${threads.createdAt}, ${orderId})`;
+  // Only recording roots can have human replies before their topics appear.
+  // The uncorrelated parent check runs once per query. Ordinary windows skip
+  // the topic lookup, and the cursor uses exactly the same key as the rows.
+  const afterTopics = (id: typeof threads.id | string) => sql<boolean>`case
+    when exists (select from ${transcriptPosts} where ${transcriptPosts.rootId} = ${parentId})
+    then not exists (select from ${transcriptTopics} where ${transcriptTopics.threadId} = ${id})
+    else true end`;
+  const replyOrder = parentId ? afterTopics(threads.id) : undefined;
+  const replyPrefix = replyOrder ? sql`${replyOrder},` : sql``;
+  const rowKey = sql`(${replyPrefix} ${postedAt}, ${threads.createdAt}, ${orderId})`;
   const bound = (side: TimelineSide) => {
     if (!side) return undefined;
     if (at)
@@ -486,7 +499,8 @@ async function listPage(
         : sql`${rowKey} >= ${anchor}`;
     }
     if (!cursor) return undefined;
-    const anchor = sql`(${cursor.publishedAt ?? cursor.createdAt}::timestamptz, ${cursor.createdAt}::timestamptz, ${cursorOrderId})`;
+    const prefix = replyOrder ? sql`${afterTopics(cursor.id)},` : sql``;
+    const anchor = sql`(${prefix} ${cursor.publishedAt ?? cursor.createdAt}::timestamptz, ${cursor.createdAt}::timestamptz, ${cursorOrderId})`;
     if (side === "before") return sql`${rowKey} < ${anchor}`;
     return side === "after"
       ? sql`${rowKey} > ${anchor}`
@@ -509,10 +523,13 @@ async function listPage(
       .$dynamic();
     if (children) query.leftJoin(children, eq(children.id, threads.channelId));
     if (swaps) query.leftJoin(swaps, eq(swaps.postId, threads.id));
-    const order =
-      side === "after" || side === "from"
-        ? [asc(postedAt), asc(threads.createdAt), asc(orderId)]
-        : [desc(postedAt), desc(threads.createdAt), desc(orderId)];
+    const direction = side === "after" || side === "from" ? asc : desc;
+    const order = [
+      ...(replyOrder ? [direction(replyOrder)] : []),
+      direction(postedAt),
+      direction(threads.createdAt),
+      direction(orderId),
+    ];
     const rows = await query
       .where(
         and(
@@ -695,6 +712,10 @@ async function publish(
   publishReviewReply?: PublishReviewReply,
 ) {
   const target = await requireThread(ctx, input.threadId);
+  if (await isTranscriptPost(ctx, target.id))
+    denied(
+      "A transcript cannot be published with the ordinary thread controls.",
+    );
   const dataOnly =
     target.type === "pr" && !!input.data_changes && !input.expectedHeadSha;
   if (
@@ -1018,6 +1039,7 @@ export function registerThreads(
         t.isPrivate &&
         !t.deletedAt &&
         !access &&
+        !thread.transcription &&
         t.authorId === ctx.actor.memberId && {
           publicationRevision: await previewPublication(ctx, t),
         }),
@@ -1031,6 +1053,8 @@ export function registerThreads(
     c.editThread,
     async ({ threadId, body, file_mentions, expectedPost }, ctx) => {
       const t = await requireThread(ctx, threadId, "author");
+      if (await isTranscriptPost(ctx, t.id))
+        denied("Use the transcript to correct a speaker.");
       if (
         expectedPost &&
         (t.isPrivate !== expectedPost.isPrivate || t.body !== expectedPost.body)

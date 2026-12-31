@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { members, user } from "@work-system/db/schema/account";
 import type { ContextEdit } from "@work-system/db/schema/context";
-import { threads } from "@work-system/db/schema/conversations";
+import { threads, transcriptTurns } from "@work-system/db/schema/conversations";
 import { projectIssues, projectPulls } from "@work-system/db/schema/projects";
 import { isDataChannel } from "@work-system/protocol/data-channels";
 import { and, eq, isNull, sql } from "drizzle-orm";
@@ -13,6 +13,7 @@ import {
   visibleChannel,
   visiblePost,
 } from "../conversations/access.js";
+import { transcriptByline } from "../conversations/transcript-views.ts";
 import type { Post } from "./data.js";
 
 export const hash = (value: string) =>
@@ -128,7 +129,7 @@ export async function liveSources(
       editedAt: threads.editedAt,
       syncRevision: threads.syncRevision,
       authorId: threads.authorId,
-      author: user.name,
+      author: transcriptByline,
       agent: threads.authorAgent,
       cloud: threads.authorCloudAgentId,
       kind: threads.agentPostKind,
@@ -143,6 +144,7 @@ export async function liveSources(
     })
     .from(threads)
     .leftJoin(user, eq(user.id, threads.authorId))
+    .leftJoin(transcriptTurns, eq(transcriptTurns.threadId, threads.id))
     .leftJoin(
       projectIssues,
       and(

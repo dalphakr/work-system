@@ -3,12 +3,14 @@ import {
   type AnyPgColumn,
   boolean,
   check,
+  foreignKey,
   index,
   integer,
   jsonb,
   primaryKey,
   text,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
@@ -379,5 +381,148 @@ export const attachmentRefs = internalSchema.table(
   (t) => [
     primaryKey({ columns: [t.attachmentId, t.postId] }),
     index("thread_attachment_refs_post").on(t.postId),
+  ],
+);
+
+// The audience is fixed at capture time, independent of generic thread publication.
+export const transcriptPosts = internalSchema.table("transcript_posts", {
+  rootId: text("root_id")
+    .primaryKey()
+    .references(() => threads.id, { onDelete: "cascade" }),
+  isPrivate: boolean("is_private").notNull(),
+  source: text("source", { enum: ["room", "call", "mac", "file"] }).notNull(),
+  status: text("status", {
+    enum: ["receiving", "separating", "organizing", "ready", "failed"],
+  }).notNull(),
+  durationMs: integer("duration_ms").notNull(),
+  recordedAt: instant("recorded_at"),
+  completionHash: text("completion_hash"),
+  modelScope: text("model_scope", {
+    enum: ["workspace", "personal"],
+  }).notNull(),
+  aiModelId: uuid("ai_model_id").notNull(),
+  modelId: text("model_id").notNull(),
+  allowPrivate: boolean("allow_private").notNull().default(false),
+  personalPending: text("personal_pending"),
+  personalCalls: integer("personal_calls").notNull().default(0),
+  attempt: integer("attempt").notNull().default(0),
+  speakerCount: integer("speaker_count").notNull().default(0),
+  revision: integer("revision").notNull().default(0),
+  incomplete: boolean("incomplete").notNull().default(false),
+  error: text("error"),
+  modelFailed: boolean("model_failed").notNull().default(false),
+  progressAt: instant("progress_at").notNull().defaultNow(),
+});
+
+// Keep retired call IDs across retries so a late response can never claim
+// a new authorization. The binding is a digest, never a session token.
+export const transcriptPersonalGrants = internalSchema.table(
+  "transcript_personal_grants",
+  {
+    callId: uuid("call_id").primaryKey(),
+    rootId: text("root_id")
+      .notNull()
+      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    attempt: integer("attempt").notNull(),
+    binding: text("binding").notNull(),
+  },
+  (t) => [index("transcript_personal_grants_root").on(t.rootId)],
+);
+
+// Short-lived model receipts. No prompt, audio or raw provider credentials.
+export const transcriptBatches = internalSchema.table(
+  "transcript_batches",
+  {
+    rootId: text("root_id")
+      .notNull()
+      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    promptHash: text("prompt_hash").notNull(),
+    startTurn: integer("start_turn").notNull(),
+    confirmed: boolean("confirmed").notNull().default(false),
+    expiresAt: instant("expires_at").notNull(),
+    sealedReply: text("sealed_reply").notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: "transcript_batches_pk",
+      columns: [t.rootId, t.promptHash],
+    }),
+    index("transcript_batches_expiry").on(t.expiresAt),
+    index("transcript_batches_position").on(t.rootId, t.startTurn),
+  ],
+);
+
+export const transcriptTopics = internalSchema.table(
+  "transcript_topics",
+  {
+    threadId: text("thread_id")
+      .primaryKey()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    rootId: text("root_id")
+      .notNull()
+      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    topic: integer("topic").notNull(),
+  },
+  (t) => [unique("transcript_topic_number").on(t.rootId, t.topic)],
+);
+
+// The native reply ID is also the immutable original span ID. Speaker IDs
+// are local to this recording and never derived from names or account IDs.
+export const transcriptTurns = internalSchema.table(
+  "transcript_turns",
+  {
+    threadId: text("thread_id")
+      .primaryKey()
+      .references(() => threads.id, { onDelete: "cascade" }),
+    rootId: text("root_id").notNull(),
+    ordinal: integer("ordinal").notNull(),
+    startMs: integer("start_ms").notNull(),
+    endMs: integer("end_ms").notNull(),
+    topic: integer("topic").notNull(),
+    topicTitle: text("topic_title"),
+    original: text("original").notNull(),
+    originalSpeaker: text("original_speaker").notNull(),
+    modelSpeaker: text("model_speaker").notNull(),
+    uncertain: boolean("uncertain").notNull(),
+    speakerId: text("speaker_id").notNull(),
+    speakerNumber: integer("speaker_number").notNull(),
+    speakerName: text("speaker_name").notNull(),
+    memberId: text("member_id"),
+  },
+  (t) => [
+    uniqueIndex("transcript_turn_order").on(t.rootId, t.ordinal),
+    foreignKey({
+      name: "transcript_turn_topic_fk",
+      columns: [t.rootId, t.topic],
+      foreignColumns: [transcriptTopics.rootId, transcriptTopics.topic],
+    }).onDelete("cascade"),
+  ],
+);
+
+type TranscriptIdentity = {
+  id: string;
+  name: string;
+  memberId?: string;
+  number: number;
+};
+export const transcriptCorrections = internalSchema.table(
+  "transcript_corrections",
+  {
+    rootId: text("root_id")
+      .notNull()
+      .references(() => transcriptPosts.rootId, { onDelete: "cascade" }),
+    revision: integer("revision").notNull(),
+    actorId: text("actor_id").notNull(),
+    threadId: text("thread_id").notNull(),
+    scope: text("scope", { enum: ["speaker", "turn"] }).notNull(),
+    previous: jsonb("previous").$type<TranscriptIdentity>().notNull(),
+    replacement: jsonb("replacement").$type<TranscriptIdentity>().notNull(),
+    createdAt: instant("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({
+      name: "transcript_corrections_pk",
+      columns: [t.rootId, t.revision],
+    }),
   ],
 );

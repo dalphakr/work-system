@@ -79,6 +79,7 @@ import { usePhonePush } from "./push";
 import { usePushActivation } from "./push-open";
 import { ThreadContext } from "./thread-context";
 import { ChannelScreen, ThreadDetail } from "./timeline";
+import { CaptureReturn, TranscriptionSession } from "./transcription-session";
 import {
   avatarInitials,
   Header,
@@ -466,6 +467,13 @@ function Phone({
       ));
   const back = useCallback(() => {
     if (leaving.current) return;
+    const consent = document.querySelector<HTMLDialogElement>(
+      "dialog.tx-model-consent[open]",
+    );
+    if (consent) {
+      consent.close();
+      return;
+    }
     if (sheets.length) {
       setSheets((v) =>
         v.at(-1)?.canDismiss?.() === false ? v : v.slice(0, -1),
@@ -613,70 +621,73 @@ function Phone({
   usePushActivation(ui, sheets.length > 0 || leaving.current);
   return (
     <WorkspaceContext.Provider value={ui}>
-      {appleUI && <SystemTabs root={hasTabs} overlay={sheets.length > 0} />}
-      <main
-        className="m-shell"
-        data-root={hasTabs || undefined}
-        onTouchStart={(e) => {
-          const point = e.touches[0];
-          touch.current =
-            api.platform === "ios" &&
-            point &&
-            point.clientX <= 22 &&
-            !isRoot &&
-            !sheets.length
-              ? { x: point.clientX, y: point.clientY }
-              : undefined;
-        }}
-        onTouchEnd={(e) => {
-          const point = e.changedTouches[0],
-            start = touch.current;
-          touch.current = undefined;
-          if (
-            point &&
-            start &&
-            point.clientX - start.x > 86 &&
-            Math.abs(point.clientY - start.y) < 48
-          )
-            back();
-        }}
-      >
-        {isRoot && <RootHeader />}
-        {connection === "offline" && (
-          <div className="f-net" role="status">
-            <LoaderCircleIcon size={16} aria-hidden className="spin" />
-            Reconnecting…
-          </div>
-        )}
-        <Boundary
-          key={entry.id}
-          onReset={isRoot && nav.tab === "home" ? undefined : back}
+      <TranscriptionSession>
+        {appleUI && <SystemTabs root={hasTabs} overlay={sheets.length > 0} />}
+        <main
+          className="m-shell"
+          data-root={hasTabs || undefined}
+          onTouchStart={(e) => {
+            const point = e.touches[0];
+            touch.current =
+              api.platform === "ios" &&
+              point &&
+              point.clientX <= 22 &&
+              !isRoot &&
+              !sheets.length
+                ? { x: point.clientX, y: point.clientY }
+                : undefined;
+          }}
+          onTouchEnd={(e) => {
+            const point = e.changedTouches[0],
+              start = touch.current;
+            touch.current = undefined;
+            if (
+              point &&
+              start &&
+              point.clientX - start.x > 86 &&
+              Math.abs(point.clientY - start.y) < 48
+            )
+              back();
+          }}
         >
-          <MessageDeletions>
-            <Screen route={entry.route} />
-          </MessageDeletions>
-        </Boundary>
-        {hasTabs && !appleUI && <TabBar />}
-        {notice && (!notice.visit || notice.visit === visit) && (
-          <div className="f-toast in" role="status">
-            <span>{notice.message}</span>
-            {notice.action && (
-              <button
-                type="button"
-                onClick={() => {
-                  setNotice(undefined);
-                  notice.action?.run();
-                }}
-              >
-                {notice.action.label}
-              </button>
-            )}
-          </div>
+          {isRoot && <RootHeader />}
+          <CaptureReturn />
+          {connection === "offline" && (
+            <div className="f-net" role="status">
+              <LoaderCircleIcon size={16} aria-hidden className="spin" />
+              Reconnecting…
+            </div>
+          )}
+          <Boundary
+            key={entry.id}
+            onReset={isRoot && nav.tab === "home" ? undefined : back}
+          >
+            <MessageDeletions>
+              <Screen route={entry.route} />
+            </MessageDeletions>
+          </Boundary>
+          {hasTabs && !appleUI && <TabBar />}
+          {notice && (!notice.visit || notice.visit === visit) && (
+            <div className="f-toast in" role="status">
+              <span>{notice.message}</span>
+              {notice.action && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotice(undefined);
+                    notice.action?.run();
+                  }}
+                >
+                  {notice.action.label}
+                </button>
+              )}
+            </div>
+          )}
+        </main>
+        {sheets.length > 0 && (
+          <Sheet sheets={sheets} close={ui.close} back={back} />
         )}
-      </main>
-      {sheets.length > 0 && (
-        <Sheet sheets={sheets} close={ui.close} back={back} />
-      )}
+      </TranscriptionSession>
     </WorkspaceContext.Provider>
   );
 }

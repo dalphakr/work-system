@@ -12,6 +12,7 @@ const eventEnvelope = z.object({
   payload: z.unknown().optional(),
 });
 const modelEvent = z.object({ id: z.string() });
+const usageThread = z.object({ threadId: z.string() });
 const loginFinished = z.object({
   aiModelId: z.uuid().nullable(),
   loginId: z.uuid(),
@@ -68,6 +69,23 @@ export function useAccountEvents({
             invalidate("usage-target");
             invalidate("me");
             invalidate("github");
+            break;
+          case "thread.updated":
+          case "thread.published":
+          case "thread.deleted": {
+            const thread = usageThread.safeParse(event.data.payload);
+            if (thread.success)
+              invalidate("usage-target", "thread", thread.data.threadId);
+            break;
+          }
+          case "channel.memberLeft":
+          case "channel.updated":
+          case "projects.membershipChanged":
+          case "projects.visibilityChanged":
+          case "projects.repositoryAccessChanged":
+          case "projects.deleted":
+            invalidate("usage-target");
+            invalidate("usage");
             break;
           case "invitation.updated":
             invalidate("invites");

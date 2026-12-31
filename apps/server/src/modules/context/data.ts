@@ -6,6 +6,7 @@ import {
   attachments,
   channels,
   threads,
+  transcriptTurns,
 } from "@work-system/db/schema/conversations";
 import {
   projectIssues,
@@ -35,6 +36,7 @@ import {
   visiblePost,
 } from "../conversations/access.js";
 import { projectFolderMains } from "../conversations/folder-main.ts";
+import { transcriptByline } from "../conversations/transcript-views.ts";
 import { cachedChannel as validatedChannel } from "./channel-cache.ts";
 import { type LinkRange, neutralMarkdown } from "./conversation-content.ts";
 import { projectLinks } from "./excerpt-links.ts";
@@ -142,7 +144,7 @@ export async function loadPosts(
       syncRevision: threads.syncRevision,
       dataReviewRdbId: threads.dataReviewRdbId,
       authorId: threads.authorId,
-      author: user.name,
+      author: transcriptByline,
       agent: threads.authorAgent,
       cloudAgentId: threads.authorCloudAgentId,
       kind: threads.agentPostKind,
@@ -158,6 +160,7 @@ export async function loadPosts(
     })
     .from(threads)
     .leftJoin(user, eq(user.id, threads.authorId))
+    .leftJoin(transcriptTurns, eq(transcriptTurns.threadId, threads.id))
     .leftJoin(
       projectIssues,
       and(

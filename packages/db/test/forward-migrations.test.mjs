@@ -55,6 +55,7 @@ const dataChannelsDirectoryId = "20261207T1800_data_channels_directory";
 const cloudAgentOAuthId = "20261207T1840_cloud_agent_oauth";
 const cloudAgentEventsId = "20261207T1845_cloud_agent_events";
 const publicationId = "20261212T1300_private_pull_publication";
+const transcriptPostsId = "20261231T0400_transcript_posts";
 const mobilePushId = "20261230T0120_mobile_push";
 const agentContextAccessId = "20261228T0640_agent_context_access";
 const contextMemoryId = "20261228T0630_context_memory";
@@ -154,7 +155,7 @@ test("empty database runs all migrations and places product tables in work_syste
   );
   const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
-  assert.equal(rows.length, 77);
+  assert.equal(rows.length, 78);
   assert.equal(rows[61].id, threadPrecedingId);
   assert.equal(rows[62].id, channelRefreshId);
   assert.equal(rows[63].id, githubInstallationsId);
@@ -176,6 +177,17 @@ test("empty database runs all migrations and places product tables in work_syste
   assert.equal(rows[75].compat, "additive");
   assert.equal(rows[76].id, mobilePushId);
   assert.equal(rows[76].compat, "additive");
+  assert.equal(rows[77].id, transcriptPostsId);
+  assert.equal(rows[77].compat, "breaking");
+  assert.equal(
+    rows[77].checksum,
+    sha(
+      await readFile(
+        join(repoMigrationsDir, `${transcriptPostsId}.sql`),
+        "utf8",
+      ),
+    ),
+  );
   assert.equal(rows[58].id, privateTargetsId);
   assert.equal(rows[59].id, dataPullActivityId);
   assert.equal(rows[60].id, privateTitleId);
@@ -257,6 +269,17 @@ test("empty database runs all migrations and places product tables in work_syste
     )
   ).map((row) => row.table_name);
   assert.equal(internalTables.includes("ws_schema_version"), false);
+  assert.deepEqual(
+    internalTables.filter((name) => name.startsWith("transcript_")),
+    [
+      "transcript_batches",
+      "transcript_corrections",
+      "transcript_personal_grants",
+      "transcript_posts",
+      "transcript_topics",
+      "transcript_turns",
+    ],
+  );
   assert.equal(
     internalTables.length,
     Object.keys(generateDrizzleJson(schema).tables).filter((t) =>
@@ -326,6 +349,24 @@ test("legacy database without ws_migrations records 0000_baseline only when snap
            ('legacy-project', 'b', 'invitee', 'pending', 17)
   `);
 
+  // Pre-existing usage has only the registration's scope as evidence.
+  // The migration snapshots that audience without altering measured tokens.
+  await db.execute(
+    sql`insert into public.ws_workspace (name) values ('Legacy models')`,
+  );
+  await db.execute(
+    sql`insert into public.ws_user (id, name, email) values ('legacy-owner', 'Owner', 'owner@example.test')`,
+  );
+  await db.execute(sql`
+    insert into public.ws_model (workspace_id, creator_id, model_id, alias, base_url, secret, key_last_4, scope)
+    select w.id, 'legacy-owner', kind, kind, '', '', '', kind
+    from public.ws_workspace w cross join (values ('personal'),('workspace')) kinds(kind)
+  `);
+  await db.execute(sql`
+    insert into public.ws_model_usage (ai_model_id,model_id,purpose,member_id,input_tokens,output_tokens)
+    select id,model_id,'agent_run','legacy-owner',23,5 from public.ws_model
+  `);
+
   // Convert to a pre-runner legacy state: remove ws_migrations, install ws_schema_version in public.
   await db.execute(sql`drop table work_system_internal.ws_migrations`);
   await db.execute(
@@ -376,6 +417,25 @@ test("legacy database without ws_migrations records 0000_baseline only when snap
   );
   const migrated = await openDatabase(dir, url);
   await migrated.close();
+
+  const ledger = await db.execute(sql`
+    select model_id, personal_owner_id, input_tokens, output_tokens
+    from work_system_internal.ws_model_usage order by model_id
+  `);
+  assert.deepEqual(Array.from(ledger), [
+    {
+      model_id: "personal",
+      personal_owner_id: "legacy-owner",
+      input_tokens: 23,
+      output_tokens: 5,
+    },
+    {
+      model_id: "workspace",
+      personal_owner_id: null,
+      input_tokens: 23,
+      output_tokens: 5,
+    },
+  ]);
 
   assert.equal(await hasMigrationsTable(), true);
   const rows = await db.execute(
@@ -1054,12 +1114,13 @@ test("legacy database without ws_migrations records 0000_baseline only when snap
         contextMemoryId,
         agentContextAccessId,
         mobilePushId,
+        transcriptPostsId,
       ].map(async (id) => ({
         id,
         checksum: sha(
           await readFile(join(repoMigrationsDir, `${id}.sql`), "utf8"),
         ),
-        compat: "additive",
+        compat: id === transcriptPostsId ? "breaking" : "additive",
       })),
     )),
   ]);
@@ -1312,6 +1373,7 @@ test("1300 seeds existing channel OIDs from the last snapshot and live names wit
   await rm(join(older, tableIdentityId + ".sql"));
   await rm(join(older, anchorPrivilegesId + ".sql"));
   await rm(join(older, mentionReplyId + ".sql"));
+  await rm(join(older, `${transcriptPostsId}.sql`));
   await rm(join(older, `${mobilePushId}.sql`));
   await rm(join(older, `${agentContextAccessId}.sql`));
   await rm(join(older, `${contextMemoryId}.sql`));
@@ -1666,6 +1728,7 @@ test("runs each migration in its own transaction, rejects checksum changes, allo
     { id: contextMemoryId, compat: "additive" },
     { id: agentContextAccessId, compat: "additive" },
     { id: mobilePushId, compat: "additive" },
+    { id: transcriptPostsId, compat: "breaking" },
     { id: "20990101T0000_add_demo_table", compat: "additive" },
   ]);
   const [partialExists] = await db.execute(

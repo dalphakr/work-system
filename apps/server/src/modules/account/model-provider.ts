@@ -83,6 +83,7 @@ async function request(
   url: string,
   init: RequestInit,
   connectTest?: Credentials,
+  timeoutMs = 30_000,
 ) {
   const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
   if (isIP(host) && metadataAddress(host)) throw metadataDenied();
@@ -91,8 +92,8 @@ async function request(
     ...init,
     dispatcher,
     signal: init.signal
-      ? AbortSignal.any([init.signal, AbortSignal.timeout(30000)])
-      : AbortSignal.timeout(30000),
+      ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+      : AbortSignal.timeout(timeoutMs),
     redirect: "error" as const,
   };
   try {
@@ -185,6 +186,78 @@ export async function providerCatalog(provider: string, c: Credentials) {
 export async function discover(provider: string, c: Credentials) {
   return new Set((await providerCatalog(provider, c)).map((m) => m.id));
 }
+const textBlocks = z.object({
+  stop_reason: z.enum(["end_turn", "stop_sequence"]).nullish(),
+  content: z.array(z.object({ type: z.literal("text"), text: z.string() })),
+});
+const textChoice = z.object({
+  choices: z.tuple([
+    z.object({
+      finish_reason: z.literal("stop").nullish(),
+      message: z.object({
+        role: z.literal("assistant").optional(),
+        content: z.string(),
+        refusal: z.null().optional(),
+        tool_calls: z.array(z.never()).length(0).nullish(),
+        function_call: z.null().optional(),
+      }),
+    }),
+  ]),
+});
+
+const tokenCount = z.int().nonnegative().max(2_147_483_647).nullish();
+const measured = z.object({
+  usage: z
+    .object({
+      input_tokens: tokenCount,
+      output_tokens: tokenCount,
+      prompt_tokens: tokenCount,
+      completion_tokens: tokenCount,
+    })
+    .nullish(),
+});
+
+async function readTranscriptReply(response: Response, anthropic: boolean) {
+  const reader = response.body?.getReader();
+  try {
+    if (!reader) throw new Error();
+    const decoder = new TextDecoder("utf-8", { fatal: true });
+    let size = 0;
+    let data = "";
+    for (;;) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > 256 * 1024) throw new Error();
+      data += decoder.decode(part.value, { stream: true });
+    }
+    const json: unknown = JSON.parse(data + decoder.decode());
+    const { usage } = measured.parse(json);
+    // A truncated or tool-bearing response can still have measured usage.
+    // Account for it without returning that content to the recording device.
+    const text = anthropic
+      ? textBlocks
+          .safeParse(json)
+          .data?.content.map((part) => part.text)
+          .join("")
+      : textChoice.safeParse(json).data?.choices[0].message.content;
+    return {
+      text: text ?? "",
+      inputTokens:
+        (anthropic ? usage?.input_tokens : usage?.prompt_tokens) ?? null,
+      outputTokens:
+        (anthropic ? usage?.output_tokens : usage?.completion_tokens) ?? null,
+    };
+  } catch {
+    throw new CommandError(
+      "model_unavailable",
+      "The model did not return a usable reply.",
+      502,
+    );
+  } finally {
+    await reader?.cancel().catch(() => {});
+  }
+}
 const count = z.number().int().nonnegative().optional();
 export async function complete(
   provider: string,
@@ -194,8 +267,14 @@ export async function complete(
   signal?: AbortSignal,
   onText?: (text: string) => Promise<void>,
   connectTest = false,
+  task?: "transcription",
 ) {
   const anthropic = provider === "anthropic";
+  const budget = connectTest
+    ? 64
+    : anthropic || task === "transcription"
+      ? 2048
+      : undefined;
   const response = await request(
     c.baseUrl + (anthropic ? "/messages" : "/chat/completions"),
     {
@@ -205,13 +284,10 @@ export async function complete(
       body: JSON.stringify({
         model,
         messages: [{ role: "user", content: prompt }],
-        ...(anthropic
-          ? { max_tokens: connectTest ? 64 : 2048 }
-          : connectTest && provider === "openai"
-            ? { max_completion_tokens: 64 }
-            : connectTest
-              ? { max_tokens: 64 }
-              : {}),
+        ...(budget &&
+          (provider === "openai"
+            ? { max_completion_tokens: budget }
+            : { max_tokens: budget })),
         ...(onText ? { stream: true } : {}),
         ...(onText && provider === "openai"
           ? { stream_options: { include_usage: true } }
@@ -219,8 +295,10 @@ export async function complete(
       }),
     },
     connectTest ? c : undefined,
+    task === "transcription" ? 90_000 : undefined,
   );
   if (onText) return readModelStream(response, anthropic, onText);
+  if (task === "transcription") return readTranscriptReply(response, anthropic);
   const json: unknown = await response.json();
   let text: string | undefined,
     inputTokens: number | undefined,

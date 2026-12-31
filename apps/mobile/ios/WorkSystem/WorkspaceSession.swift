@@ -200,6 +200,8 @@ final class WorkspaceSession {
     private var socket: URLSessionWebSocketTask?
     private let transport: URLSession
     var emit: (([String: Any]) -> Void)?
+    var recordingSessionEnded: (() -> Void)?
+    private(set) var recordingAccount: PushAccount?
 
     init(device: PushDevice, storage: SessionStorage, config: URLSessionConfiguration, commandsURL: URL?) {
         self.device = device
@@ -223,13 +225,15 @@ final class WorkspaceSession {
         return PushEndpoint(transport: transport, base: base)
     }
 
-    private func endPushSession() {
+    private func endAccountSession() {
+        recordingAccount = nil
+        recordingSessionEnded?()
         push.reset(saved: registration?.push, server: pushEndpoint())
         registration?.push = nil
     }
 
     private func clear() throws {
-        endPushSession()
+        endAccountSession()
         disconnect()
         generation += 1
         registration = nil
@@ -359,7 +363,7 @@ final class WorkspaceSession {
             if let restored { _ = try WorkspaceAddress.check(restored.origin, localConfirmed: true) }
             if let previous = registration,
                previous.origin != restored?.origin || previous.cookie != restored?.cookie {
-                endPushSession()
+                endAccountSession()
                 generation += 1
             }
             registration = restored
@@ -439,7 +443,7 @@ final class WorkspaceSession {
         if command == "auth.signOut" {
             // Capture the old cookie before sign-out can expire or replace it.
             generation += 1
-            endPushSession()
+            endAccountSession()
             try? registration?.persist(to: storage)
         }
         let start = generation
@@ -468,8 +472,9 @@ final class WorkspaceSession {
             }
             return "data:image/webp;base64," + data.base64EncodedString()
         }
-        if response.statusCode == 401 && command != "auth.signIn" && registration?.cookie.isEmpty == false {
-            endPushSession()
+        if (response.statusCode == 401 || (response.statusCode == 403 && command == "me.get")) &&
+            command != "auth.signIn" && registration?.cookie.isEmpty == false {
+            endAccountSession()
             try? registration?.persist(to: storage)
         }
         let resultBody = try JSONSerialization.jsonObject(with: data, options: .fragmentsAllowed)
@@ -481,7 +486,7 @@ final class WorkspaceSession {
                 let next = cookie.expiresDate.map({$0 <= Date()}) == true ? "" : cookie.name + "=" + cookie.value
                 if registration?.cookie != next {
                     generation += 1
-                    endPushSession()
+                    endAccountSession()
                     registration?.cookie = next
                 }
                 try registration?.persist(to: storage)
@@ -489,9 +494,11 @@ final class WorkspaceSession {
         }
         if command == "me.get", (200...299).contains(response.statusCode), let endpoint = pushEndpoint() {
             if let identity = PushAccount(origin: origin, session: resultBody) {
+                if let previous = recordingAccount, previous != identity { recordingSessionEnded?() }
+                recordingAccount = identity
                 push.authenticate(identity, saved: registration?.push, server: endpoint)
             } else {
-                endPushSession()
+                endAccountSession()
                 try? registration?.persist(to: storage)
             }
         }

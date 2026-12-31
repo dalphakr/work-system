@@ -4,12 +4,15 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./transcription-organizer": "./src/transcription-organizer.ts",
     "./*": "./src/*.ts"
   },
   "scripts": {
-    "check": "tsc --noEmit && biome check src"
+    "check": "tsc --noEmit && biome check src && node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@fugood/node-whisper-wasm": "1.2.0-rc.4",
+    "onnxruntime-web": "1.31.1",
     "zod": "catalog:"
   }
 }

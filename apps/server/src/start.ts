@@ -73,6 +73,7 @@ import {
   attachManagedReadControl,
   attachVerifiedReadControl,
 } from "./modules/structured-data/serve-control.ts";
+import { monitorRecordingDevices } from "./modules/transcription/interrupted.ts";
 import {
   checkBrowserOrigin,
   clientAddress,
@@ -581,6 +582,7 @@ try {
     console.warn(
       "Anchor cleanup is pending external database role configuration.",
     );
+  stopJobs.push(monitorRecordingDevices(database.db));
   stopJobs.push(startProjectSync(database.db, context));
   stopJobs.push(startExternalRdbHealth(database.db));
   stopJobs.push(startStructureRefresh(database.db, database.userSql.available));

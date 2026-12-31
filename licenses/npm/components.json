@@ -2030,6 +2030,18 @@
     "version": "5.3.0"
   },
   {
+    "license": "MIT",
+    "lockDigest": "681987cc38d6e67cb6902db12993d55ac422ff21255cd66407605c1ba598bab0bbe8ac2e67685522422d164cd9f0acb60eacc3fa13b307923493a1b0b69f6aef",
+    "name": "@fugood/node-whisper-wasm",
+    "notices": {
+      "https://raw.githubusercontent.com/mybigday/whisper.node/deafbc9014974a668428f4a946dfcf3b91efd703/LICENSE": "10aa7ab828b3b76e7c65"
+    },
+    "scope": "runtime",
+    "sha256": "277c656721a5621da6f2fd3545feb3da3b1d3cf0a4500aa96a138ca215f8556a",
+    "source": "https://registry.npmjs.org/@fugood/node-whisper-wasm/-/node-whisper-wasm-1.2.0-rc.4.tgz",
+    "version": "1.2.0-rc.4"
+  },
+  {
     "license": "Apache-2.0",
     "lockDigest": "8304af6e988dff5ecef536eca92b04fcecd9729bf9168e1142376780682882db81f51b3227c647857e4a8c78f56e9e4df6c9cdd9e2bc2c319749a596da1a1ff1",
     "name": "@google/genai",
@@ -8127,6 +8139,18 @@
     "version": "3.0.0"
   },
   {
+    "license": "Apache-2.0",
+    "lockDigest": "308d6ab3b2e8e12cb0d043b3525d318ecda5b287aa164bb8e0aa6781f21db87058bf39bc876fbb2bc60c421d49b55555ad4be12e9370a958b80c445e8142613d",
+    "name": "flatbuffers",
+    "notices": {
+      "LICENSE": "283ea6cc2997a1a70da0"
+    },
+    "scope": "runtime",
+    "sha256": "484129ef89da43decec3d004810863a70fad9b2aa6df6246602e58d9ba207d26",
+    "source": "https://registry.npmjs.org/flatbuffers/-/flatbuffers-25.9.23.tgz",
+    "version": "25.9.23"
+  },
+  {
     "license": "MIT",
     "lockDigest": "c33b2003a58eabed3dc2b535b6c274f6e75e47f61945a780acbf5ed703db160dc61b6c839c2da574aa71b38c6e9e9145f4382a0aa388adaddb7351d6ac9dfb5b",
     "name": "format",
@@ -8381,15 +8405,15 @@
   },
   {
     "license": "BlueOak-1.0.0",
-    "lockDigest": "6ffe969e9e3861a0d612382c51db8f78eab65ffd7f66f851a523b0288e7e4290ad2ca1a90b274c5ee4037268aa14e568b133a823e83bbd7c19ae6a73f5b53d2f",
+    "lockDigest": "cdb843a14e69a252f01c2b3e1ccb46c63f4999c3ad22efe166ed672769791cfa46ffade6e7f44dfa1c5b6eb910e3cd9861381c38b894d172fcb53b8700256bcd",
     "name": "glob",
     "notices": {
       "LICENSE.md": "e80af3fc41092353787e"
     },
     "scope": "development",
-    "sha256": "2496cc925f2b0e50b74b565ba97add36146ee3cf995c3e602f2a9e5a4333c0ba",
-    "source": "https://registry.npmjs.org/glob/-/glob-14.0.9.tgz",
-    "version": "14.0.9"
+    "sha256": "4442bea420c6d7d3cda0c4e24f3a7654b918291a1addfad1cb52e4d0ffa48876",
+    "source": "https://registry.npmjs.org/glob/-/glob-15.0.20.tgz",
+    "version": "15.0.20"
   },
   {
     "license": "Apache-2.0",
@@ -8438,6 +8462,19 @@
     "sha256": "4ce49e6df444e0e984000530452b68dae551d7f9aefe832dc6fbfbf583b0cc6a",
     "source": "https://registry.npmjs.org/graceful-fs/-/graceful-fs-4.2.12.tgz",
     "version": "4.2.12"
+  },
+  {
+    "license": "ISC",
+    "lockDigest": "63c4f8bd88447f024e4dba2e444bc6fb75c3b23afc137908afbb9ff8967405896816cb6d88753459fbc0355b11ed3c4d5096bf5a90a7c3f227a3fa7e0de06105",
+    "name": "guid-typescript",
+    "notices": {
+      "https://raw.githubusercontent.com/spdx/license-list-data/60e0de29cbcf3e83bf9d5e299972a1969516d918/text/ISC.txt": "f2ff9e66e9a9acdbffbc",
+      "package.json": "80405d53e1d798c1b01d"
+    },
+    "scope": "runtime",
+    "sha256": "29775e81a4855bc391f853e9285508a465ee50da0ccb562559ae09412a3ababc",
+    "source": "https://registry.npmjs.org/guid-typescript/-/guid-typescript-1.0.9.tgz",
+    "version": "1.0.9"
   },
   {
     "license": "MIT",
@@ -10672,6 +10709,18 @@
     "version": "11.0.30"
   },
   {
+    "license": "BlueOak-1.0.0",
+    "lockDigest": "d155501a7b5bb394457e76b0e80360041fe5d95c70c5a8784cafb28579d39294a99d088192c77e9ac1ea8998f7aa19f7893c19a455935d93df9ce402313b5c7c",
+    "name": "minimatch",
+    "notices": {
+      "LICENSE.md": "aa4c6585f201d6525bf7"
+    },
+    "scope": "development",
+    "sha256": "fbfb998d076616014b0c0a0c6c5a7ec497cf86e94fbd5d38e5acd7af0a341f6f",
+    "source": "https://registry.npmjs.org/minimatch/-/minimatch-11.0.31.tgz",
+    "version": "11.0.31"
+  },
+  {
     "license": "MIT",
     "lockDigest": "db2c8047ca8190ddd8ba17896a7529582e54ddb6f9a2c0f2c0d07c4730d5943c031dba1c009bdeaaa8f5bbcf92543ee39164f8cafb070a95aaa96a80c5bd3308",
     "name": "minimist",
@@ -10695,18 +10744,6 @@
     "sha256": "9ea43abfc0b769c3c7e3d7628838c1516e52a07614616d63028b163d2ecf46f6",
     "source": "https://registry.npmjs.org/minimisted/-/minimisted-2.0.1.tgz",
     "version": "2.0.1"
-  },
-  {
-    "license": "BlueOak-1.0.0",
-    "lockDigest": "b44047a839c8a0cff5ad7304d738246bd83a43695ca029311cbb9cece0c9e41c5b3f977873667970682d5c092ee7ddb4d02c7b762b874ce61f4810fc9fa9a6f0",
-    "name": "minipass",
-    "notices": {
-      "LICENSE.md": "1a9975c75cfc205b5461"
-    },
-    "scope": "development",
-    "sha256": "52ac61be743755e3fdc98e560086d0d4a1e2c7fd3643387792db38e322d27d12",
-    "source": "https://registry.npmjs.org/minipass/-/minipass-7.1.3.tgz",
-    "version": "7.1.3"
   },
   {
     "license": "MIT",
@@ -10960,6 +10997,30 @@
     "sha256": "9a5cfbc395d460bb3fec9797c5f4d2dec88303f81f222c261f60422740f6058f",
     "source": "https://registry.npmjs.org/oniguruma-to-es/-/oniguruma-to-es-4.3.6.tgz",
     "version": "4.3.6"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "17e9e760d890b66349f7957a47f8ac049aa2569740342aec30483539a17e0646e5dc602dcd62d1ecd835ecb77442d62d609ca8b4e1cf2733909f563a3cb663a6",
+    "name": "onnxruntime-common",
+    "notices": {
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/6af1a932e2286d5c58166085d24c68783033edee/LICENSE": "e9861036987ef519430f"
+    },
+    "scope": "runtime",
+    "sha256": "967acac0c2a22122461e526aeda07305da7289d94f276920d8a6919483f07bfc",
+    "source": "https://registry.npmjs.org/onnxruntime-common/-/onnxruntime-common-1.31.1.tgz",
+    "version": "1.31.1"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "e46787f9b590f87c4cd74cfb7ab1a5b16aabcabc0c6d2be6ff5b6422c2934f8f20d1f235f555d5542e37e6de2ded5b0f75241e4bb366b993d7ad0ef793cd9447",
+    "name": "onnxruntime-web",
+    "notices": {
+      "https://raw.githubusercontent.com/microsoft/onnxruntime/6af1a932e2286d5c58166085d24c68783033edee/LICENSE": "e9861036987ef519430f"
+    },
+    "scope": "runtime",
+    "sha256": "bdccdb9fbb9ab537247c0c734e9b1d2b1b338b4f2a09faa58f0dc1cfa27c312c",
+    "source": "https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.31.1.tgz",
+    "version": "1.31.1"
   },
   {
     "license": "MIT",
@@ -11243,15 +11304,15 @@
   },
   {
     "license": "BlueOak-1.0.0",
-    "lockDigest": "21eddcdc5fbb5893940abd2bf15f2e12e9d8e528f83c6143a0166f170ec998726cffe1f91992be1ac20cf2d1cc719cbb736ed98fe53534e715cea942eed049a6",
+    "lockDigest": "32fe9f63913273c3da1780730586c059a4f3a5c17c9c4cc517d3ba85156e88f23b4dd260e47615b6a8248a53fc1db1801e97c7cc8e63b65681f060ca14c02bdd",
     "name": "path-scurry",
     "notices": {
       "LICENSE.md": "1a9975c75cfc205b5461"
     },
     "scope": "development",
-    "sha256": "04c716229f6826ef24c96592d30a2433f0956bb8df9575ea06b3c8a3c5404157",
-    "source": "https://registry.npmjs.org/path-scurry/-/path-scurry-3.0.3.tgz",
-    "version": "3.0.3"
+    "sha256": "46668dce4dc7ea28016fb1b759b949ded1fda502e9a6a556aa0b7fc888814bdc",
+    "source": "https://registry.npmjs.org/path-scurry/-/path-scurry-4.1.8.tgz",
+    "version": "4.1.8"
   },
   {
     "license": "MIT",
@@ -11492,6 +11553,18 @@
     "sha256": "b4d7bf6cd49a51e8df53c500108585898d121b6bb2e5cd7d0044b3929267760c",
     "source": "https://registry.npmjs.org/pkg-up/-/pkg-up-3.1.0.tgz",
     "version": "3.1.0"
+  },
+  {
+    "license": "MIT",
+    "lockDigest": "7e759596351c853ae8e9188216f09705b36125cd8d8a337ba084316f0b322f46ee5893c6f39bfcd5e8651c8f5f5eb26c30d813a1f12858841e0a52a983114bae",
+    "name": "platform",
+    "notices": {
+      "LICENSE": "701af9df0b613036a1df"
+    },
+    "scope": "runtime",
+    "sha256": "b40fbd3dd0cb7a7e1a1204a56ea08bd2b3c89d6487b2969915a4176c1b2ad7df",
+    "source": "https://registry.npmjs.org/platform/-/platform-1.3.6.tgz",
+    "version": "1.3.6"
   },
   {
     "license": "Apache-2.0",
@@ -13840,15 +13913,15 @@
   },
   {
     "license": "MIT",
-    "lockDigest": "c029265fc40c3ab2a380ef075b65b20db4d219eaa4a1cc600f34bd891efdac401ec6dcbaff6ab38a5c77020f13a9ff72928a778ab2ca95ed0cb559f9aa3567a1",
+    "lockDigest": "7c2bc15bde74b023d0771b7d867c4cbc135f12ea155feca85f8ec07c557596b3641f65156b9d5e93d338e0c6cd62a27cc8be9a901dc935dcd26068de0efdc333",
     "name": "ws",
     "notices": {
       "LICENSE": "7adebaeee45b60d99584"
     },
     "scope": "runtime",
-    "sha256": "b8bd105a274ae9ca114f8c6ce4d9dbb0c764fe5118ba633c557e1703e297c587",
-    "source": "https://registry.npmjs.org/ws/-/ws-8.23.0.tgz",
-    "version": "8.23.0"
+    "sha256": "59990f8b4b3109a7ad3ce00796bf5bfc59a87e2897e9d104b799e0517339ac76",
+    "source": "https://registry.npmjs.org/ws/-/ws-8.23.4.tgz",
+    "version": "8.23.4"
   },
   {
     "license": "MIT",

@@ -2,6 +2,12 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Transcribe meeting audio using speech recognition on this Mac.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Use the selected microphone when you start a voice message or meeting transcript.</string>
+  <key>NSAudioCaptureUsageDescription</key>
+  <string>Record audio from the meeting app you choose as a separate track for transcription.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

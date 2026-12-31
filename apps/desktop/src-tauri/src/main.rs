@@ -4,11 +4,11 @@ mod host;
 mod launch_log;
 mod migration;
 mod notifications;
-#[cfg(target_os = "macos")]
-mod printing;
 mod registrations;
 mod updates;
 mod workspace_failure;
+#[cfg(target_os = "macos")]
+mod workspace_media;
 
 use host::Host;
 use migration::{MigrationJournal, MigrationPhase};
@@ -443,7 +443,7 @@ fn open_workspace(
         #[cfg(target_os = "macos")]
         {
             let port = local.port().ok_or("Workspace unavailable.")?;
-            printing::install(&window, port)?;
+            workspace_media::install(&window, port)?;
             window
                 .with_webview(move |native| {
                     extern "C" {
@@ -1766,6 +1766,8 @@ enum LaunchError {
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), LaunchError> {
+    #[cfg(target_os = "macos")]
+    workspace_media::start_vault(app.handle());
     registrations::initialize_order(app.path().app_config_dir().ok());
     // Reconcile any interrupted address migration journal before restoring or listing registrations.
     let _ = reconcile_pending_migration(app.handle());

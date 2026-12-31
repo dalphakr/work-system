@@ -529,6 +529,7 @@ export function FrameBody({
         `[data-thread-link="${CSS.escape(replyId ?? "")}"]`,
       );
       if (!link) return false;
+      scrollRestore.current?.stop();
       row = link.closest('[data-slot="thread-row"]') ?? link;
       row.setAttribute("data-notification-highlight", "true");
       row.scrollIntoView({ block: "center" });
@@ -547,7 +548,7 @@ export function FrameBody({
       window.clearTimeout(timer);
       row?.removeAttribute("data-notification-highlight");
     };
-  }, [replyId, placeId, pullReplyId]);
+  }, [replyId, placeId, pullReplyId, revealMark]);
   useEffect(() => {
     const root = pane.current;
     if (!root || !mountContent || !frameVisible) return;

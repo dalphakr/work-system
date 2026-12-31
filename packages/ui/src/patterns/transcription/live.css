@@ -1,0 +1,77 @@
+/* Keep the controls stationary as a provisional answer wraps. */
+.ws-live-exchange {
+  --lines: 3;
+  --name: 112px;
+  --max-name: 240px;
+  display: grid;
+  grid-template-columns: fit-content(var(--max-name)) minmax(0, 1fr);
+  gap: 4px 12px;
+  align-content: start;
+  align-items: start;
+  height: calc(20px * var(--lines) + 4px);
+  overflow: hidden;
+  line-height: 20px;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.ws-live-turn {
+  display: contents;
+}
+.ws-live-turn > :first-child {
+  display: block;
+  min-width: var(--name);
+}
+.ws-live-turn [data-words] {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-width: 0;
+  overflow: hidden;
+  max-height: calc(20px * (var(--lines) - 1));
+}
+.ws-live-turn [data-words] > span {
+  display: block;
+  flex: none;
+}
+.ws-live-turn:only-child [data-words] {
+  max-height: calc(20px * var(--lines));
+}
+.ws-interim::after {
+  content: "";
+  display: inline-block;
+  width: 1.5px;
+  height: 15px;
+  background: var(--foreground);
+  vertical-align: -2px;
+  margin-left: 2px;
+  margin-right: -3.5px;
+}
+@container (max-width: 760px) {
+  .ws-live-exchange {
+    --lines: 4;
+    --name: 96px;
+    --max-name: 168px;
+  }
+}
+@container (max-width: 600px) {
+  .ws-live-exchange {
+    display: block;
+    height: calc(20px * (var(--lines) + 2) + 4px);
+  }
+  .ws-live-turn {
+    display: block;
+  }
+  .ws-live-turn + .ws-live-turn {
+    margin-top: 4px;
+  }
+  .ws-live-turn > :first-child {
+    min-width: 0;
+  }
+  .ws-live-turn:only-child [data-words] {
+    max-height: calc(20px * (var(--lines) + 1));
+  }
+}
+[data-slot="channel-screen"]:has([data-transcription="expanded"])
+  > :has(> [data-slot="thread-list"]) {
+  display: none;
+}

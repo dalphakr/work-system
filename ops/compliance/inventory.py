@@ -62,6 +62,8 @@ def npm_supplement(name, version, readme, packages):
         if name.startswith(prefix):
             return packages.get((parent, version), {})
     upstream = {
+        "@fugood/node-whisper-wasm": "whisper-node",
+        "onnxruntime-web": "onnxruntime", "onnxruntime-common": "onnxruntime",
         "@aws-sdk/": "aws-sdk-js-v3", "@biomejs/": "biome",
         "@drizzle-team/brocli": "brocli", "drizzle-orm": "drizzle-orm",
         "@earendil-works/": "pi-mono", "@joshwooding/": "vite-plugin-react-docgen-typescript",
@@ -71,6 +73,11 @@ def npm_supplement(name, version, readme, packages):
         "react-remove-scroll-bar": "react-remove-scroll-bar", "saxes": "saxes",
         "postgres": "postgres",
     }
+    if (name, version) == ("guid-typescript", "1.0.9"):
+        # The archive names the author and the ISC license but omits its text.
+        source = json.loads((SUPPORT / "sources.json").read_text())["isc.txt"]
+        return {"package.json": "Author: nicolas. License: ISC.",
+                source: (SUPPORT / "npm" / "isc.txt").read_text()}
     for prefix, project in upstream.items():
         if name.startswith(prefix):
             file = project + ".txt"

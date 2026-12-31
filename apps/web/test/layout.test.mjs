@@ -40,6 +40,39 @@ import {
 const channel = { kind: "channel", id: "general" };
 const thread = (id) => ({ kind: "thread", id });
 
+test("Opening a recording and returning to a speech post use native thread navigation", () => {
+  const state = fresh(channel);
+  const left = state.focus;
+  navigate(state, left, thread("recording"), { element: "thread" });
+  const right = state.focus;
+  assert.deepEqual(activeTab(state).panes, [left, right]);
+  assert.equal(activeTab(state).ratio, 0.5);
+  const destination = { ...thread("topic-zero"), replyId: "speech" };
+  navigate(state, right, destination, { element: "thread" });
+  assert.equal(current(state.frames[right]).id, "topic-zero");
+  const first = state.visitMarks[right].reveal;
+  assert.ok(first);
+  focus(state, left);
+  focus(state, right);
+  assert.equal(state.visitMarks[right].reveal, first);
+  navigate(state, right, destination, { target: "current" });
+  assert.ok(state.visitMarks[right].reveal > first);
+  assert.equal(state.frames[right].entries.length, 2);
+  jump(state, right, 0);
+  assert.equal(current(state.frames[right]).id, "recording");
+
+  const custom = fresh(channel);
+  const source = custom.focus;
+  navigate(
+    custom,
+    source,
+    thread("recording"),
+    { element: "thread" },
+    { "main.thread": "drawer" },
+  );
+  assert.equal(custom.drawers[source], custom.focus);
+});
+
 test("an explicitly closed Drawer reopens last as a main tab with both history directions", () => {
   for (const placement of ["main", "floating"]) {
     const state = fresh(channel);

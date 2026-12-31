@@ -32,6 +32,7 @@ export interface ThreadRowProps {
   timestamp: string;
   /** Exact local date and time for the Tooltip (01 T-08). */
   timestampTitle?: string;
+  afterTimestamp?: React.ReactNode;
   /** Where the post is, such as `# general`. Shown on shared threads in the Shares section. */
   location?: string;
   status?: ThreadStatus;
@@ -82,6 +83,7 @@ export function ThreadRow({
   withAgent = false,
   timestamp,
   timestampTitle,
+  afterTimestamp,
   location,
   status,
   runStatus,
@@ -112,6 +114,7 @@ export function ThreadRow({
       viaPlugin={author.viaPlugin}
       timestamp={timestamp}
       timestampTitle={timestampTitle}
+      afterTimestamp={afterTimestamp}
       location={location}
       status={status}
       runStatus={runStatus}

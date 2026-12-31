@@ -278,7 +278,8 @@ export const passwordResets = internalSchema.table("ws_password_reset", {
   expiresAt: date("expires_at").notNull(),
 });
 
-export const modelUsage = internalSchema.table("ws_model_usage", {
+// Keep the pre-migration table available to the legacy snapshot reader.
+export const modelUsageColumns = () => ({
   runId: uuid("run_id").unique(),
   id: uuid().defaultRandom().primaryKey(),
   aiModelId: uuid("ai_model_id")
@@ -294,6 +295,7 @@ export const modelUsage = internalSchema.table("ws_model_usage", {
       "pr_description",
       "pr_summary",
       "conflict_resolution",
+      "transcription",
     ],
   }).notNull(),
   memberId: text("member_id").references(() => user.id),
@@ -301,6 +303,13 @@ export const modelUsage = internalSchema.table("ws_model_usage", {
   inputTokens: integer("input_tokens"),
   outputTokens: integer("output_tokens"),
   createdAt: date("created_at").defaultNow().notNull(),
+});
+
+export const modelUsage = internalSchema.table("ws_model_usage", {
+  ...modelUsageColumns(),
+  // Null is workspace usage. A personal owner is immutable even when the
+  // provider registration later changes its scope or its owner.
+  personalOwnerId: text("personal_owner_id"),
 });
 
 export const avatars = internalSchema.table("ws_avatar", {

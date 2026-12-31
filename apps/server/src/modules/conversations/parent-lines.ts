@@ -1,6 +1,6 @@
-import { threads } from "@work-system/db/schema/conversations";
+import { threads, transcriptTurns } from "@work-system/db/schema/conversations";
 import { firstLine } from "@work-system/markdown/first-line";
-import { and, inArray } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { rewriteConversationLinksForPreview } from "../../agent-private-links.ts";
 import { delegatedRead } from "../../delegated-posts.ts";
 import type { CommandContext } from "../../registry.ts";
@@ -25,11 +25,13 @@ export async function replyParents(ctx: CommandContext, replies: Thread[]) {
       id: threads.id,
       channelId: threads.channelId,
       body: threads.body,
+      speaker: transcriptTurns.speakerName,
       deletedAt: threads.deletedAt,
       type: threads.type,
       agentPostKind: threads.agentPostKind,
     })
     .from(threads)
+    .leftJoin(transcriptTurns, eq(transcriptTurns.threadId, threads.id))
     .where(
       and(
         inArray(threads.channelId, [
@@ -37,6 +39,7 @@ export async function replyParents(ctx: CommandContext, replies: Thread[]) {
         ]),
         inArray(threads.id, [...parentIds]),
         delegatedRead(ctx)?.condition(),
+        ctx.pluginPosts,
         visiblePost(ctx.actor.memberId),
         hasVisibleContent(ctx.actor.memberId),
       ),
@@ -55,7 +58,8 @@ export async function replyParents(ctx: CommandContext, replies: Thread[]) {
       result.set(reply.id, {
         parentFirstLine: parent.deletedAt
           ? "This thread was deleted."
-          : firstLine(body, undefined, Number.POSITIVE_INFINITY),
+          : (parent.speaker ? `${parent.speaker} · ` : "") +
+            firstLine(body, undefined, Number.POSITIVE_INFINITY),
         ...(!parent.deletedAt &&
           parent.agentPostKind === "thread" &&
           !parent.body.trim() && { parentBodyPending: true }),

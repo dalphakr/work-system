@@ -19,6 +19,7 @@ export function canEdit(
   post: Pick<
     Thread,
     | "authorId"
+    | "transcription"
     | "authorAgent"
     | "authorCloudAgent"
     | "githubAuthor"
@@ -30,6 +31,7 @@ export function canEdit(
 ) {
   return (
     post.authorId === memberId &&
+    !post.transcription &&
     !post.githubAuthor &&
     (!post.authorAgent || post.isPrivate) &&
     !post.authorCloudAgent &&
