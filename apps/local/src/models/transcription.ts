@@ -1,12 +1,16 @@
-import { randomUUID } from "node:crypto";
+import { createHmac, randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
 import { aiModelCommands } from "@work-system/protocol/ai-model";
 import { parseOrganizerPrompt } from "@work-system/protocol/transcription-organizer";
+import { transcriptionReply } from "@work-system/protocol/transcription-provider";
 import { transcriptionCommands } from "@work-system/protocol/transcriptions";
 import { z } from "zod";
 import { LocalError } from "../http.ts";
+import { hash } from "../projects.ts";
 import type { PrivateSync } from "../sync.ts";
 import {
   type Credential,
+  endpoint,
   type PersonalModels,
   requestPersonalText,
 } from "./personal.ts";
@@ -27,7 +31,8 @@ const request = z.strictObject({
 type Binding = {
   workspaceId: string;
   memberId: string;
-  models: Pick<PersonalModels, "read">;
+  db: DatabaseSync;
+  models: Pick<PersonalModels, "read" | "credentialRevision">;
   sync: Pick<PrivateSync, "post">;
   current: () => boolean;
   signal: AbortSignal;
@@ -37,6 +42,12 @@ const wrongAccount = () =>
   new LocalError("wrong_account", "The desktop account changed.", 403);
 const unavailable = () =>
   new LocalError("model_unavailable", "Choose an enabled personal model.", 409);
+const changed = () =>
+  new LocalError(
+    "model_changed",
+    "Restore the original personal model connection to retry this recording.",
+    409,
+  );
 const providerError = () =>
   new LocalError(
     "provider_error",
@@ -44,41 +55,60 @@ const providerError = () =>
     502,
   );
 
-const { inputTokens, outputTokens } = usage.input.shape;
-const openAiUsage = z.object({
-  usage: z
-    .object({
-      prompt_tokens: inputTokens.optional(),
-      completion_tokens: outputTokens.optional(),
-    })
-    .nullish(),
-});
-const anthropicUsage = z.object({
-  usage: z
-    .object({
-      input_tokens: inputTokens.optional(),
-      output_tokens: outputTokens.optional(),
-    })
-    .nullish(),
-});
-const completion = z.object({
-  choices: z.tuple([
-    z.object({
-      finish_reason: z.literal("stop").nullish(),
-      message: z.object({
-        role: z.literal("assistant").optional(),
-        content: z.string(),
-        tool_calls: z.array(z.never()).length(0).nullish(),
-        function_call: z.null().optional(),
-        refusal: z.null().optional(),
-      }),
-    }),
-  ]),
-});
-const messages = z.object({
-  stop_reason: z.enum(["end_turn", "stop_sequence"]).nullish(),
-  content: z.array(z.object({ type: z.literal("text"), text: z.string() })),
-});
+// The workspace cannot see the Mac's provider address or credential. Keep
+// only a per-recording tag in this account's private store. Use the effective
+// endpoint and the entire key, including rotations with the same last digits.
+function connectionVersion(
+  request: z.output<typeof permission.input>,
+  credential: Credential,
+) {
+  return createHmac(
+    "sha256",
+    JSON.stringify([endpoint(credential), credential.apiKey ?? ""]),
+  )
+    .update(
+      JSON.stringify([
+        "work-system/personal-transcription/v1",
+        request.workspaceId,
+        request.memberId,
+        request.rootId.toLowerCase(),
+        request.aiModelId,
+        request.modelId,
+        credential.provider,
+        credential.method,
+      ]),
+    )
+    .digest("base64url");
+}
+
+function verifyConnection(
+  db: DatabaseSync,
+  recording: string,
+  version: string,
+  pin: boolean,
+) {
+  try {
+    // A surrounding transaction could roll back a pin after dispatch.
+    if (db.isTransaction) throw new Error("Uncommitted private store.");
+    if (pin)
+      db.prepare(
+        "INSERT INTO transcription_connections(recording,version) VALUES(?,?) ON CONFLICT(recording) DO NOTHING",
+      ).run(recording, version);
+    const saved = db
+      .prepare(
+        "SELECT version FROM transcription_connections WHERE recording=?",
+      )
+      .get(recording);
+    if (saved ? saved.version !== version : pin) throw changed();
+  } catch (error) {
+    if (error instanceof LocalError) throw error;
+    throw new LocalError(
+      "local_storage",
+      "Couldn't verify the recording's personal model connection.",
+      503,
+    );
+  }
+}
 
 // Bound the decoded body, including chunked and compressed provider replies.
 // Never return the raw provider error, which can echo credentials or speech.
@@ -125,7 +155,7 @@ async function complete(
       credential,
       modelId,
       prompt,
-      2048,
+      "transcription",
       signal,
     );
   } catch {
@@ -136,38 +166,6 @@ async function complete(
     );
   }
   return responseBody(response);
-}
-
-function measured(credential: Credential, json: unknown) {
-  if (credential.provider === "anthropic") {
-    const { usage } = anthropicUsage.parse(json);
-    return {
-      inputTokens: usage?.input_tokens ?? null,
-      outputTokens: usage?.output_tokens ?? null,
-    };
-  }
-  const { usage } = openAiUsage.parse(json);
-  return {
-    inputTokens: usage?.prompt_tokens ?? null,
-    outputTokens: usage?.completion_tokens ?? null,
-  };
-}
-
-function answer(credential: Credential, json: unknown) {
-  const text =
-    credential.provider === "anthropic"
-      ? messages
-          .parse(json)
-          .content.map((part) => part.text)
-          .join("")
-      : completion.parse(json).choices[0].message.content;
-  if (
-    !text.trim() ||
-    text.length > 24_576 ||
-    (credential.apiKey && text.includes(credential.apiKey))
-  )
-    throw providerError();
-  return { text };
 }
 
 export class PersonalTranscription {
@@ -282,6 +280,7 @@ export class PersonalTranscription {
         throw unavailable();
 
       check();
+      const revision = binding.models.credentialRevision(aiModelId);
       const credential = await binding.models.read(row).catch(() => null);
       if (
         !credential ||
@@ -305,6 +304,11 @@ export class PersonalTranscription {
         modelId,
         callId: randomUUID(),
       });
+      const recording = hash(rootId.toLowerCase());
+      const version = connectionVersion(invocation, credential);
+      if (binding.models.credentialRevision(aiModelId) !== revision)
+        throw changed();
+      verifyConnection(binding.db, recording, version, false);
       const grant = await post(permission.name, invocation);
       if (!permission.output.safeParse(grant).success)
         throw new LocalError(
@@ -313,6 +317,14 @@ export class PersonalTranscription {
           403,
         );
       check();
+      if (
+        binding.models.credentialRevision(aiModelId) !== revision ||
+        connectionVersion(invocation, credential) !== version
+      )
+        throw changed();
+      // Pin only an authorized request, durably, before its first network
+      // attempt. A timeout or missing usage acknowledgment must keep the pin.
+      verifyConnection(binding.db, recording, version, true);
       this.attempts.push({ registration: aiModelId, time: performance.now() });
       const json = await complete(credential, modelId, prompt, signal);
       check();
@@ -320,9 +332,14 @@ export class PersonalTranscription {
       // A provider can bill a malformed or truncated answer. Record measured
       // usage before accepting text. A lost receipt reuses its call ID and
       // never repeats inference or rechecks the now-consumed quota.
+      const { text, inputTokens, outputTokens } = transcriptionReply(
+        credential.provider,
+        json,
+      );
       const receipt = usage.input.parse({
         ...invocation,
-        ...measured(credential, json),
+        inputTokens,
+        outputTokens,
       });
       const accepted = await post(usage.name, receipt).catch(
         (error: unknown) => {
@@ -342,7 +359,9 @@ export class PersonalTranscription {
           403,
         );
       check();
-      return answer(credential, json);
+      if (!text || (credential.apiKey && text.includes(credential.apiKey)))
+        throw providerError();
+      return { text };
     } catch (error) {
       check();
       if (error instanceof LocalError) throw error;

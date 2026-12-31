@@ -1,87 +1,136 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { TranscriptionState } from "@work-system/protocol/transcription-client";
+import type {
+  RecordingSelection,
+  TranscriptionState,
+} from "@work-system/protocol/transcription-client";
 import {
   type TranscriptionPost,
   transcriptionModel,
 } from "@work-system/protocol/transcriptions";
+import { duration } from "../src/transcription.ts";
 import {
   applyRecordingAction,
-  modelDescription,
+  confirmedModel,
+  displayedModel,
+  modelDisclosure,
+  modelKey,
   needsPhoneConsent,
+  phoneModels,
   phoneStart,
   privacyLocked,
   recordingFailure,
+  remainingTime,
+  repeatedStop,
   waitingForMacConsent,
 } from "../src/transcription-model.ts";
+import {
+  PhoneRecordings,
+  recordingNotice,
+} from "../src/transcription-selection.ts";
 
 const room = {
   source: "room",
   channelId: "channel",
   isPrivate: false,
 } as const;
-const workspace = { name: "Workspace default" };
+const workspace = { name: "Writer", selectionKey: "opaque-1" };
+const premium = {
+  name: "Writer",
+  selectionKey: "opaque-2",
+  costNotice: "premium",
+} as const;
+const personal = {
+  name: "Personal writer",
+  aiModelId: "df56785f-2324-4385-a719-21fd59a6037d",
+  modelId: "provider/name",
+  costNotice: "unpriced",
+} as const;
+const options = {
+  workspace,
+  workspaceChoices: [workspace, premium],
+  personal: [personal],
+};
 
-test("phone microphones and imports require the workspace route and never choose a personal model", () => {
+test("microphone, audio file and paired capture never select a model or grant permission", () => {
   const file = new File(["sample"], "meeting.wav");
-  for (const input of [room, { ...room, source: "file", file } as const]) {
-    assert.equal(phoneStart(input, undefined), undefined);
-    const result = phoneStart(input, workspace);
-    assert.deepEqual(result, { ...input, model: { scope: "workspace" } });
-    assert.ok(transcriptionModel.safeParse(result?.model).success);
-  }
-  assert.equal(phoneStart({ ...room, source: "file" }, workspace), undefined);
-  assert.equal(phoneStart({ ...room, source: "call" }, workspace), undefined);
-});
-
-test("private capture needs explicit confirmation of the current choice on every start", () => {
-  const local = { ...room, isPrivate: true };
-  const imported = {
-    ...local,
-    source: "file",
-    file: new File([], "meeting.wav"),
-  } as const;
-  for (const input of [local, imported]) {
-    assert.equal(phoneStart(input, workspace), undefined);
-    assert.equal(phoneStart(input, workspace, { ...workspace }), undefined);
-    assert.equal(phoneStart(input, undefined, workspace), undefined);
-    const result = phoneStart(input, workspace, workspace);
-    assert.deepEqual(result, {
-      ...input,
-      model: { scope: "workspace", allowPrivate: true },
-    });
-    assert.ok(transcriptionModel.safeParse(result?.model).success);
-    assert.equal(phoneStart(input, workspace), undefined);
-    assert.deepEqual(phoneStart(room, workspace, workspace)?.model, {
-      scope: "workspace",
-    });
-  }
-});
-
-test("a paired Mac receives only the request and audience, even without an available phone model", () => {
   for (const isPrivate of [false, true]) {
-    const request = { ...room, source: "mac", isPrivate } as const;
-    assert.deepEqual(phoneStart(request, undefined), request);
-    assert.deepEqual(
-      phoneStart(
-        { ...request, file: new File([], "old.wav") },
-        workspace,
-        workspace,
-      ),
-      request,
-    );
+    for (const source of ["room", "mac", "file"] as const) {
+      const capture = { ...room, source, isPrivate };
+      assert.deepEqual(phoneStart({ ...capture, file }), {
+        ...capture,
+        ...(source === "file" && { file }),
+      });
+    }
+  }
+  assert.equal(phoneStart({ ...room, source: "file" }), undefined);
+  assert.equal(phoneStart({ ...room, source: "call" }), undefined);
+});
+
+test("the recommendation prefers an affordable route and never substitutes for an explicit model", () => {
+  const list = phoneModels(options);
+  assert.deepEqual(
+    list.map((item) => item.scope),
+    ["workspace", "workspace", "personal"],
+  );
+  assert.deepEqual(phoneModels({ workspace, personal: [] }), list.slice(0, 1));
+  assert.equal(displayedModel([]), undefined);
+  assert.equal(displayedModel([...list].reverse()), list[0]);
+  const chosen = list[1];
+  assert.ok(chosen);
+  assert.equal(displayedModel(list, modelKey(chosen)), chosen);
+  assert.equal(displayedModel(list.slice(0, 1), modelKey(chosen)), undefined);
+  assert.equal(displayedModel(list.slice(1)), undefined);
+  assert.equal(displayedModel([chosen]), chosen);
+  assert.equal(displayedModel(list, undefined, premium.selectionKey), list[0]);
+  const second = { ...workspace, selectionKey: "opaque-3" };
+  const affordable = phoneModels({
+    workspaceChoices: [workspace, second],
+    personal: [],
+  });
+  assert.equal(
+    displayedModel(affordable, undefined, second.selectionKey),
+    affordable[1],
+  );
+});
+
+test("Organize binds only visible routing fields with separate private and cost grants", () => {
+  const [normal, expensive, local] = phoneModels(options);
+  assert.ok(normal && expensive && local);
+  const specific = { scope: "workspace", selectionKey: workspace.selectionKey };
+  assert.deepEqual(confirmedModel(normal, false), specific);
+  assert.deepEqual(confirmedModel(normal, true), {
+    ...specific,
+    allowPrivate: true,
+  });
+  for (const isPrivate of [false, true]) {
+    assert.deepEqual(confirmedModel(expensive, isPrivate), {
+      scope: "workspace",
+      selectionKey: premium.selectionKey,
+      ...(isPrivate && { allowPrivate: true }),
+      confirmedCost: true,
+    });
+    assert.deepEqual(confirmedModel(local, isPrivate), {
+      scope: "personal",
+      aiModelId: personal.aiModelId,
+      modelId: personal.modelId,
+      confirmedCost: true,
+    });
+    for (const model of phoneModels(options)) {
+      assert.ok(
+        transcriptionModel.safeParse(confirmedModel(model, isPrivate)).success,
+      );
+    }
   }
 });
 
-test("only a configured fallback is mentioned and the model description never repeats the model name", () => {
-  const purpose =
-    "Gets the text to correct errors, group topics and write first-person replies.";
-  assert.equal(modelDescription(workspace), purpose);
-  assert.equal(modelDescription({ ...workspace, hasFallback: false }), purpose);
-  assert.equal(
-    modelDescription({ ...workspace, hasFallback: true }),
-    `${purpose} If it isn’t available, another workspace model is used.`,
-  );
+test("a tap on the former Stop location cannot send a restored draft", () => {
+  const stop = { detail: 1, clientX: 348, clientY: 810 };
+  assert.ok(repeatedStop(stop, { ...stop, clientX: 357, clientY: 813 }));
+  assert.ok(repeatedStop(stop, { ...stop, detail: 2 }));
+  assert.equal(repeatedStop(stop, { ...stop, clientY: 675 }), false);
+  const key = { detail: 0, clientX: 0, clientY: 0 };
+  assert.ok(repeatedStop(key, key));
 });
 
 function recording(overrides: Partial<TranscriptionState> = {}) {
@@ -110,7 +159,18 @@ function recording(overrides: Partial<TranscriptionState> = {}) {
   return { state, calls, client };
 }
 
-test("live workspace consent is explicit, retained for one recording and separate from Stop", async () => {
+test("privacy changes and Stop do not ask for a model on unbound recordings", async () => {
+  const { client, calls, state } = recording({ model: undefined });
+  assert.equal(needsPhoneConsent(state, "private"), false);
+  await applyRecordingAction(client, "current", "private");
+  assert.equal(needsPhoneConsent(state, "stop"), false);
+  await applyRecordingAction(client, "other", "stop");
+  const stop = applyRecordingAction(client, "current", "stop");
+  assert.deepEqual(calls, [["private", true], ["stop"]]);
+  await stop;
+});
+
+test("legacy live workspace consent is retained only for its original recording", async () => {
   const { state, client, calls } = recording();
   assert.equal(needsPhoneConsent(state, "stop"), false);
   assert.equal(needsPhoneConsent(state, "private"), true);
@@ -232,6 +292,7 @@ test("only the authorized recorder sees the failed workspace alias and remote jo
     { reason: post.error, retry: true },
   );
   for (const status of [
+    "selecting",
     "receiving",
     "separating",
     "organizing",
@@ -250,4 +311,455 @@ test("only the authorized recorder sees the failed workspace alias and remote jo
           retry: false,
         },
       );
+});
+
+function recorderFixture() {
+  const { state } = recording({ model: undefined });
+  const original = { rootId: "current", channelId: "channel", isPrivate: true };
+  let selection: ((value: RecordingSelection) => void) | undefined;
+  let posted: ((rootId: string, channelId: string) => void) | undefined;
+  let saved: RecordingSelection | undefined = original;
+  const calls: unknown[][] = [];
+  const client = {
+    snapshot: () => state,
+    subscribeSelection(callback: typeof selection) {
+      selection = callback;
+      return () => {
+        selection = undefined;
+      };
+    },
+    subscribePosted(callback: typeof posted) {
+      posted = callback;
+      return () => {
+        posted = undefined;
+      };
+    },
+    async getSelection(id: string) {
+      return saved?.rootId === id ? saved : undefined;
+    },
+    async organize(...args: unknown[]) {
+      calls.push(args);
+      saved = undefined;
+    },
+  };
+  const preferences: [boolean, string][] = [];
+  const records = new PhoneRecordings(
+    client,
+    (id) => calls.push(["models", id]),
+    (isPrivate, key) => preferences.push([isPrivate, key]),
+  );
+  const disconnect = records.listen();
+  return {
+    client,
+    records,
+    calls,
+    state,
+    original,
+    preferences,
+    disconnect,
+    stop: () => selection?.(original),
+    posted: () => posted?.(original.rootId, original.channelId),
+    restore: () => {
+      saved = original;
+    },
+    current: () => records.snapshot().get(original.rootId),
+  };
+}
+
+test("Stop and file import synchronously expose the local root and preserve the choice across delivery", async () => {
+  for (const source of ["room", "file"] as const) {
+    const fixture = recorderFixture();
+    const { records, calls, state, current } = fixture;
+    const [normal, expensive] = phoneModels(options);
+    assert.ok(normal && expensive);
+    state.source = source;
+    let resolve: () => void = () => assert.fail("missing read");
+    const slow = new Promise<undefined>((done) => {
+      resolve = () => done(undefined);
+    });
+    fixture.client.getSelection = () => slow;
+    fixture.stop();
+    const first = current();
+    assert.equal(first?.local?.status, "selecting");
+    assert.equal(first.local?.source, source);
+    assert.equal(first.isPrivate, true);
+    state.phase = "idle";
+    fixture.posted();
+    records.choose("current", expensive);
+    records.delivered("current");
+    assert.equal(current()?.local, undefined);
+    assert.equal(current()?.chosen, modelKey(expensive));
+    await records.organize(first, normal);
+    assert.deepEqual(calls, []);
+    const shown = current();
+    assert.ok(shown);
+    const queued = records.organize(shown, expensive);
+    assert.equal(current()?.phase, "saving");
+    await records.organize(shown, expensive);
+    assert.deepEqual(calls, [["current", confirmedModel(expensive, true)]]);
+    resolve();
+    await queued;
+    assert.equal(current()?.phase, "queued");
+    fixture.disconnect();
+    assert.equal(current(), undefined);
+  }
+});
+
+test("a restored or rejected recording can be organized again only by explicit action", async () => {
+  const fixture = recorderFixture();
+  const { records, calls, current } = fixture;
+  await records.refresh("current");
+  const shown = current();
+  const [choice] = phoneModels(options);
+  assert.ok(shown && choice);
+  assert.equal(shown.phase, "selecting");
+  assert.deepEqual(calls, []);
+  await records.organize(shown, choice);
+  assert.equal(current()?.phase, "queued");
+  fixture.restore();
+  fixture.posted();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(current()?.phase, "selecting");
+  assert.equal(current()?.chosen, modelKey(choice));
+  assert.deepEqual(calls, [
+    ["current", confirmedModel(choice, true)],
+    ["models", "channel"],
+  ]);
+  fixture.disconnect();
+});
+
+test("a failed local write restores the choice and a stale session cannot send it", async () => {
+  const fixture = recorderFixture();
+  fixture.stop();
+  const choice = displayedModel(phoneModels(options));
+  const first = fixture.current();
+  assert.ok(first && choice);
+  fixture.client.organize = async () => {
+    throw new Error("Save failed");
+  };
+  await fixture.records.organize(first, choice);
+  const failed = fixture.current();
+  assert.ok(failed?.error instanceof Error);
+  assert.equal(failed.error.message, "Save failed");
+  assert.equal(failed.phase, "selecting");
+  fixture.disconnect();
+  fixture.client.organize = async () => {
+    assert.fail("stale recording");
+  };
+  await fixture.records.organize(failed, choice);
+});
+
+test("paired Stop never creates a phone picker", () => {
+  const fixture = recorderFixture();
+  fixture.state.source = "mac";
+  fixture.stop();
+  assert.equal(fixture.current(), undefined);
+  fixture.disconnect();
+});
+
+test("the deadline comes from device storage and expires without granting permission", async () => {
+  const now = Date.now();
+  assert.equal(remainingTime(now + 21 * 3_600_000, now), "21 h");
+  assert.equal(remainingTime(now + 350_000, now), "6 min");
+  assert.equal(remainingTime(now + 32_000, now), "32 s");
+  assert.equal(remainingTime(now, now), undefined);
+  const fixture = recorderFixture();
+  Object.assign(fixture.original, { expires: now + 120_000 });
+  fixture.stop();
+  assert.equal(fixture.current()?.expires, now + 120_000);
+  fixture.client.getSelection = async () => ({
+    ...fixture.original,
+    expires: undefined,
+  });
+  await fixture.records.refresh("current");
+  assert.equal(fixture.current()?.expires, now + 120_000);
+  fixture.client.getSelection = async () => ({
+    ...fixture.original,
+    expires: now - 1,
+  });
+  await fixture.records.refresh("current");
+  const expired = fixture.current();
+  assert.equal(expired?.phase, "expired");
+  assert.equal(expired.expires, undefined);
+  assert.ok(expired.local);
+  assert.deepEqual(recordingNotice(expired.local, true, expired, true), {
+    kind: "expired",
+  });
+  const choice = displayedModel(phoneModels(options));
+  assert.ok(choice);
+  fixture.records.choose("current", choice);
+  await fixture.records.organize(expired, choice);
+  assert.deepEqual(fixture.calls, []);
+  fixture.disconnect();
+});
+
+test("an offline recovery survives idle and never reuses an unrelated pending recording", async () => {
+  const fixture = recorderFixture();
+  fixture.state.phase = "pending";
+  await fixture.records.refresh("current");
+  fixture.state.phase = "idle";
+  fixture.posted();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(fixture.current()?.local?.status, "selecting");
+  assert.equal(fixture.current()?.isPrivate, true);
+  fixture.records.delivered("current");
+  assert.equal(fixture.current()?.local, undefined);
+  assert.equal(fixture.current()?.phase, "selecting");
+  assert.deepEqual(fixture.calls, []);
+  fixture.disconnect();
+
+  const another = recorderFixture();
+  another.state.phase = "pending";
+  another.state.rootId = "unrelated";
+  await another.records.refresh("current");
+  assert.equal(another.current()?.local, undefined);
+  another.disconnect();
+});
+
+test("only explicit Organize remembers an economical workspace route and never its grants", async () => {
+  for (const model of phoneModels(options)) {
+    const fixture = recorderFixture();
+    fixture.stop();
+    fixture.records.choose("current", model);
+    assert.deepEqual(fixture.preferences, []);
+    const shown = fixture.current();
+    assert.ok(shown);
+    await fixture.records.organize(shown, model);
+    assert.deepEqual(
+      fixture.preferences,
+      model.scope === "workspace" && !model.costNotice
+        ? [[true, model.selectionKey]]
+        : [],
+    );
+    fixture.disconnect();
+  }
+});
+
+test("a late change to private invalidates the public action and cost approval cannot carry over", async () => {
+  const fixture = recorderFixture();
+  const [, paid] = phoneModels(options);
+  assert.ok(paid);
+  fixture.original.isPrivate = false;
+  fixture.stop();
+  fixture.records.choose("current", paid);
+  const earlier = fixture.current();
+  assert.ok(earlier && !earlier.isPrivate);
+  fixture.client.getSelection = async () => ({
+    ...fixture.original,
+    isPrivate: true,
+  });
+  await fixture.records.refresh("current");
+  const updated = fixture.current();
+  assert.ok(updated?.isPrivate);
+  await fixture.records.organize(earlier, paid);
+  assert.deepEqual(fixture.calls, []);
+  fixture.client.getSelection = async () => undefined;
+  await Promise.all([
+    fixture.records.organize(updated, paid),
+    fixture.records.organize(updated, paid),
+  ]);
+  assert.deepEqual(fixture.calls, [
+    [
+      "current",
+      {
+        scope: "workspace",
+        selectionKey: "opaque-2",
+        allowPrivate: true,
+        confirmedCost: true,
+      },
+    ],
+  ]);
+  assert.deepEqual(fixture.preferences, []);
+  fixture.disconnect();
+});
+
+test("a removed recording or a different route with the same display name cannot use an old confirmation", async () => {
+  const fixture = recorderFixture();
+  const [standard, paid] = phoneModels(options);
+  assert.ok(standard && paid);
+  fixture.stop();
+  fixture.records.choose("current", standard);
+  const displayed = fixture.current();
+  assert.ok(displayed);
+  await fixture.records.organize(displayed, paid);
+  fixture.client.getSelection = async () => undefined;
+  await fixture.records.refresh("current");
+  await fixture.records.organize(displayed, standard);
+  assert.equal(fixture.current(), undefined);
+  assert.deepEqual(fixture.calls, []);
+  assert.deepEqual(fixture.preferences, []);
+  fixture.disconnect();
+});
+
+test("a single unpriced workspace target is disclosed and confirmed only on Organize", async () => {
+  const fixture = recorderFixture();
+  const model = displayedModel(
+    phoneModels({
+      workspace: { ...workspace, costNotice: "unpriced" },
+      personal: [],
+    }),
+  );
+  assert.equal(model?.costNotice, "unpriced");
+  fixture.original.isPrivate = false;
+  fixture.stop();
+  const displayed = fixture.current();
+  assert.ok(displayed);
+  assert.deepEqual(fixture.calls, []);
+  await fixture.records.organize(displayed, model);
+  assert.deepEqual(fixture.calls, [
+    [
+      "current",
+      {
+        scope: "workspace",
+        selectionKey: workspace.selectionKey,
+        confirmedCost: true,
+      },
+    ],
+  ]);
+  assert.deepEqual(fixture.preferences, []);
+  fixture.disconnect();
+});
+
+test("the offline notice needs a confirmed local queue and never identifies the model to another viewer", async () => {
+  const fixture = recorderFixture();
+  const choice = displayedModel(phoneModels(options));
+  assert.ok(choice);
+  fixture.stop();
+  const shown = fixture.current();
+  const post = shown?.local;
+  assert.ok(shown && post);
+  assert.equal(recordingNotice(post, true, shown, true), undefined);
+  const action = fixture.records.organize(shown, choice);
+  assert.equal(recordingNotice(post, true, fixture.current(), true), undefined);
+  await action;
+  fixture.records.delivered(post.rootId);
+  const queued = fixture.current();
+  assert.ok(queued);
+  assert.equal(recordingNotice(post, true, queued, true)?.name, choice.name);
+  assert.equal(
+    recordingNotice(post, true, { ...queued, queuedName: undefined }, true)
+      ?.name,
+    "the selected model",
+  );
+  assert.equal(recordingNotice(post, true, queued, false), undefined);
+  assert.equal(recordingNotice(post, false, queued, true), undefined);
+  assert.equal(recordingNotice(post, true, undefined, true), undefined);
+  for (const other of [
+    { ...post, canManage: false },
+    { ...post, rootId: "another" },
+    { ...post, source: "mac" as const },
+    { ...post, status: "receiving" as const },
+    { ...post, status: "organizing" as const },
+    { ...post, status: "ready" as const },
+  ])
+    assert.equal(recordingNotice(other, true, queued, true), undefined);
+  fixture.restore();
+  await fixture.records.refresh(post.rootId);
+  assert.equal(fixture.current()?.queuedName, undefined);
+  assert.equal(recordingNotice(post, true, fixture.current(), true), undefined);
+  fixture.disconnect();
+});
+
+test("an unbound server expiry supersedes queued details and cannot be retried", () => {
+  const fixture = recorderFixture();
+  fixture.stop();
+  const entry = fixture.current();
+  assert.ok(entry?.local);
+  const queued = {
+    ...entry,
+    phase: "queued" as const,
+    queuedName: "Local writer",
+  };
+  for (const canManage of [false, true]) {
+    const failed: TranscriptionPost = {
+      ...entry.local,
+      status: "failed" as const,
+      canManage,
+      error: "The recording expired before a model was selected.",
+    };
+    assert.deepEqual(recordingNotice(failed, true, queued, true), {
+      kind: "expired",
+    });
+    assert.deepEqual(recordingNotice(failed, false, undefined, false), {
+      kind: "expired",
+    });
+    assert.equal(recordingFailure(failed, true)?.retry, false);
+    const disconnected = {
+      ...failed,
+      error: "The recording device disconnected. Retry on that device.",
+    };
+    assert.equal(recordingNotice(disconnected, true, queued, true), undefined);
+    assert.equal(recordingFailure(disconnected, true)?.retry, canManage);
+  }
+  fixture.disconnect();
+});
+
+test("a partial recording keeps the warning while the post arrives and the recorder changes models", async () => {
+  const fixture = recorderFixture();
+  fixture.state.incomplete = true;
+  fixture.state.elapsedMs = 500;
+  fixture.stop();
+  const first = fixture.current();
+  assert.equal(first?.incomplete, true);
+  assert.ok(first.local);
+  assert.equal(duration(first.local.durationMs), "<1 s");
+  fixture.state.phase = "idle";
+  fixture.state.incomplete = undefined;
+  const [standard, paid, personalChoice] = phoneModels(options);
+  assert.ok(standard && paid && personalChoice);
+  fixture.records.choose("current", standard);
+  fixture.records.delivered("current");
+  await fixture.records.refresh("current");
+  assert.equal(fixture.current()?.local, undefined);
+  for (const model of [paid, personalChoice]) {
+    fixture.records.choose("current", model);
+    const saved = fixture.current();
+    assert.equal(saved?.incomplete, true);
+    const displayed = displayedModel(phoneModels(options), saved.chosen);
+    assert.ok(displayed);
+    assert.equal(displayed.costNotice, model.costNotice);
+    assert.equal(
+      modelDisclosure(displayed.scope, "TeamName", saved.incomplete),
+      model.scope === "workspace"
+        ? "Sends the partial text to TeamName’s model."
+        : "Sends the partial text to your personal model.",
+    );
+  }
+  assert.deepEqual(fixture.calls, []);
+  fixture.disconnect();
+});
+
+test("a partial flag first received on delivery or from a saved selection survives reopening", async () => {
+  const acknowledged = recorderFixture();
+  acknowledged.stop();
+  acknowledged.records.delivered("current", true);
+  await acknowledged.records.refresh("current");
+  assert.equal(acknowledged.current()?.incomplete, true);
+  acknowledged.disconnect();
+
+  const restored = recorderFixture();
+  restored.client.getSelection = async () => ({
+    ...restored.original,
+    incomplete: true,
+  });
+  await restored.records.refresh("current");
+  assert.equal(restored.current()?.incomplete, true);
+  assert.deepEqual(restored.calls, []);
+  restored.disconnect();
+});
+
+test("only positive durations under a second use the less-than label", () => {
+  assert.equal(duration(0), "0 s");
+  assert.equal(duration(1), "<1 s");
+  assert.equal(duration(999), "<1 s");
+  assert.equal(duration(1000), "1 s");
+  assert.equal(duration(61000), "1 min 1 s");
+  assert.equal(
+    modelDisclosure("workspace", "TeamName", false),
+    "Sends the text to TeamName’s model.",
+  );
+  assert.equal(
+    modelDisclosure("personal", "TeamName", false),
+    "Sends the text to your personal model.",
+  );
 });

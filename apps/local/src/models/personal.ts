@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { type aiModel, modelCatalogItem } from "@work-system/protocol/ai-model";
+import {
+  connectionTestTokens,
+  reasoningConnectionCheck,
+  transcriptionCompletionOptions,
+} from "@work-system/protocol/transcription-provider";
 import { z } from "zod";
 import { Codex } from "../codex.ts";
 import { reportedWindow, windowFields } from "../context-budget.ts";
@@ -155,11 +160,12 @@ export function requestPersonalText(
   c: Credential,
   model: string,
   prompt: string,
-  maxTokens: number,
+  budget: number | "transcription",
   signal: AbortSignal,
 ) {
   const anthropic = c.provider === "anthropic";
-  const url = endpoint(c) + (anthropic ? "/messages" : "/chat/completions");
+  const base = endpoint(c);
+  const url = base + (anthropic ? "/messages" : "/chat/completions");
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(anthropic
@@ -175,9 +181,11 @@ export function requestPersonalText(
     body: JSON.stringify({
       model,
       messages: [{ role: "user", content: prompt }],
-      ...(c.provider === "openai"
-        ? { max_completion_tokens: maxTokens }
-        : { max_tokens: maxTokens }),
+      ...(budget === "transcription"
+        ? transcriptionCompletionOptions(c.provider, model, base)
+        : c.provider === "openai"
+          ? { max_completion_tokens: budget }
+          : { max_tokens: budget }),
     }),
     signal,
   });
@@ -200,7 +208,7 @@ async function verifyKey(
     c,
     selected.id,
     "Reply with OK.",
-    64,
+    connectionTestTokens,
     AbortSignal.any([scope, AbortSignal.timeout(12000)]),
   ).catch(() => {
     scope.throwIfAborted();
@@ -242,7 +250,7 @@ async function verifyKey(
         })
         .safeParse(payload)
         .data?.choices.some(({ message }) => !!message.content);
-  if (!text)
+  if (!text && !reasoningConnectionCheck(c.provider, selected.id, payload))
     throw new LocalError(
       "provider_error",
       "The provider did not return a text response.",
@@ -320,6 +328,7 @@ export class PersonalModels {
   private dir: string;
   private scope: AbortSignal;
   private draft = new Map<string, Pending>();
+  private readonly revisions = new Map<string, { pending: number }>();
   private login?: Login;
   private loginWork: Promise<unknown> = Promise.resolve();
   private readonly executables: HarnessExecutables;
@@ -334,6 +343,30 @@ export class PersonalModels {
   }
   private item(id: string) {
     return hash(JSON.stringify([this.dir, id]));
+  }
+  // Invalidate a credential read overlapping a save or removal, including
+  // while a transcription is awaiting its recording-specific grant.
+  credentialRevision(id: string) {
+    const revision = this.revisions.get(id);
+    if (revision?.pending)
+      throw new LocalError(
+        "model_changed",
+        "The model connection is changing.",
+        409,
+      );
+    return revision;
+  }
+  private async writeCredential(id: string, value?: Credential) {
+    const current = this.revisions.get(id);
+    const revision = current?.pending ? current : { pending: 0 };
+    revision.pending++;
+    this.revisions.set(id, revision);
+    try {
+      if (value) await keychain("save", this.item(id), JSON.stringify(value));
+      else await keychain("remove", this.item(id));
+    } finally {
+      revision.pending--;
+    }
   }
   private async piProvider(registrationId: string) {
     const raw = await keychain("read", this.item(registrationId));
@@ -463,7 +496,7 @@ export class PersonalModels {
         "Reconnect the current workspace model on this device.",
         409,
       );
-    await keychain("save", this.item(row.id), JSON.stringify(value));
+    await this.writeCredential(row.id, value);
     return { ok: true };
   }
   async command(name: string, input: unknown) {
@@ -493,7 +526,6 @@ export class PersonalModels {
       return { ok: true };
     }
     const { modelId } = model.parse(input);
-    const item = this.item(modelId);
     if (name === "local.models.save") {
       const { connectionId } = connection.parse(input),
         d = this.draft.get(connectionId);
@@ -504,17 +536,17 @@ export class PersonalModels {
           "Reconnect the model provider.",
           409,
         );
-      await keychain("save", item, JSON.stringify(d.value));
+      await this.writeCredential(modelId, d.value);
       d.savedTo = modelId;
       d.value = undefined;
       return { ok: true };
     }
     if (name === "local.models.remove") {
-      await keychain("remove", item);
+      await this.writeCredential(modelId);
       return { ok: true };
     }
     if (name === "local.models.catalog") {
-      const stored = await keychain("read", item);
+      const stored = await keychain("read", this.item(modelId));
       if (!stored)
         throw new LocalError(
           "not_connected",

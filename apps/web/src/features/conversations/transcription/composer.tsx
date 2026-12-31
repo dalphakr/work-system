@@ -17,7 +17,7 @@ import {
   LiveTimer,
 } from "@work-system/ui/patterns/transcription/live";
 import { AudioLines, Mic, Square, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import type { ScreenProps } from "../../../feature";
 import { usePeople } from "../data";
 import {
@@ -26,8 +26,10 @@ import {
   useCaptureClient,
   useCaptureState,
 } from "./client";
-import { needsPrivateConsent, PrivateConfirmation } from "./models";
+import { needsPrivateConsent, PrivateConfirmation } from "./legacy";
+import { useDecisions } from "./selection";
 import { audience, destination, Setup } from "./setup";
+import { protectStopGesture } from "./stop-gesture";
 
 type Clip = Awaited<ReturnType<TranscriptionClient["recordVoice"]>>;
 type Props = ScreenProps & {
@@ -90,6 +92,8 @@ export function useCaptureComposer(
 ) {
   const client = useCaptureClient(p);
   const state = useCaptureState(client);
+  const decisions = useDecisions(client);
+  const ended = !!state.rootId && decisions.has(state.rootId);
   const people = usePeople(p);
   const [setup, setSetup] = useState(false);
   const [consentFor, askConsent] = useState<string>();
@@ -113,7 +117,7 @@ export function useCaptureComposer(
     (p.channel.type === "workspace" || p.channel.type === "project");
   const here = channelComposer && state.channelId === channel.id;
   const active =
-    here && (state.phase === "recording" || state.phase === "paused");
+    here && !ended && (state.phase === "recording" || state.phase === "paused");
   const waiting = here && state.phase === "requesting";
   const failed = here && state.phase === "error";
   const busy = working || state.phase === "starting";
@@ -206,6 +210,7 @@ export function useCaptureComposer(
     stopGuardUntil.current = performance.now() + 600;
     setApp(input.appId === "tab" ? "meeting tab" : (appName ?? ""));
     if (state.phase === "error") client.resetError();
+    if (input.source === "file") setSetup(false);
     void run(async () => {
       await client.start(input);
       if (client.snapshot().phase !== "error") setSetup(false);
@@ -213,6 +218,7 @@ export function useCaptureComposer(
   };
   const showSetup =
     channelComposer &&
+    !ended &&
     (waiting ||
       (setup && (available || (here && state.phase === "starting"))) ||
       (here && state.phase === "starting"));
@@ -225,7 +231,7 @@ export function useCaptureComposer(
         event.defaultPrevented ||
         event.isComposing ||
         document.querySelector(
-          '[role="menu"],[aria-modal="true"],[data-transcription="model-details"],[data-transcription="private-confirm"]',
+          '[role="menu"],[aria-modal="true"],[data-transcription="audio-details"],[data-transcription="private-confirm"]',
         )
       )
         return;
@@ -259,7 +265,6 @@ export function useCaptureComposer(
     <Setup
       key={channel.id}
       client={client}
-      workspaceName={p.session.workspace.name}
       channel={channel}
       initialPrivate={waiting ? state.isPrivate : options.isPrivate}
       busy={busy}
@@ -316,13 +321,14 @@ export function useCaptureComposer(
             state.phase === "paused" ? client.resume() : client.pause(),
           )
         }
-        onStop={() => {
+        onStop={(event?: MouseEvent) => {
           if (
             state.phase === "recording" &&
             !state.error &&
             performance.now() < stopGuardUntil.current
           )
             return;
+          protectStopGesture(event);
           void run(() => client.stop());
         }}
         onDiscard={() => void run(() => client.discard())}

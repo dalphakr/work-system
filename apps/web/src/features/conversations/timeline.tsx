@@ -263,7 +263,7 @@ import {
   PendingRecording,
   RecordingProgress,
   TranscriptBadge,
-  useReceipt,
+  useReceipts,
 } from "./transcription/posts";
 import { MeetingReader } from "./transcription/reader";
 
@@ -1256,7 +1256,7 @@ function Pane(p: TimelineProps) {
       .slice()
       .reverse()
       .flatMap((row) => row.threads) ?? [];
-  const receipt = useReceipt(
+  const { receipts, setPicking, heldId } = useReceipts(
     p,
     !detail && room?.canPost ? room.id : undefined,
     serverRows,
@@ -2687,6 +2687,7 @@ function Pane(p: TimelineProps) {
             </Fragment>
           );
         const row = entry.post;
+        if (row.id === heldId) return null;
         if (row.activity && !row.deletedAt)
           return (
             <Fragment key={row.id}>
@@ -2754,9 +2755,15 @@ function Pane(p: TimelineProps) {
           </Fragment>
         );
       })}
-      {receipt && (
-        <PendingRecording p={p} receipt={receipt} size={threadSize} />
-      )}
+      {receipts.map((receipt) => (
+        <PendingRecording
+          key={receipt.rootId}
+          p={p}
+          receipt={receipt}
+          setPicking={setPicking}
+          size={threadSize}
+        />
+      ))}
       {(page.hasPreviousPage || hasNewerActivity) && (
         <MessagePageButton
           direction="newer"
@@ -2783,7 +2790,7 @@ function Pane(p: TimelineProps) {
         localRootVisible ||
         (!!refreshError && !!page.data)) &&
         feedItems.length === 0 &&
-        !receipt &&
+        !receipts.length &&
         !privateCount &&
         !pendingPosts.length &&
         (!showActivity || activity.isSuccess) &&
@@ -2805,7 +2812,7 @@ function Pane(p: TimelineProps) {
         enabled={positioned && (!detail || section === "replies")}
         newestAt={newestFeedEntry?.at ?? 0}
         newestIsOwn={newestFeedPost?.authorId === p.session.member.id}
-        sending={pendingPosts.length}
+        sending={pendingPosts.length + receipts.length}
         windowed={page.hasPreviousPage || hasNewerActivity}
         onNewBelow={setNewThreadsBelow}
       />

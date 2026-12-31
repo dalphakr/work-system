@@ -32,6 +32,7 @@ import {
   applyRecordingAction,
   needsPhoneConsent,
   privacyLocked,
+  protectStopGesture,
   type RecordingAction,
 } from "./transcription-model";
 import { PrivateConsent } from "./transcription-privacy";
@@ -118,6 +119,7 @@ function Recent({ state }: { state: TranscriptionState }) {
 }
 
 function useRecordingActions(state: TranscriptionState) {
+  const ui = useApp();
   const client = useClient();
   const task = useTask();
   const [prompt, setPrompt] = useState<{
@@ -138,6 +140,21 @@ function useRecordingActions(state: TranscriptionState) {
     if (needsPhoneConsent(state, action)) setPrompt({ rootId, action });
     else task.run(() => applyRecordingAction(client, rootId, action));
   }
+  function stop(event: React.MouseEvent<HTMLButtonElement>) {
+    const { rootId } = state;
+    if (!rootId || ui.api.lifetime.signal.aborted) return;
+    if (needsPhoneConsent(state, "stop")) {
+      request("stop");
+      return;
+    }
+    protectStopGesture(event.nativeEvent);
+    // Invoke Stop inside the gesture. A mutation queue or a closed sheet
+    // must never delay the recorder's synchronous selection event.
+    void applyRecordingAction(client, rootId, "stop").catch((error) => {
+      if (!ui.api.lifetime.signal.aborted && !client.snapshot().error)
+        ui.toast(messageOf(error));
+    });
+  }
   const consent = open && (
     <PrivateConsent
       cancel={() => setPrompt(undefined)}
@@ -149,14 +166,14 @@ function useRecordingActions(state: TranscriptionState) {
       }}
     />
   );
-  return { task, request, consent };
+  return { task, request, stop, consent };
 }
 
 function StopOptions({ channel, project }: Destination) {
   const client = useClient();
   const state = useCapture();
   const ui = useApp();
-  const { task, request, consent } = useRecordingActions(state);
+  const { task, request, stop, consent } = useRecordingActions(state);
   const [discarding, setDiscarding] = useState(false);
   useLayoutEffect(() => {
     if (!liveCapture(state) || state.channelId !== channel.id) ui.close();
@@ -164,11 +181,7 @@ function StopOptions({ channel, project }: Destination) {
   const locked = state.isPrivate;
   return (
     <div className="tx-stop tx-sheet">
-      <button
-        type="button"
-        disabled={task.pending}
-        onClick={() => request("stop")}
-      >
+      <button type="button" disabled={discarding} onClick={stop}>
         <SquareIcon fill="currentColor" />
         <span>
           Stop and post thread
@@ -334,7 +347,7 @@ export function LivePanel({
   const ui = useApp();
   const client = useClient();
   const state = useCapture();
-  const { task, request, consent } = useRecordingActions(state);
+  const { task, stop, consent } = useRecordingActions(state);
   const { channel, project, hasDraft, write } = props;
   const paused = state.phase === "paused";
   const eligible = state.channelId === channel.id && liveCapture(state);
@@ -371,7 +384,7 @@ export function LivePanel({
     </button>
   );
   const stopMenu = () =>
-    ui.show("Stop and post", <StopOptions {...props} />, { nested: expanded });
+    ui.show("More options", <StopOptions {...props} />, { nested: expanded });
   const expand = () =>
     ui.show("Live transcript", <LivePanel {...props} expanded />);
   const source =
@@ -439,10 +452,10 @@ export function LivePanel({
               type="button"
               className="tx-primary"
               disabled={task.pending}
-              onClick={() => request("stop")}
+              onClick={stop}
             >
               <SquareIcon size={12} fill="currentColor" />
-              Stop and post
+              Stop
             </button>
           </div>
         </div>
@@ -478,12 +491,20 @@ export function LivePanel({
           {pause}
           <button
             type="button"
-            className="tx-round tx-finish"
-            aria-label="Stop and post"
-            disabled={task.pending}
+            className="tx-round"
+            aria-label="More options"
             onClick={stopMenu}
           >
-            <SquareIcon size={13} fill="currentColor" />
+            <EllipsisIcon size={20} />
+          </button>
+          <button
+            type="button"
+            className="tx-round tx-finish"
+            aria-label="Stop"
+            disabled={task.pending}
+            onClick={stop}
+          >
+            <SquareIcon size={20} fill="currentColor" />
           </button>
         </div>
       </div>

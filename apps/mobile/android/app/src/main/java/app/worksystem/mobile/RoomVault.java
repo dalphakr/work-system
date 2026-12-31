@@ -12,6 +12,9 @@ import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -166,10 +169,103 @@ final class RoomVault {
         return ((Number) value).longValue();
     }
 
+    // A phone records without a model. Only the recording Mac can store a
+    // personal selection or the stop permit for a paired meeting.
+    enum Choice { UNSELECTED, QUEUED, ACCEPTED, LEGACY }
+
+    record Metadata(Map<String, Object> recording, Choice choice, String key, boolean confirmedCost) {
+        private static boolean consent(JSONObject model, String field) {
+            if (!model.has(field)) return false;
+            if (!Boolean.TRUE.equals(model.opt(field))) throw new IllegalArgumentException();
+            return true;
+        }
+
+        static Metadata parse(JSONObject fields, String id, Owner owner) {
+            String scope = new JSONArray().put(owner.workspace).put(owner.member).put(owner.origin)
+                    .toString().replace("\\/", "/");
+            long duration = number(fields, "durationMs");
+            if (!id.equals(fields.opt("id")) || !scope.equals(fields.opt("scope"))
+                    || !(fields.opt("channelId") instanceof String channel) || channel.isEmpty() || channel.length() > 200
+                    || !(fields.opt("language") instanceof String language) || language.isEmpty()
+                    || !Arrays.asList("room", "file").contains(fields.opt("source"))
+                    || !(fields.opt("isPrivate") instanceof Boolean isPrivate)
+                    || !(fields.opt("incomplete") instanceof Boolean)
+                    || duration < 0 || duration > DAY || number(fields, "expires") <= 0
+                    || (fields.has("recordedAt") && !(fields.opt("recordedAt") instanceof String))
+                    || !(fields.opt("state") instanceof String state)
+                    || !Arrays.asList("recording", "discarding", "pending", "processing", "failed").contains(state))
+                throw new IllegalArgumentException();
+            var recording = new HashMap<String, Object>();
+            for (var names = fields.keys(); names.hasNext();) {
+                String name = String.valueOf(names.next());
+                switch (name) {
+                    case "id", "scope", "channelId", "language", "source", "isPrivate", "durationMs",
+                            "incomplete", "state", "expires", "recordedAt" -> recording.put(name, fields.opt(name));
+                    case "modelSelectionVersion", "model", "queuedModel" -> { }
+                    default -> throw new IllegalArgumentException();
+                }
+            }
+            boolean versioned = fields.has("modelSelectionVersion");
+            boolean queued = fields.has("queuedModel");
+            if (versioned && number(fields, "modelSelectionVersion") != 1) throw new IllegalArgumentException();
+            if (versioned && !queued && !fields.has("model"))
+                return new Metadata(recording, Choice.UNSELECTED, null, false);
+            if (queued && (!versioned || fields.has("model"))) throw new IllegalArgumentException();
+            JSONObject model = fields.optJSONObject(queued ? "queuedModel" : "model");
+            if (model == null || !"workspace".equals(model.opt("scope")) || consent(model, "allowPrivate") != isPrivate)
+                throw new IllegalArgumentException();
+            for (var names = model.keys(); names.hasNext();) {
+                if (!Arrays.asList("scope", "allowPrivate", "selectionKey", "confirmedCost").contains(names.next()))
+                    throw new IllegalArgumentException();
+            }
+            if (!versioned) {
+                if (model.has("selectionKey") || model.has("confirmedCost")) throw new IllegalArgumentException();
+                return new Metadata(recording, Choice.LEGACY, null, false);
+            }
+            if ("recording".equals(state) || "discarding".equals(state)
+                    || !(model.opt("selectionKey") instanceof String key) || !key.matches("[A-Za-z0-9_-]{1,128}"))
+                throw new IllegalArgumentException();
+            return new Metadata(recording, queued ? Choice.QUEUED : Choice.ACCEPTED, key, consent(model, "confirmedCost"));
+        }
+
+        void validateChange(Metadata old, boolean save) {
+            if (old == null) {
+                if (!save || (choice != Choice.UNSELECTED && choice != Choice.LEGACY)) throw new IllegalArgumentException();
+                return;
+            }
+            for (String field : Arrays.asList("channelId", "language", "source")) {
+                if (!recording.get(field).equals(old.recording.get(field))) throw new IllegalArgumentException();
+            }
+            boolean capturing = "recording".equals(recording.get("state"));
+            boolean wasCapturing = "recording".equals(old.recording.get("state"));
+            if ((!save && !capturing) || (capturing && !wasCapturing)
+                    || ("discarding".equals(old.recording.get("state")) && !"discarding".equals(recording.get("state")))
+                    || (!recording.get("isPrivate").equals(old.recording.get("isPrivate")) && !(save && capturing)))
+                throw new IllegalArgumentException();
+            if (!wasCapturing) {
+                for (String field : Arrays.asList("durationMs", "recordedAt", "incomplete")) {
+                    if (!Objects.equals(recording.get(field), old.recording.get(field))) throw new IllegalArgumentException();
+                }
+            }
+            boolean same = Objects.equals(key, old.key) && confirmedCost == old.confirmedCost;
+            if (choice == old.choice && same) return;
+            // Selection writes never carry state changes or new recording data.
+            if (!save || !recording.equals(old.recording)) throw new IllegalArgumentException();
+            boolean allowed = switch (old.choice) {
+                case UNSELECTED -> choice == Choice.QUEUED || choice == Choice.ACCEPTED;
+                case QUEUED -> choice == Choice.UNSELECTED || (choice == Choice.ACCEPTED && same);
+                case LEGACY -> choice == Choice.ACCEPTED;
+                case ACCEPTED -> false;
+            };
+            if (!allowed) throw new IllegalArgumentException();
+        }
+    }
+
     JSONObject apply(JSONObject request, Owner owner) throws Exception {
         connect();
         sweep();
-        if (owner == null || !owner.workspace.equals(request.opt("workspaceId"))
+        if (owner == null || owner.origin.isEmpty() || owner.workspace.isEmpty() || owner.member.isEmpty()
+                || !owner.workspace.equals(request.opt("workspaceId"))
                 || !owner.member.equals(request.opt("memberId"))) throw new IllegalArgumentException();
         String scope = owner.partition();
         String op = request.getString("op");
@@ -192,15 +288,14 @@ final class RoomVault {
             schedule();
             return object();
         }
-        long previous = 0;
-        try (var current = db.rawQuery("SELECT expiry FROM meetings WHERE " + MATCH, row)) {
-            if (current.moveToFirst()) previous = current.getLong(0);
-        }
         String track = request.optString("track");
         if (!"save".equals(op) && !"mic".equals(track) && !"app".equals(track)) throw new IllegalArgumentException();
         if ("read".equals(op)) {
             long from = number(request, "from"), to = number(request, "to");
-            if (previous == 0 || from < 0 || to < from || to - from > 28000) throw new IllegalArgumentException();
+            if (from < 0 || to < from || to - from > 28000) throw new IllegalArgumentException();
+            try (var current = db.rawQuery("SELECT 1 FROM meetings WHERE " + MATCH, row)) {
+                if (!current.moveToFirst()) throw new IllegalArgumentException();
+            }
             JSONArray chunks = new JSONArray();
             try (var rows = db.rawQuery("SELECT start,body FROM parts WHERE " + MATCH
                     + " AND track=? AND start>=? AND start<? ORDER BY start",
@@ -217,24 +312,35 @@ final class RoomVault {
             return object("chunks", chunks);
         }
         if (!"append".equals(op) && !"save".equals(op)) throw new IllegalArgumentException();
-        String meta = request.getString("meta");
-        if (meta.getBytes(StandardCharsets.UTF_8).length > 4096) throw new IllegalArgumentException();
+        if (!(request.opt("meta") instanceof String meta) || meta.getBytes(StandardCharsets.UTF_8).length > 4096)
+            throw new IllegalArgumentException();
         JSONObject fields = new JSONObject(meta);
+        Metadata next = Metadata.parse(fields, id, owner);
         long now = clock.getAsLong();
         long expires = number(fields, "expires");
-        if (!id.equals(fields.opt("id")) || expires <= now) throw new IllegalArgumentException();
-        long expiry = Math.min(expires, previous > 0 ? previous : now + DAY);
-        if (expiry != expires) meta = fields.put("expires", expiry).toString();
-        ContentValues values = new ContentValues();
-        values.put("expiry", expiry);
-        values.put("body", seal(meta.getBytes(StandardCharsets.UTF_8), scope + "/" + id + "/meta/" + expiry));
+        if (expires <= now) throw new IllegalArgumentException();
         db.beginTransaction();
         try {
+            String label = scope + "/" + id + "/meta/";
+            Metadata previous = null;
+            long limit = now + DAY;
+            try (var current = db.rawQuery("SELECT expiry,body FROM meetings WHERE " + MATCH, row)) {
+                if (current.moveToFirst()) {
+                    limit = current.getLong(0);
+                    byte[] stored = open(current.getBlob(1), label + limit);
+                    previous = Metadata.parse(new JSONObject(new String(stored, StandardCharsets.UTF_8)), id, owner);
+                }
+            }
+            next.validateChange(previous, "save".equals(op));
             if ("append".equals(op)) {
-                if (previous == 0) throw new IllegalArgumentException();
                 if (!append(request, scope, id, track)) return object();
             }
-            if (previous == 0) {
+            long expiry = Math.min(expires, limit);
+            byte[] raw = fields.put("expires", expiry).toString().getBytes(StandardCharsets.UTF_8);
+            ContentValues values = new ContentValues();
+            values.put("expiry", expiry);
+            values.put("body", seal(raw, label + expiry));
+            if (previous == null) {
                 values.put("scope", scope);
                 values.put("id", id);
                 db.insertOrThrow("meetings", null, values);

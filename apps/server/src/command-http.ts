@@ -49,9 +49,12 @@ export function registerCommandHttp(
     const result = await execute(
       db,
       registry,
-      c.req.param("name"),
+      name,
       input,
       state,
+      false,
+      undefined,
+      c.req.raw.signal,
     );
     if (name === "setup.createOwner") await onOwnerCreated?.();
     state.responseHeaders.set("cache-control", "no-store");

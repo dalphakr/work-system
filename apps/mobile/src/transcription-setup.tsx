@@ -20,13 +20,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { type Channel, messageOf, unavailable } from "./api";
 import { observe } from "./native";
 import { canTranscribe, duration, liveCapture, offset } from "./transcription";
-import { type PhoneModel, phoneStart } from "./transcription-model";
+import { phoneStart, protectStopGesture } from "./transcription-model";
+import { AudioDetails, usePhoneModels } from "./transcription-privacy";
 import {
-  ModelDetails,
-  PrivateConsent,
-  usePhoneModel,
-} from "./transcription-privacy";
-import { useCapture, useClient } from "./transcription-session";
+  useCapture,
+  useClient,
+  usePhoneRecordings,
+} from "./transcription-session";
 import { fileSize } from "./transfer";
 import { useApp, useRead, useTask } from "./workspace";
 
@@ -126,7 +126,7 @@ export function Setup({
   const [file, setFile] = useState<File>();
   const [devices, setDevices] = useState<CaptureDevices>();
   const [failure, setFailure] = useState<string>();
-  const [confirmation, ask] = useState<PhoneModel>();
+  const recordings = usePhoneRecordings();
   const sheet = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const task = useTask();
@@ -135,13 +135,19 @@ export function Setup({
   const busy = state.phase === "starting" || task.pending;
   const denied = devices?.permission === "denied" && source === "room";
   const remote = source === "mac";
-  const models = usePhoneModel(channel.id, authorized && !waiting && !remote);
+  usePhoneModels(
+    authorized && source === "file" && file ? channel.id : undefined,
+  );
   // Dismissing while the microphone is still being prepared must not
   // activate it later. Once capture begins only the live controls stop it.
   useLayoutEffect(
     () => () => {
       const snapshot = client.snapshot();
-      if (snapshot.phase === "starting" && snapshot.channelId === channel.id)
+      if (
+        snapshot.phase === "starting" &&
+        snapshot.source !== "file" &&
+        snapshot.channelId === channel.id
+      )
         void client.discard().catch(() => {});
     },
     [client, channel.id],
@@ -182,34 +188,47 @@ export function Setup({
     !authorized ||
     busy ||
     denied ||
-    (!remote && (!models.model || models.loading)) ||
     (source === "file" && !file) ||
     (source === "mac" && !mac);
-  function start(approved?: PhoneModel) {
-    if (disabled || waiting || ui.api.lifetime.signal.aborted) return;
-    if (!remote && isPrivate && !approved) {
-      ask(models.model);
+  function start(event: React.MouseEvent<HTMLButtonElement>) {
+    if (
+      disabled ||
+      waiting ||
+      ui.api.lifetime.signal.aborted ||
+      !["idle", "error"].includes(client.snapshot().phase)
+    )
+      return;
+    const input = phoneStart({
+      channelId: channel.id,
+      source,
+      isPrivate,
+      file,
+    });
+    if (!input) return;
+    client.resetError();
+    if (input.source === "file") {
+      protectStopGesture(event.nativeEvent);
+      const saving = client.start(input);
+      const { rootId } = client.snapshot();
+      ui.close();
+      void saving.then(
+        () => {
+          if (rootId) void recordings.refresh(rootId);
+        },
+        (error) => {
+          if (rootId) recordings.forget(rootId);
+          if (
+            !ui.api.lifetime.signal.aborted &&
+            client.snapshot().phase !== "error"
+          )
+            ui.toast(messageOf(error));
+        },
+      );
       return;
     }
-    ask(undefined);
-    const input = phoneStart(
-      { channelId: channel.id, source, isPrivate, file },
-      models.model,
-      approved,
-    );
-    if (!input) return;
-    task.run(async () => {
-      client.resetError();
-      await client.start(input);
-    });
+    const starting = client.start(input);
+    task.run(() => starting);
   }
-  useLayoutEffect(() => {
-    if (
-      confirmation &&
-      (disabled || !isPrivate || remote || models.model !== confirmation)
-    )
-      ask(undefined);
-  }, [confirmation, models.model, disabled, isPrivate, remote]);
   useEffect(() => {
     let stale = false;
     let request = 0;
@@ -246,14 +265,13 @@ export function Setup({
   useLayoutEffect(() => {
     if (
       !authorized ||
-      (!remote && unavailable(models.error)) ||
       liveCapture(state) ||
       state.phase === "stopping" ||
       state.phase === "pending"
     ) {
       ui.close();
     }
-  }, [ui, state, authorized, remote, models.error]);
+  }, [ui, state, authorized]);
   useLayoutEffect(() => {
     if (waiting || !body.current) return;
     // The selected input and any permission error stay above the footer.
@@ -420,23 +438,21 @@ export function Setup({
               type="button"
               className="tx-primary"
               disabled={disabled}
-              onClick={() => start()}
+              onClick={start}
             >
               {busy && <LoaderCircleIcon className="spin" size={16} />}
               {label}
             </button>
             <button
               type="button"
-              className="tx-model-link"
-              data-problem={models.missing || undefined}
-              disabled={busy || (!remote && models.loading && !models.missing)}
+              className="tx-audio-link"
+              disabled={busy}
               onClick={() => {
                 const height = sheet.current?.getBoundingClientRect().height;
                 if (height === undefined) return;
                 ui.show(
-                  "Model and privacy",
-                  <ModelDetails
-                    channelId={channel.id}
+                  "Audio and privacy",
+                  <AudioDetails
                     height={Math.round(height)}
                     source={source}
                     isPrivate={isPrivate}
@@ -445,17 +461,10 @@ export function Setup({
                 );
               }}
             >
-              {models.missing && <CircleAlertIcon size={16} />}
-              {models.missing ? "No model available" : "Model and privacy"}
+              Audio and privacy
               <ChevronRightIcon size={16} />
             </button>
           </div>
-          {confirmation && (
-            <PrivateConsent
-              cancel={() => ask(undefined)}
-              allow={() => start(confirmation)}
-            />
-          )}
         </>
       )}
     </div>

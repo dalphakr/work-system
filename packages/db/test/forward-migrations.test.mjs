@@ -56,6 +56,7 @@ const cloudAgentOAuthId = "20261207T1840_cloud_agent_oauth";
 const cloudAgentEventsId = "20261207T1845_cloud_agent_events";
 const publicationId = "20261212T1300_private_pull_publication";
 const transcriptPostsId = "20261231T0400_transcript_posts";
+const transcriptConsentId = "20261231T1400_transcription_model_consent";
 const mobilePushId = "20261230T0120_mobile_push";
 const agentContextAccessId = "20261228T0640_agent_context_access";
 const contextMemoryId = "20261228T0630_context_memory";
@@ -155,7 +156,7 @@ test("empty database runs all migrations and places product tables in work_syste
   );
   const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
-  assert.equal(rows.length, 78);
+  assert.equal(rows.length, 79);
   assert.equal(rows[61].id, threadPrecedingId);
   assert.equal(rows[62].id, channelRefreshId);
   assert.equal(rows[63].id, githubInstallationsId);
@@ -179,6 +180,17 @@ test("empty database runs all migrations and places product tables in work_syste
   assert.equal(rows[76].compat, "additive");
   assert.equal(rows[77].id, transcriptPostsId);
   assert.equal(rows[77].compat, "breaking");
+  assert.equal(rows[78].id, transcriptConsentId);
+  assert.equal(rows[78].compat, "breaking");
+  assert.equal(
+    rows[78].checksum,
+    sha(
+      await readFile(
+        join(repoMigrationsDir, `${transcriptConsentId}.sql`),
+        "utf8",
+      ),
+    ),
+  );
   assert.equal(
     rows[77].checksum,
     sha(
@@ -1115,12 +1127,15 @@ test("legacy database without ws_migrations records 0000_baseline only when snap
         agentContextAccessId,
         mobilePushId,
         transcriptPostsId,
+        transcriptConsentId,
       ].map(async (id) => ({
         id,
         checksum: sha(
           await readFile(join(repoMigrationsDir, `${id}.sql`), "utf8"),
         ),
-        compat: id === transcriptPostsId ? "breaking" : "additive",
+        compat: [transcriptPostsId, transcriptConsentId].includes(id)
+          ? "breaking"
+          : "additive",
       })),
     )),
   ]);
@@ -1146,6 +1161,73 @@ test("legacy database without ws_migrations records 0000_baseline only when snap
       },
     ],
   );
+});
+
+test("transcription upgrade preserves historical posts without granting paid access", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "transcription-upgrade-"));
+  const older = join(dir, "previous");
+  let host;
+  t.after(async () => {
+    try {
+      await host?.close();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+  await cp(repoMigrationsDir, older, {
+    recursive: true,
+    filter: (src) =>
+      !src.endsWith(".sql") || basename(src) <= `${transcriptPostsId}.sql`,
+  });
+  host = await openDatabase(dir, undefined, { migrationsDir: older });
+  const pg = host.db.$client;
+  await pg`insert into work_system_internal.channels (id,workspace_id,type,name,creator_id)
+    values ('channel','workspace','workspace','Planning','owner')`;
+  await pg`insert into work_system_internal.threads (id,channel_id,root_id,path,author_id,body,is_private)
+    select id,'channel',id,'{}','owner','Meeting',true from (values ('ready'),('organizing')) t(id)`;
+  await pg`insert into work_system_internal.transcript_posts
+    (root_id,is_private,source,status,duration_ms,model_scope,ai_model_id,model_id,allow_private)
+    select id,true,'room',id,5000,'workspace',uuidv7(),'chosen',true from work_system_internal.threads`;
+  await host.close();
+  host = await openDatabase(dir);
+  const saved = await host.db
+    .$client`select root_id,status,model_id,allow_private,selection_key,confirmed_cost
+    from work_system_internal.transcript_posts order by root_id`;
+  assert.deepEqual(
+    [...saved],
+    ["organizing", "ready"].map((id) => ({
+      root_id: id,
+      status: id,
+      model_id: "chosen",
+      allow_private: true,
+      selection_key: null,
+      confirmed_cost: false,
+    })),
+  );
+  const upgraded = host.db.$client;
+  await upgraded`insert into work_system_internal.threads (id,channel_id,root_id,path,author_id,body,is_private)
+    values ('selecting','channel','selecting','{}','owner','Meeting',true)`;
+  await upgraded`insert into work_system_internal.transcript_posts (root_id,is_private,source,status,duration_ms)
+    values ('selecting',true,'room','selecting',5000)`;
+  await assert.rejects(
+    upgraded`update work_system_internal.transcript_posts set status='organizing' where root_id='selecting'`,
+    { code: "23514" },
+  );
+  await assert.rejects(
+    upgraded`update work_system_internal.transcript_posts set confirmed_cost=true where root_id='selecting'`,
+    { code: "23514" },
+  );
+  await assert.rejects(
+    upgraded`update work_system_internal.transcript_posts set model_scope='workspace' where root_id='selecting'`,
+    { code: "23514" },
+  );
+  await upgraded`update work_system_internal.transcript_posts set status='failed' where root_id='selecting'`;
+  const url = await serverUrl(host.db, dir);
+  for (const migrate of [true, false])
+    await assert.rejects(
+      openDatabase(dir, url, { migrationsDir: older, migrate }),
+      new RegExp(`incompatible migration ${transcriptConsentId}`),
+    );
 });
 
 test("1425 refuses an older server before it can sync or merge a mixed pull", async (t) => {
@@ -1373,6 +1455,7 @@ test("1300 seeds existing channel OIDs from the last snapshot and live names wit
   await rm(join(older, tableIdentityId + ".sql"));
   await rm(join(older, anchorPrivilegesId + ".sql"));
   await rm(join(older, mentionReplyId + ".sql"));
+  await rm(join(older, `${transcriptConsentId}.sql`));
   await rm(join(older, `${transcriptPostsId}.sql`));
   await rm(join(older, `${mobilePushId}.sql`));
   await rm(join(older, `${agentContextAccessId}.sql`));
@@ -1729,6 +1812,7 @@ test("runs each migration in its own transaction, rejects checksum changes, allo
     { id: agentContextAccessId, compat: "additive" },
     { id: mobilePushId, compat: "additive" },
     { id: transcriptPostsId, compat: "breaking" },
+    { id: transcriptConsentId, compat: "breaking" },
     { id: "20990101T0000_add_demo_table", compat: "additive" },
   ]);
   const [partialExists] = await db.execute(

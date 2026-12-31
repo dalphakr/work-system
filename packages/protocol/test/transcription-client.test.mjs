@@ -14,6 +14,7 @@ import {
   endRecording,
   openMeeting,
   savedMeetings,
+  saveMeeting,
 } from "../src/transcription-vault.ts";
 import { transcriptionCommands as commands } from "../src/transcriptions.ts";
 
@@ -23,7 +24,11 @@ const personal = {
   aiModelId: crypto.randomUUID(),
   modelId: "fixture/personal",
 };
-const workspace = { scope: "workspace", allowPrivate: true };
+const workspace = {
+  scope: "workspace",
+  selectionKey: "route",
+  allowPrivate: true,
+};
 const plan = {
   title: "Inventory and schedule",
   topics: [
@@ -101,15 +106,17 @@ async function fixture(t, model = personal) {
       events.push([def.name, input]);
       if (def === commands.check) return { allowed: true };
       if (def === commands.models)
-        return {
-          personal: [
-            {
-              name: "Private",
-              modelId: personal.modelId,
-              aiModelId: personal.aiModelId,
-            },
-          ],
-        };
+        return (
+          controls.choices ?? {
+            personal: [
+              {
+                name: "Private",
+                modelId: personal.modelId,
+                aiModelId: personal.aiModelId,
+              },
+            ],
+          }
+        );
       if (def === commands.organize) {
         calls.push({ route: "workspace", input, signal });
         return controls.model(input, signal);
@@ -158,10 +165,14 @@ async function fixture(t, model = personal) {
     channelId: "planning",
     source: "room",
     isPrivate: true,
-    model,
   });
   row.durationMs = 5000;
   await endRecording(row);
+  if (model) {
+    // These fixtures exercise previously committed selections and retries.
+    row.model = Object.freeze({ ...model });
+    await saveMeeting(row);
+  }
   const sent = (definition) =>
     events
       .filter(([name]) => name === definition.name)
@@ -332,7 +343,10 @@ test("a pending private job without consent cannot auto-post on recovery or manu
   f.publisher.dispose();
   f.rows.set(
     f.row.id,
-    JSON.stringify({ ...f.row, model: { scope: "workspace" } }),
+    JSON.stringify({
+      ...f.row,
+      model: { scope: "workspace", selectionKey: workspace.selectionKey },
+    }),
   );
   const client = transcriptionClient(f.options);
   t.after(() => client.dispose());
@@ -789,13 +803,25 @@ test("browser storage keeps model consent sealed and restores it only in the ori
   const row = await openMeeting({
     scope,
     source: "file",
+    // Stale callers cannot preauthorize a capture.
+    model: workspace,
+    queuedModel: workspace,
     channelId: "planning",
     language: "en-US",
     id: crypto.randomUUID(),
     isPrivate: true,
-    model: workspace,
   });
   await endRecording(row);
+  const [pending] = await savedMeetings(scope);
+  assert.equal(pending.modelSelectionVersion, 1);
+  assert.equal("model" in pending, false);
+  assert.equal("queuedModel" in pending, false);
+  await saveMeeting({ ...pending, queuedModel: workspace });
+  assert.equal(store.get(row.id).queuedModel, undefined);
+  const [queued] = await savedMeetings(scope);
+  assert.deepEqual(queued.queuedModel, workspace);
+  assert.equal("model" in queued, false);
+  await saveMeeting({ ...pending, model: workspace });
   const raw = store.get(row.id);
   assert.equal(raw.key.extractable, false);
   assert.equal(raw.model, undefined);
@@ -806,4 +832,217 @@ test("browser storage keeps model consent sealed and restores it only in the ori
   assert.deepEqual(saved.model, workspace);
   assert.equal(saved.isPrivate, true);
   assert.equal(saved.state, "pending");
+});
+
+const consentError = () =>
+  Object.assign(new Error("Confirm the route"), {
+    code: "confirmation_required",
+    status: 409,
+  });
+
+async function oldJob(t, choice = workspace) {
+  const f = await fixture(t, choice);
+  delete f.row.modelSelectionVersion;
+  if (choice.scope === "workspace")
+    f.row.model = { scope: "workspace", allowPrivate: true };
+  f.rows.set(f.row.id, JSON.stringify(f.row));
+  f.controls.choices = {
+    workspace: { name: "Notes", selectionKey: "shown-route" },
+    personal: [],
+  };
+  f.controls.reopen = async ({ model }) => {
+    if (!model.selectionKey && !model.confirmedCost) throw consentError();
+  };
+  return f;
+}
+
+test("only an explicit legacy retry offers consent and declining changes nothing", async (t) => {
+  const f = await oldJob(t);
+  const { id } = f.row;
+  const original = f.rows.get(id);
+  const saves = t.mock.method(f.rows, "set");
+  await f.publish();
+  await assert.rejects(f.publisher.retry(id));
+  assert.equal(f.sent(commands.models).length, 0);
+  let prompts = 0;
+  await f.publisher.retry(id, async (notice) => {
+    prompts++;
+    assert.deepEqual(notice, {
+      name: "Notes",
+      scope: "workspace",
+      isPrivate: true,
+    });
+    return false;
+  });
+  assert.equal(prompts, 1);
+  assert.equal(f.rows.get(id), original);
+  assert.equal(saves.mock.callCount(), 0);
+  assert.ok(
+    f.sent(commands.create).every((input) => !input.model.selectionKey),
+  );
+  assert.equal(f.sent(commands.advance).length, 0);
+  assert.equal(f.calls.length, 0);
+});
+
+test("explicit recovery uses the same root, preserves offline speech and pays only once", async (t) => {
+  const f = await oldJob(t);
+  const { id } = f.row;
+  const recognize = t.mock.method(f.engine, "recognize");
+  const reopen = f.controls.reopen;
+  f.controls.reopen = async () => {
+    throw new TypeError("Offline");
+  };
+  await f.publish();
+  assert.equal(recognize.mock.callCount(), 1);
+  f.controls.reopen = reopen;
+  f.controls.choices.workspace.costNotice = "premium";
+  f.controls.complete = async () => {
+    throw new TypeError("Lost completion");
+  };
+  let prompts = 0;
+  const retry = () =>
+    f.publisher.retry(id, async (notice) => {
+      prompts++;
+      assert.deepEqual(notice, {
+        scope: "workspace",
+        name: "Notes",
+        isPrivate: true,
+        costNotice: "premium",
+      });
+      return true;
+    });
+  await Promise.all([retry(), retry()]);
+  const saved = JSON.parse(f.rows.get(id));
+  assert.equal(saved.modelSelectionVersion, 1);
+  assert.deepEqual(saved.model, {
+    scope: "workspace",
+    selectionKey: "shown-route",
+    allowPrivate: true,
+    confirmedCost: true,
+  });
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.sent(commands.create).at(-1).rootId, id);
+  assert.deepEqual(f.sent(commands.create).at(-1).model, saved.model);
+  f.controls.complete = async () => "ready";
+  await retry();
+  assert.equal(f.rows.size, 0);
+  assert.equal(prompts, 1);
+  assert.equal(f.calls.length, 1);
+  assert.equal(recognize.mock.callCount(), 1);
+});
+
+test("a legacy personal retry accepts only the exact personal model from the Mac", async (t) => {
+  const f = await oldJob(t, personal);
+  const item = {
+    aiModelId: personal.aiModelId,
+    modelId: personal.modelId,
+    name: "Personal",
+    costNotice: "unpriced",
+  };
+  const { id } = f.row;
+  const original = f.rows.get(id);
+  f.controls.choices.personal = [
+    { ...item, aiModelId: crypto.randomUUID() },
+    { ...item, modelId: "different" },
+  ];
+  const notices = [];
+  const retry = () =>
+    f.publisher.retry(id, async (value) => {
+      notices.push(value);
+      return true;
+    });
+  await assert.rejects(retry());
+  assert.equal(notices.length, 0);
+  assert.equal(f.rows.get(id), original);
+  f.controls.choices.personal.push(item);
+  f.controls.reset("ready");
+  await retry();
+  assert.deepEqual(notices, [
+    {
+      name: "Personal",
+      scope: "personal",
+      isPrivate: true,
+      costNotice: "unpriced",
+    },
+  ]);
+  assert.deepEqual(f.sent(commands.create).at(-1).model, {
+    ...personal,
+    confirmedCost: true,
+  });
+  assert.equal(f.rows.size, 0);
+  assert.equal(f.calls.length, 0);
+});
+
+test("a rejected upgrade leaves the original selection and no billing or state transition", async (t) => {
+  const f = await oldJob(t);
+  const { id } = f.row;
+  const original = f.rows.get(id);
+  f.controls.reopen = async ({ model }) => {
+    if (!model.selectionKey) throw consentError();
+    assert.equal(model.confirmedCost, undefined);
+    throw Object.assign(new Error("Route changed"), {
+      code: "model_unavailable",
+      status: 409,
+    });
+  };
+  await assert.rejects(f.publisher.retry(id, async () => true));
+  assert.equal(f.rows.get(id), original);
+  assert.equal(f.sent(commands.retry).length, 0);
+  assert.equal(f.calls.length, 0);
+  await assert.rejects(
+    f.publisher.retry(id, async () => {
+      f.rows.set(id, JSON.stringify({ ...f.row, state: "discarding" }));
+      return true;
+    }),
+  );
+  assert.equal(JSON.parse(f.rows.get(id)).state, "discarding");
+  assert.equal(
+    f.sent(commands.create).filter(({ model }) => model.selectionKey).length,
+    1,
+  );
+});
+
+test("new, completed and unrelated failed jobs never ask for a replacement route", async (t) => {
+  const f = await fixture(t);
+  const { id } = f.row;
+  f.controls.reopen = async () => {
+    throw consentError();
+  };
+  const confirm = t.mock.fn(async () => true);
+  await assert.rejects(f.publisher.retry(id, confirm));
+  assert.equal(f.sent(commands.models).length, 0);
+  delete f.row.modelSelectionVersion;
+  f.rows.set(id, JSON.stringify(f.row));
+  f.controls.reopen = async () => {
+    throw Object.assign(new Error("Unavailable"), {
+      code: "model_unavailable",
+      status: 409,
+    });
+  };
+  await assert.rejects(f.publisher.retry(id, confirm));
+  f.controls.reopen = async () => {};
+  f.controls.reset("ready");
+  await f.publisher.retry(id, confirm);
+  assert.equal(confirm.mock.callCount(), 0);
+  assert.equal(f.rows.size, 0);
+  assert.equal(f.calls.length, 0);
+});
+
+test("the recorder retry callback cannot grant private permission or change a cancelled job", async (t) => {
+  const f = await oldJob(t);
+  f.publisher.dispose();
+  const { id } = f.row;
+  const original = JSON.stringify({ ...f.row, state: "failed" });
+  f.rows.set(id, original);
+  const client = transcriptionClient(f.options);
+  t.after(() => client.dispose());
+  await setImmediate();
+  const decline = t.mock.fn(async () => false);
+  await client.retry(id, decline);
+  assert.equal(decline.mock.callCount(), 1);
+  assert.equal(f.rows.get(id), original);
+  f.rows.set(id, JSON.stringify({ ...f.row, model: { scope: "workspace" } }));
+  await assert.rejects(client.retry(id, decline), /private recording/);
+  assert.equal(decline.mock.callCount(), 1);
+  assert.equal(f.calls.length, 0);
 });

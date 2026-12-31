@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import type {
   CaptureDevices,
   CaptureRequest,
@@ -12,6 +13,11 @@ import {
   DialogDescription,
   DialogTitle,
 } from "@work-system/ui/components/ui/dialog";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@work-system/ui/components/ui/popover";
 import {
   RadioGroup,
   RadioGroupItem,
@@ -31,6 +37,7 @@ import {
   CircleDashed,
   FileAudio,
   Hash,
+  Info,
   Laptop,
   LoaderCircle,
   Mic,
@@ -38,19 +45,22 @@ import {
   Video,
   X,
 } from "lucide-react";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { captureError, capturePlatform } from "./client";
 import {
-  ModelAndPrivacy,
-  PrivateConfirmation,
-  useRecordingModels,
-} from "./models";
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { captureError, capturePlatform } from "./client";
+import { recordingModels } from "./selection";
+import { protectStopGesture } from "./stop-gesture";
 
 type Source = TranscriptionSource;
 type Channel = { id: string; name: string; project?: string };
 type SetupProps = {
   client: TranscriptionClient;
-  workspaceName: string;
   channel: Channel;
   initialPrivate: boolean;
   request?: CaptureRequest;
@@ -68,6 +78,94 @@ export function destination(channel: Channel) {
 
 export function audience(channel: Channel) {
   return `Everyone with access to # ${channel.name} can read it.`;
+}
+
+function AudioPrivacy({
+  column,
+  isPrivate,
+  source,
+}: {
+  column: RefObject<HTMLDivElement | null>;
+  isPrivate: boolean;
+  source: Source;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const platform = capturePlatform();
+  const device =
+    source === "mac"
+      ? "your Mac"
+      : platform === "mac"
+        ? "this Mac"
+        : platform === "ipad"
+          ? "this iPad"
+          : "this device";
+  return (
+    <Popover>
+      <PopoverTrigger
+        ref={trigger}
+        render={
+          <Button
+            variant="ghost"
+            className="h-7 gap-1.5 rounded-md border-0 px-2 font-normal text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-expanded:bg-accent aria-expanded:text-accent-foreground"
+          />
+        }
+      >
+        <Info className="size-3.5" />
+        Audio and privacy
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="Audio and privacy"
+        data-transcription="audio-details"
+        side="top"
+        sideOffset={6}
+        align="end"
+        alignOffset={() => {
+          if (!column.current || !trigger.current) return 0;
+          return (
+            trigger.current.getBoundingClientRect().right -
+            column.current.getBoundingClientRect().right
+          );
+        }}
+        collisionAvoidance={{ align: "shift" }}
+        className="max-h-(--available-height) w-85 max-w-[calc(100vw-1rem)] overflow-y-auto p-3 wrap-anywhere"
+      >
+        <dl className="flex flex-col gap-2.5">
+          <div>
+            <dt className="font-medium">Audio</dt>
+            <dd className="text-muted-foreground">
+              Stays on {device}. Only the text is sent.
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Model</dt>
+            <dd className="text-muted-foreground">
+              {source === "mac"
+                ? "After you stop, choose a model on your Mac. It gets the text only when you choose Organize there."
+                : source === "file"
+                  ? "After Transcribe and post, choose a model. It gets the text only when you choose Organize."
+                  : "After you stop, choose a model. It gets the text only when you choose Organize."}
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Threads</dt>
+            <dd className="text-muted-foreground">
+              Each topic gets its own thread when you choose Organize.{" "}
+              {isPrivate
+                ? "Only you can read them"
+                : "Everyone with channel access can read them"}
+              , including the original transcript.
+            </dd>
+          </div>
+          <div>
+            <dt className="font-medium">Before you start</dt>
+            <dd className="text-muted-foreground">
+              Let everyone know you’re transcribing this conversation.
+            </dd>
+          </div>
+        </dl>
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 function DeviceSelect({
@@ -235,7 +333,6 @@ function choices(
 
 export function Setup({
   client,
-  workspaceName,
   channel,
   initialPrivate,
   request,
@@ -258,18 +355,14 @@ export function Setup({
   const [selectedPrivate, setPrivate] = useState(initialPrivate);
   const isPrivate = request?.isPrivate || selectedPrivate;
   const requestTitle = useRef<HTMLHeadingElement>(null);
-  const [confirming, setConfirming] = useState(false);
-  const column = useRef<HTMLDivElement>(null);
-  const models = useRecordingModels(
-    client,
-    channel.id,
-    workspaceName,
-    isPrivate,
-    !!waiting,
-  );
-  const model = source === "mac" ? undefined : models.selected?.model;
+  const cache = useQueryClient();
+  useEffect(() => {
+    if (file && source === "file")
+      void cache.prefetchQuery(recordingModels(client, channel.id));
+  }, [cache, client, channel.id, source, file]);
   const [attempt, reload] = useState(0);
   const details = useRef<HTMLDivElement>(null);
+  const column = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const mac = capturePlatform() === "mac";
   const tablet = capturePlatform() === "ipad";
@@ -310,19 +403,14 @@ export function Setup({
   const appId = app || (apps.length === 1 ? apps[0]?.id : undefined);
   const selected = apps.find((item) => item.id === appId);
   const unavailable =
-    (source !== "mac" && !model) ||
-    (source === "file"
+    source === "file"
       ? !file?.size
       : !devices ||
         (source === "mac"
           ? !devices.macName
           : disabled ||
             !!(mic && !microphones.some((item) => item.id === mic)) ||
-            (source === "call" && !selected)));
-  const when =
-    source === "file"
-      ? "as soon as you choose Transcribe and post"
-      : "when you stop";
+            (source === "call" && !selected));
   const pad = threadPaddingX[size];
   useLayoutEffect(() => {
     const area = scroller.current;
@@ -356,12 +444,10 @@ export function Setup({
   const destinationControls = (
     <div className="flex min-w-0 flex-[1_1_240px] flex-wrap items-center gap-x-2 gap-y-1">
       {target}
-      <ModelAndPrivacy
-        models={models}
-        column={request ? details : column}
-        remote={source === "mac"}
+      <AudioPrivacy
         isPrivate={isPrivate}
-        when={when}
+        source={source}
+        column={request ? details : column}
       />
     </div>
   );
@@ -505,23 +591,13 @@ export function Setup({
       )}
     </div>
   );
-  function start(allowPrivate = false) {
+  function start() {
     if (busy || unavailable) return;
-    const needsConsent = model?.scope === "workspace" && isPrivate;
-    if (needsConsent && !allowPrivate) {
-      setConfirming(true);
-      return;
-    }
     onStart(
       {
         channelId: channel.id,
         isPrivate,
         source,
-        ...(model && {
-          model: needsConsent
-            ? { scope: "workspace", allowPrivate: true }
-            : model,
-        }),
         ...(source === "call" && { appId }),
         ...((source === "call" || source === "room") && { microphoneId }),
         ...(source === "file" && { file }),
@@ -550,7 +626,13 @@ export function Setup({
       >
         {request ? "Decline" : "Cancel"}
       </Button>
-      <Button disabled={busy || unavailable} onClick={() => start()}>
+      <Button
+        disabled={busy || unavailable}
+        onClick={(event) => {
+          if (source === "file") protectStopGesture(event);
+          start();
+        }}
+      >
         {busy && <LoaderCircle className="animate-spin" />}
         {source === "file"
           ? "Transcribe and post"
@@ -558,18 +640,6 @@ export function Setup({
             ? "Send request to Mac"
             : "Start transcribing"}
       </Button>
-      <PrivateConfirmation
-        workspaceName={workspaceName}
-        open={confirming}
-        overRequest={!!request}
-        disabled={busy || unavailable}
-        onCancel={() => setConfirming(false)}
-        onAllow={() => {
-          if (!confirming) return;
-          setConfirming(false);
-          start(true);
-        }}
-      />
     </div>
   );
   const failure = error && (
@@ -587,9 +657,6 @@ export function Setup({
       >
         <DialogContent
           className="max-h-[calc(100dvh-2rem)] overflow-auto shadow-none sm:max-w-120"
-          style={
-            confirming ? { filter: "blur(var(--blur-xs, 4px))" } : undefined
-          }
           initialFocus={requestTitle}
           showCloseButton={false}
         >

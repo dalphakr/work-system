@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { setTimeout as delay } from "node:timers/promises";
 import type { Transaction } from "@work-system/db";
 import { members, modelUsage, session } from "@work-system/db/schema/account";
 import {
@@ -18,12 +19,17 @@ import {
 } from "@work-system/protocol/transcriptions";
 import { and, eq, gt, gte, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { context } from "../../context.ts";
-import { type CommandContext, CommandError } from "../../registry.ts";
+import {
+  type CommandContext,
+  CommandError,
+  type TransactionRunner,
+} from "../../registry.ts";
 import { decrypt, encrypt } from "../../sealed-value.ts";
 import { authSecret } from "../../secret-key.ts";
 import {
   admitPersonalTranscription,
-  callWorkspaceModel,
+  checkTranscriptionRoute,
+  dispatchTranscription,
   recordTranscriptionUsage,
   transcriptionOptions,
   transcriptionRegistration,
@@ -31,9 +37,20 @@ import {
 import { currentRequest, requests } from "../account/request.ts";
 import { denied, missing, requireChannel } from "../conversations/access.ts";
 import { personalSession } from "../conversations/transcript-views.ts";
+import { withRecordingSlot } from "./admission.ts";
 
 type Post = typeof transcriptPosts.$inferSelect;
-type Target = Pick<Post, "aiModelId" | "modelId">;
+type Target = { aiModelId: string; modelId: string };
+function hasSelectedModel(
+  post: Post,
+): post is Post & Target & { modelScope: "workspace" | "personal" } {
+  return (
+    post.status !== "selecting" &&
+    post.modelScope !== null &&
+    post.aiModelId !== null &&
+    post.modelId !== null
+  );
+}
 const sameModel = (a: Target, b: Target) =>
   a.aiModelId === b.aiModelId && a.modelId === b.modelId;
 
@@ -84,31 +101,114 @@ export async function selectRecordingModel(
   isPrivate: boolean,
 ) {
   const allowPrivate =
-    model.scope === "workspace" && model.allowPrivate === true;
+    isPrivate && model.scope === "workspace" && model.allowPrivate === true;
   if (isPrivate && model.scope === "workspace" && !allowPrivate)
     throw new CommandError(
       "confirmation_required",
       "Allow the workspace model for this private recording first.",
       409,
     );
-  const options = await transcriptionOptions(ctx, model.scope);
+  const options = await transcriptionOptions(
+    ctx,
+    model.scope,
+    model.scope === "personal" ? model : undefined,
+  );
   const target =
     model.scope === "workspace"
-      ? options.workspace
-      : options.personal.find((entry) => sameModel(entry, model));
-  if (!target) unavailable();
+      ? options.workspaceChoices.find(
+          (item) => item.selectionKey === model.selectionKey,
+        )
+      : options.personal[0];
+  if (
+    model.scope === "workspace" &&
+    !model.selectionKey &&
+    !model.confirmedCost &&
+    options.workspaceChoices.length
+  )
+    throw new CommandError(
+      "confirmation_required",
+      "Confirm the workspace model for this recording first.",
+      409,
+    );
+  const bindingKey = target?.selectionKey ?? options.personalKey;
+  if (!target || !bindingKey) unavailable();
+  if (target.costNotice && !model.confirmedCost)
+    throw new CommandError(
+      "confirmation_required",
+      "Confirm the model cost for this recording first.",
+      409,
+    );
+  if (!!model.confirmedCost !== !!target.costNotice) unavailable();
   return {
     modelScope: model.scope,
     aiModelId: target.aiModelId,
     modelId: target.modelId,
+    selectionKey: bindingKey,
+    confirmedCost: model.confirmedCost === true,
     allowPrivate,
   };
 }
 
-export async function validateChoice(ctx: CommandContext, post: Post) {
+export async function validateChoice(
+  ctx: CommandContext,
+  post: Post,
+  presented?: TranscriptionModel,
+) {
+  // A lost final acknowledgement needs only the original receipt identity.
+  // Reading a finished post does not reauthorize a provider.
+  if (presented && post.status === "ready") return;
+  if (!hasSelectedModel(post)) needsModel();
   if (post.modelScope === "workspace" && post.isPrivate && !post.allowPrivate)
     denied("Allow the workspace model for this private recording first.");
+  if (presented) {
+    const key =
+      presented.scope === "workspace" ? presented.selectionKey : undefined;
+    if (
+      !post.selectionKey &&
+      !post.confirmedCost &&
+      (key || presented.confirmedCost)
+    ) {
+      // A pre-upgrade job can acquire consent for its original model only.
+      // The create command serializes duplicate receipts on this root.
+      const fresh = await selectRecordingModel(ctx, presented, post.isPrivate);
+      if (!sameModel(fresh, post) || fresh.modelScope !== post.modelScope)
+        unavailable();
+      await ctx.db
+        .update(transcriptPosts)
+        .set({
+          selectionKey: fresh.selectionKey,
+          confirmedCost: fresh.confirmedCost,
+        })
+        .where(eq(transcriptPosts.rootId, post.rootId));
+      return;
+    }
+    // A successful confirmation can lose its response before the device
+    // saves it. The next explicit retry may offer only that same route.
+    if (
+      !presented.confirmedCost &&
+      (presented.scope === "workspace"
+        ? !key && post.selectionKey
+        : post.confirmedCost)
+    )
+      throw new CommandError(
+        "confirmation_required",
+        "Confirm the selected model for this recording first.",
+        409,
+      );
+    if (!!presented.confirmedCost !== post.confirmedCost) unavailable();
+  }
   await transcriptionRegistration(ctx, post);
+  if (presented?.scope === "workspace") {
+    if ((presented.selectionKey ?? null) !== post.selectionKey) unavailable();
+    // Reopening an accepted receipt cannot redirect it. An exhausted quota
+    // can still allow delivery of a response that was already charged.
+    const { workspaceChoices } = await transcriptionOptions(ctx, "workspace");
+    if (
+      workspaceChoices.length &&
+      !workspaceChoices.some((item) => sameModel(item, post))
+    )
+      unavailable();
+  }
 }
 
 // Do not hold a thread or channel lock over inference. A device can still
@@ -116,7 +216,7 @@ export async function validateChoice(ctx: CommandContext, post: Post) {
 async function activeRecording(
   ctx: CommandContext,
   rootId: string,
-  scope: Post["modelScope"],
+  scope: NonNullable<Post["modelScope"]>,
   attempt?: number,
   replay = false,
 ) {
@@ -139,6 +239,7 @@ async function activeRecording(
   const { post } = row;
   const channel = await requireChannel(ctx, row.channelId, true);
   if (channel.type !== "project" && channel.type !== "workspace") missing();
+  if (!hasSelectedModel(post)) needsModel();
   if (post.modelScope !== scope)
     denied("Use the model selected for this recording.");
   if (
@@ -180,7 +281,6 @@ export async function checkPersonal(ctx: CommandContext, input: PersonalCall) {
       "A personal model call is pending.",
       409,
     );
-  await admitPersonalTranscription(ctx, post);
   const binding = personalBinding(ctx, input, post.attempt);
   const [grant] = await ctx.db
     .insert(transcriptPersonalGrants)
@@ -211,6 +311,8 @@ export async function checkPersonal(ctx: CommandContext, input: PersonalCall) {
     )
     .returning({ id: transcriptPosts.rootId });
   if (!granted) stale();
+  // A quota denial rolls back both the reservation and its one-use ID.
+  await admitPersonalTranscription(ctx, post);
   return { allowed: true as const };
 }
 
@@ -305,6 +407,9 @@ function batchKey(ctx: CommandContext, post: Post, prompt: string) {
       post.modelScope,
       post.aiModelId,
       post.modelId,
+      ...(post.selectionKey || post.confirmedCost
+        ? [post.selectionKey, post.confirmedCost]
+        : []),
       prompt,
     ]),
   );
@@ -320,6 +425,7 @@ async function currentAttempt(db: Transaction, post: Post) {
       and(
         eq(transcriptPosts.rootId, post.rootId),
         eq(transcriptPosts.attempt, post.attempt),
+        eq(transcriptPosts.revision, post.revision),
         sql`${transcriptPosts.status} not in ('ready','failed')`,
       ),
     )
@@ -362,6 +468,7 @@ async function beginWindow(db: Transaction, post: Post, start: number) {
         and(
           root,
           eq(transcriptBatches.confirmed, false),
+          gte(transcriptBatches.startTurn, 0),
           lt(transcriptBatches.startTurn, start),
         ),
       );
@@ -372,6 +479,7 @@ export async function organizeBatch(
   ctx: CommandContext,
   rootId: string,
   prompt: string,
+  transaction?: TransactionRunner,
 ) {
   let start: number;
   try {
@@ -409,69 +517,188 @@ export async function organizeBatch(
     eq(transcriptBatches.startTurn, start),
     live(),
   );
+  const { actor, commitNow, admissionSignal } = ctx;
+  admissionSignal?.throwIfAborted();
+  const commit: TransactionRunner = commitNow ?? ((work) => work(ctx.db));
+  const short: TransactionRunner = transaction ?? ((work) => work(ctx.db));
+  const recheck = async (caller: CommandContext) => {
+    const current = await activeRecording(
+      caller,
+      rootId,
+      "workspace",
+      post.attempt,
+    );
+    if (
+      current.revision !== post.revision ||
+      batchKey(caller, current, prompt) !== promptHash
+    )
+      stale();
+  };
+
+  // Only a canonical nonnegative offset can be a receipt. A detached
+  // command reserves the recording across commits with an expiring, sealed
+  // request hash. Its randomized ciphertext also fences late completions.
+  const pending = and(
+    eq(transcriptBatches.rootId, rootId),
+    eq(transcriptBatches.promptHash, "pending"),
+    eq(transcriptBatches.startTurn, -1),
+  );
+  const [claim] = await ctx.db
+    .select({ token: transcriptBatches.sealedReply })
+    .from(transcriptBatches)
+    .where(and(pending, live()));
+  if (
+    claim &&
+    decrypt(claim.token, secret, "transcription-receipt") !== promptHash
+  )
+    throw new CommandError(
+      "model_busy",
+      "A recording batch is still processing.",
+      409,
+    );
+
   // A queued duplicate or an observed hit must never silently rebill if
   // cleanup wins while we are waiting for a lock or checking permissions.
   const [hit] = await ctx.db
     .select({ id: transcriptBatches.rootId })
     .from(transcriptBatches)
     .where(exact);
-  if (hit || !turn?.immediate) {
-    await currentAttempt(ctx.db, post);
-    await activeRecording(ctx, rootId, "workspace", post.attempt);
-    const [cached] = await ctx.db
+  const replay = async (db: Transaction) => {
+    await currentAttempt(db, post);
+    const caller = context(db, actor);
+    await recheck(caller);
+    await checkTranscriptionRoute(caller, post);
+    const [cached] = await db
       .select({ reply: transcriptBatches.sealedReply })
       .from(transcriptBatches)
       .where(exact)
       .for("share", { skipLocked: true });
     if (!cached) needsModel();
     return { text: decrypt(cached.reply, secret, "transcription-receipt") };
-  }
-  const previous = await (ctx.commitNow
-    ? ctx.commitNow((db) => beginWindow(db, post, start))
-    : beginWindow(ctx.db, post, start));
-
-  // Provider usage commits even if a subsequent permission check prevents
-  // delivery. Recheck immediately before dispatch after provider admission.
-  const run = async (db: Transaction) => {
-    const caller = context(db, ctx.actor);
-    return callWorkspaceModel(caller, {
-      purpose: "transcription",
-      targetId: rootId,
-      id: post.aiModelId,
-      expectedDefault: { aiModelId: post.aiModelId, modelId: post.modelId },
-      signal: AbortSignal.timeout(90_000),
-      prompt: async () => {
-        await activeRecording(caller, rootId, "workspace", post.attempt);
-        return prompt;
-      },
-    });
   };
-  const text = await (ctx.commitNow ? ctx.commitNow(run) : run(ctx.db));
-  if (!text.trim() || text.length > 24_576 || text.includes("\0"))
-    unavailable();
-  await activeRecording(ctx, rootId, "workspace", post.attempt);
-  await currentAttempt(ctx.db, post);
+  if (claim)
+    return async () => {
+      // Another server may own the claim. Poll without pinning a connection,
+      // and only ever return a reauthorized receipt, never the leader's reply.
+      const mine = eq(transcriptBatches.sealedReply, claim.token);
+      for (let ms = 50; ; ms = Math.min(1000, ms * 2)) {
+        await delay(ms);
+        admissionSignal?.throwIfAborted();
+        const result = await short(async (db) => {
+          const [active] = await db
+            .select({ id: transcriptBatches.rootId })
+            .from(transcriptBatches)
+            .where(and(pending, mine, live()));
+          if (!active) return replay(db);
+        });
+        if (result) return result;
+      }
+    };
+  if (hit || !turn?.immediate) {
+    const result = await replay(ctx.db);
+    return async () => result;
+  }
+  const previous = transaction
+    ? await beginWindow(ctx.db, post, start)
+    : await commit((db) => beginWindow(db, post, start));
+  // A direct registry call retains its transaction advisory locks. The
+  // member dispatcher instead commits the claim with the acknowledged prefix.
+  const token = encrypt(promptHash, secret, "transcription-receipt");
+  if (transaction)
+    await ctx.db.insert(transcriptBatches).values({
+      rootId,
+      promptHash: "pending",
+      startTurn: -1,
+      sealedReply: token,
+      expiresAt: sql`clock_timestamp() + interval '3 minutes'`,
+    });
+  const mine = and(pending, eq(transcriptBatches.sealedReply, token));
+  const release = (db: Transaction) =>
+    db
+      .delete(transcriptBatches)
+      .where(mine)
+      .returning({
+        valid: sql<boolean>`${transcriptBatches.expiresAt} > clock_timestamp()`,
+      });
+  const authorizedPrompt = async (caller: CommandContext) => {
+    if (transaction) {
+      const [active] = await caller.db
+        .select({ id: transcriptBatches.rootId })
+        .from(transcriptBatches)
+        .where(and(mine, live()));
+      if (!active) stale();
+    }
+    await recheck(caller);
+    admissionSignal?.throwIfAborted();
+    return prompt;
+  };
+  return async () => {
+    try {
+      const { text, verifyRoute } = await withRecordingSlot(
+        post.aiModelId,
+        () =>
+          dispatchTranscription(
+            actor,
+            transaction ?? commit,
+            commit,
+            post,
+            authorizedPrompt,
+            admissionSignal,
+          ),
+        admissionSignal,
+      );
+      if (!text.trim() || text.length > 24_576 || text.includes("\0"))
+        unavailable();
+      return await short(async (db) => {
+        await currentAttempt(db, post);
+        if (transaction && !(await release(db))[0]?.valid) stale();
+        await saveReply(
+          db,
+          { rootId, promptHash, startTurn: start },
+          previous,
+          secret,
+          text,
+        );
+        const caller = context(db, actor);
+        await recheck(caller);
+        await verifyRoute(caller);
+        return { text };
+      });
+    } catch (error) {
+      if (transaction) await transaction(release);
+      throw error;
+    }
+  };
+}
+
+async function saveReply(
+  db: Transaction,
+  batch: Pick<
+    typeof transcriptBatches.$inferInsert,
+    "rootId" | "promptHash" | "startTurn"
+  >,
+  previous: string | undefined,
+  secret: string,
+  text: string,
+) {
   // A second canonical prompt for this window means the first answer was
   // rejected. Keep only its key and a sealed empty retry marker. This lets
   // the composer request the exact repair again without replaying bad text.
   if (previous)
-    await ctx.db
+    await db
       .update(transcriptBatches)
       .set({ sealedReply: encrypt("", secret, "transcription-receipt") })
       .where(
         and(
-          eq(transcriptBatches.rootId, rootId),
+          eq(transcriptBatches.rootId, batch.rootId),
           eq(transcriptBatches.promptHash, previous),
         ),
       );
-  await ctx.db.insert(transcriptBatches).values({
-    rootId,
-    promptHash,
-    startTurn: start,
+  await db.insert(transcriptBatches).values({
+    ...batch,
     expiresAt: sql`statement_timestamp() + interval '24 hours'`,
     sealedReply: encrypt(text, secret, "transcription-receipt"),
   });
-  return { text };
 }
 
 export async function retainPrefix(db: Transaction, rootId: string) {

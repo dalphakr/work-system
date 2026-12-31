@@ -354,7 +354,7 @@ export function registerPairing(
   return (input: z.infer<typeof commands.create.input>) => {
     const link = pairs.get(input.rootId);
     if (input.source !== "mac") {
-      if (link || input.stopPermit)
+      if (link || input.stopPermit !== undefined)
         throw new CommandError(
           "conflict",
           "Use the linked recording on your Mac.",

@@ -6,6 +6,7 @@ import {
   serverLogins,
   workspaces,
 } from "@work-system/db/schema/account";
+import { threads, transcriptPosts } from "@work-system/db/schema/conversations";
 import {
   aiModelCommands as commands,
   modelCommands,
@@ -30,11 +31,13 @@ import {
 import type { z } from "zod";
 import { context } from "../../context.ts";
 import {
+  type Actor,
   type CommandContext,
   CommandError,
   isAgentActor,
   type Registry,
   requireRole,
+  type TransactionRunner,
 } from "../../registry.js";
 import { authSecret, deriveSecretKey } from "../../secret-key.ts";
 import { findThread, visibleChannel } from "../conversations/access.ts";
@@ -44,6 +47,7 @@ import {
   observationTime,
   observedHealth,
   observeFailure,
+  ProviderFailure,
   setHealth,
 } from "./model-health.ts";
 import {
@@ -294,7 +298,138 @@ function personalTextModel(row: Row, memberId: string) {
   );
 }
 
-type RecordingTarget = Target & { modelScope: "workspace" | "personal" };
+type RecordingTarget = Target & {
+  modelScope: "workspace" | "personal";
+  selectionKey: string | null;
+  confirmedCost: boolean;
+};
+type RecordingChoice = Target & {
+  name: string;
+  costNotice?: "premium" | "unpriced";
+  selectionKey?: string;
+};
+
+// Apply the connection-method contract again to stored registrations.
+// A local_llm label alone must never exempt a first-party API from consent.
+function transcriptionMethod(row: Row) {
+  switch (row.method) {
+    case "local_llm":
+      return (
+        row.provider === "ollama" ||
+        row.provider === "lmstudio" ||
+        (row.scope === "workspace" && row.provider === "compatible")
+      );
+    case "api_key":
+      return (
+        row.provider === "openai" ||
+        row.provider === "anthropic" ||
+        row.provider === "compatible"
+      );
+    case "subscription":
+      return (
+        row.scope === "workspace" &&
+        row.provider === "chatgpt" &&
+        row.serverCodex &&
+        row.subscriptionBound
+      );
+  }
+}
+
+function transcriptionTextModel(id: string) {
+  return !/(?:^|[-_./:])(?:embed(?:ding)?s?|rerank(?:er)?|moderation|whisper|transcribe|tts|realtime|audio|image|video|sora|dall-e)(?:$|[-_./:])/i.test(
+    id,
+  );
+}
+
+// The provider label alone does not establish where a local engine sends
+// requests. Personal endpoints are intentionally unavailable to the server.
+function directLocalRecording(row: Row, saved: Credentials) {
+  if (row.scope !== "workspace" || !saved.baseUrl || saved.apiKey) return false;
+  const { hostname, pathname } = new URL(saved.baseUrl);
+  return (
+    ["localhost", "127.0.0.1", "[::1]"].includes(hostname) &&
+    /^\/v1\/?$/.test(pathname)
+  );
+}
+
+function premiumRecordingModel(id: string) {
+  const name = id
+    .toLowerCase()
+    .replace(/^(?:openai|anthropic)\//, "")
+    .replace(/:latest$/, "");
+  const openai = name.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+  const claude = name.replace(/-(?:\d{8}|latest)$/, "");
+  return (
+    /^gpt-(?:5\.6|6(?:\.\d)?)-(?:sol|astra)$/.test(openai) ||
+    /^(?:gpt-5(?:\.[1-6])?-pro|o[13]-pro)$/.test(openai) ||
+    /^claude-(?:3-opus|(?:opus|fable)-[45](?:[-.]\d)?)$/.test(claude)
+  );
+}
+
+function transcriptionCost(
+  row: Row,
+  id: string,
+  saved: Credentials,
+): RecordingChoice["costNotice"] {
+  if (row.provider === "compatible") return "unpriced";
+  // Personal first-party API endpoints are fixed by the Mac.
+  if (
+    row.method === "api_key" &&
+    row.scope === "workspace" &&
+    saved.baseUrl !== endpoint(row.provider, row.method)
+  )
+    return "unpriced";
+  if (premiumRecordingModel(id)) return "premium";
+  if (row.method === "local_llm")
+    return directLocalRecording(row, saved) ? undefined : "unpriced";
+  if (row.provider === "openai" || row.provider === "chatgpt") {
+    const family = id.replace(/-\d{4}-\d{2}-\d{2}$/, "");
+    if (/^gpt-(?:5\.6|6(?:\.\d)?)-luna$/.test(family)) return;
+    if (/^gpt-(?:4o-mini|(?:4\.1|5|5\.4)-(?:mini|nano))$/.test(family)) return;
+  } else {
+    const family = id.replace(/-(?:\d{8}|latest)$/, "");
+    if (/^claude-(?:3(?:-5)?-haiku|haiku-[45]-5)$/.test(family)) return;
+  }
+  return row.method === "subscription" ? undefined : "unpriced";
+}
+
+function recordingChoice(row: Row, option: Option, saved: Credentials) {
+  const costNotice = transcriptionCost(row, option.modelId, saved);
+  return {
+    aiModelId: row.id,
+    modelId: option.modelId,
+    name: option.alias,
+    ...(costNotice && { costNotice }),
+  };
+}
+
+// A settings edit may reseal unchanged credentials. Bind the route to the
+// recording even for connections that do not require a key on the wire.
+async function recordingSelectionKey(
+  row: Row,
+  modelId: string,
+  saved: Credentials,
+  defaultId = row.modelId,
+) {
+  return createHmac("sha256", await key())
+    .update("work-system:transcription-selection:v1\0")
+    .update(
+      JSON.stringify([
+        row.workspaceId,
+        row.scope,
+        row.id,
+        row.method,
+        row.provider,
+        row.serverCodex ? row.subscriptionEmail : null,
+        row.scope === "workspace" ? defaultId : null,
+        modelId,
+        transcriptionCost(row, modelId, saved) ?? null,
+        saved.baseUrl,
+        saved.apiKey,
+      ]),
+    )
+    .digest("base64url");
+}
 
 // Admission includes available quota. Receipt and publication check the
 // authorization again, but do not charge or admit another provider call.
@@ -316,7 +451,9 @@ export async function transcriptionRegistration(
   const [row] = await (lock ? query.for("update") : query);
   if (
     !row ||
+    !transcriptionMethod(row) ||
     !enabledChoice(row, target.modelId) ||
+    !transcriptionTextModel(target.modelId) ||
     (target.modelScope === "personal"
       ? !personalTextModel(row, ctx.actor.memberId)
       : !available(row) || (row.serverCodex && !row.subscriptionBound))
@@ -326,6 +463,46 @@ export async function transcriptionRegistration(
       "The selected transcription model is unavailable.",
       409,
     );
+  const saved = (await connection(row)) ?? unreadableConnection();
+  const notice = transcriptionCost(row, target.modelId, saved);
+  if (notice && !target.confirmedCost)
+    throw new CommandError(
+      "confirmation_required",
+      "Confirm the model cost for this recording first.",
+      409,
+    );
+  // Legacy receipts already pin both IDs. Only a route with no cost notice
+  // may continue without a fingerprint. New receipts always have one.
+  if (target.selectionKey === null && !notice && !target.confirmedCost)
+    return row;
+  if (
+    target.confirmedCost !== !!notice ||
+    target.selectionKey !==
+      (await recordingSelectionKey(row, target.modelId, saved))
+  ) {
+    // Distinguish a former default from a changed provider or credential.
+    if (
+      row.scope === "workspace" &&
+      row.modelId !== target.modelId &&
+      target.selectionKey ===
+        (await recordingSelectionKey(
+          row,
+          target.modelId,
+          saved,
+          target.modelId,
+        ))
+    )
+      throw new CommandError(
+        "default_model_changed",
+        "The selected workspace model changed. Check this recording's model.",
+        409,
+      );
+    throw new CommandError(
+      "model_unavailable",
+      "The selected transcription connection changed.",
+      409,
+    );
+  }
   return row;
 }
 
@@ -336,24 +513,49 @@ const startOfMonth = () => {
 
 export async function admitPersonalTranscription(
   ctx: CommandContext,
-  target: RecordingTarget,
+  target: RecordingTarget & { rootId: string },
 ) {
-  const row = await transcriptionRegistration(ctx, target);
+  // The caller has reserved its own post in this transaction. Lock the
+  // registration after that post, in the same order as usage settlement.
+  const row = await transcriptionRegistration(ctx, target, true);
   if (healthState(row).reason)
     throw new CommandError(
       "model_unavailable",
       "The selected model needs attention.",
       409,
     );
-  if (
-    row.monthlyLimit &&
-    (await tokensSince(ctx, row, startOfMonth())) >= row.monthlyLimit
-  )
-    throw new CommandError(
-      "model_limit_reached",
-      "The monthly token limit was reached.",
-      429,
-    );
+  if (row.monthlyLimit) {
+    // Settlement clears the reservation and records usage atomically.
+    // A failed, deleted or interrupted root no longer owns a grant.
+    const [pending] = await ctx.db
+      .select({ id: transcriptPosts.rootId })
+      .from(transcriptPosts)
+      .innerJoin(threads, eq(threads.id, transcriptPosts.rootId))
+      .where(
+        and(
+          eq(transcriptPosts.aiModelId, row.id),
+          eq(transcriptPosts.modelScope, "personal"),
+          eq(threads.authorId, ctx.actor.memberId),
+          isNull(threads.deletedAt),
+          isNotNull(transcriptPosts.personalPending),
+          sql`${transcriptPosts.rootId} <> ${target.rootId}`,
+          sql`${transcriptPosts.status} not in ('ready','failed')`,
+        ),
+      )
+      .limit(1);
+    if (pending)
+      throw new CommandError(
+        "model_quota_pending",
+        "Another recording is using this model's allowance. Retry when it finishes.",
+        409,
+      );
+    if ((await tokensSince(ctx, row, startOfMonth())) >= row.monthlyLimit)
+      throw new CommandError(
+        "model_limit_reached",
+        "The monthly token limit was reached.",
+        429,
+      );
+  }
   const [recent] = await ctx.db
     .select({ calls: count() })
     .from(modelUsage)
@@ -424,50 +626,107 @@ export async function recordTranscriptionUsage(
 export async function transcriptionOptions(
   ctx: CommandContext,
   scope?: "workspace" | "personal",
+  requested?: Target,
 ) {
   const all = await rows(ctx);
   const [selected, ...remaining] =
     scope === "personal" ? [] : (await callableTargets(ctx, all)).targets;
-  // The selected model may itself be the first healthy fallback. Only a
-  // distinct configured choice after it can back up that selection.
-  const backups = new Set(
-    remaining
-      .filter((target) => selected && targetKey(target) !== targetKey(selected))
-      .map((target) => target.aiModelId),
-  );
-  let hasFallback = false;
-  const personal: (Target & { name: string })[] = [];
-  let workspace: (Target & { name: string }) | undefined;
   const month = startOfMonth();
+  const withinQuota = async (row: Row) =>
+    !row.monthlyLimit ||
+    (await tokensSince(ctx, row, month)) < row.monthlyLimit;
+  const personal: RecordingChoice[] = [];
+  const workspaceChoices: (RecordingChoice & { selectionKey: string })[] = [];
+  let personalKey: string | undefined;
   for (const row of all) {
-    if (scope && scope !== row.scope) continue;
-    const backup = !scope && !hasFallback && backups.has(row.id);
+    if (
+      (scope && scope !== row.scope) ||
+      !transcriptionMethod(row) ||
+      (requested && requested.aiModelId !== row.id)
+    )
+      continue;
     if (row.scope === "workspace") {
-      if (!backup && row.id !== selected?.aiModelId) continue;
+      // Rule 12-23 chooses the registration before transcription compares
+      // prices. Never search a different connection for a cheaper model.
+      if (row.id !== selected?.aiModelId) continue;
     } else if (
       !personalTextModel(row, ctx.actor.memberId) ||
       healthState(row).reason
     )
       continue;
-    if (
-      row.monthlyLimit &&
-      (await tokensSince(ctx, row, month)) >= row.monthlyLimit
-    )
-      continue;
-    if (backup) hasFallback = true;
-    if (row.scope === "workspace" && row.id !== selected?.aiModelId) continue;
-    for (const option of choices(row)) {
-      if (!option.enabled) continue;
-      const target = {
-        aiModelId: row.id,
-        modelId: option.modelId,
-        name: option.alias,
-      };
-      if (row.scope === "personal") personal.push(target);
-      else if (option.modelId === selected?.modelId) workspace = target;
+    if (!(await withinQuota(row))) continue;
+    const saved = await connection(row);
+    if (!saved) continue;
+    for (const item of choices(row)) {
+      if (
+        !item.enabled ||
+        !transcriptionTextModel(item.modelId) ||
+        (requested && requested.modelId !== item.modelId)
+      )
+        continue;
+      const choice = recordingChoice(row, item, saved);
+      if (row.scope === "personal") {
+        personal.push(choice);
+        if (requested)
+          personalKey = await recordingSelectionKey(row, item.modelId, saved);
+      } else {
+        const selectionKey = await recordingSelectionKey(
+          row,
+          item.modelId,
+          saved,
+        );
+        workspaceChoices.push({ ...choice, selectionKey });
+      }
     }
   }
-  return { workspace, personal, hasFallback };
+  const byCost = (a: RecordingChoice, b: RecordingChoice) =>
+    Number(!!a.costNotice) - Number(!!b.costNotice);
+  personal.sort(byCost);
+  workspaceChoices.sort(
+    (a, b) =>
+      byCost(a, b) ||
+      Number(b.modelId === selected?.modelId) -
+        Number(a.modelId === selected?.modelId),
+  );
+  const [workspace] = workspaceChoices;
+  let hasFallback = false;
+  if (!scope && workspace) {
+    for (const backup of remaining) {
+      if (
+        targetKey(backup) === targetKey(workspace) ||
+        !transcriptionTextModel(backup.modelId)
+      )
+        continue;
+      const row = all.find((candidate) => candidate.id === backup.aiModelId);
+      if (row && transcriptionMethod(row) && (await withinQuota(row))) {
+        hasFallback = true;
+        break;
+      }
+    }
+  }
+  return { workspaceChoices, personal, hasFallback, personalKey };
+}
+
+export async function checkTranscriptionTarget(
+  ctx: CommandContext,
+  target: Target,
+): Promise<void> {
+  // An explicit alternative stays valid inside the callable registration,
+  // even when the economical recommendation is a different model.
+  const {
+    workspaceChoices: [live],
+  } = await transcriptionOptions(ctx, "workspace", target);
+  if (
+    !live ||
+    ("selectionKey" in target &&
+      target.selectionKey !== null &&
+      target.selectionKey !== live.selectionKey)
+  )
+    throw new CommandError(
+      "default_model_changed",
+      "The selected workspace model changed. Check this recording's model.",
+      409,
+    );
 }
 
 async function describe(row: Row) {
@@ -1091,7 +1350,16 @@ export async function callWorkspaceModel(
       (purpose !== "agent_run" || ctx.actor.memberId === r.creatorId),
   );
   const expected = input.expectedDefault;
-  if (expected) await checkExpected(ctx, expected);
+  if (
+    purpose === "transcription" &&
+    (!expected || input.id !== expected.aiModelId)
+  )
+    throw new CommandError(
+      "model_unavailable",
+      "Use the recording’s selected model.",
+      409,
+    );
+  if (expected) await checkExpected(ctx, expected, purpose);
   if (!configured)
     throw new CommandError(
       "workspace_model_required",
@@ -1135,9 +1403,15 @@ export async function callWorkspaceModel(
           write,
           expected: tried.size === 1 ? expected : undefined,
         });
-      return await (parallel
-        ? withModelSlot(target.aiModelId, signal, invoke)
-        : invoke());
+      if (!parallel) return await invoke();
+      // A disconnect cancels a queued subscription call. Once sent, keep
+      // the provider deadline independent so usage and receipts can settle.
+      const admission = ctx.admissionSignal;
+      const wait =
+        signal && admission
+          ? AbortSignal.any([signal, admission])
+          : (signal ?? admission);
+      return await withModelSlot(target.aiModelId, wait, invoke);
     } catch (error) {
       if (pinned || streamed || signal?.aborted) throw error;
       // Rule 12-23 (5): only a model that became unavailable during the task
@@ -1150,7 +1424,13 @@ export async function callWorkspaceModel(
     }
   }
 }
-async function checkExpected(ctx: CommandContext, expected: Target) {
+async function checkExpected(
+  ctx: CommandContext,
+  expected: Target,
+  purpose: z.output<typeof modelPurpose>,
+) {
+  if (purpose === "transcription")
+    return checkTranscriptionTarget(ctx, expected);
   const latest = await readWorkspaceDefault(ctx);
   if (
     !latest ||
@@ -1169,6 +1449,213 @@ async function checkExpected(ctx: CommandContext, expected: Target) {
       409,
     );
 }
+async function saveUsage(
+  ctx: CommandContext,
+  target: Target,
+  purpose: z.output<typeof modelPurpose>,
+  call: { targetId?: string; scheduled?: boolean },
+  result: { inputTokens: number | null; outputTokens: number | null },
+) {
+  await ctx.db.insert(modelUsage).values({
+    aiModelId: target.aiModelId,
+    modelId: target.modelId,
+    purpose,
+    targetId: call.targetId,
+    memberId: call.scheduled ? null : ctx.actor.memberId,
+    inputTokens: result.inputTokens,
+    outputTokens: result.outputTokens,
+  });
+}
+
+function transcriptionText(text: string, credential: Credentials) {
+  // Never expose an echoed workspace credential to the recording device.
+  return credential.apiKey && text.includes(credential.apiKey) ? "" : text;
+}
+
+function concurrentApi(row: Row) {
+  return (
+    row.method === "api_key" &&
+    !row.serverCodex &&
+    !row.monthlyLimit &&
+    row.provider !== "ollama" &&
+    row.provider !== "lmstudio"
+  );
+}
+
+// Health and remaining quota govern new calls. Delivery of an already
+// charged answer must still match the configured default, or the same
+// explicitly configured fallback. Never select another provider here.
+export async function checkTranscriptionRoute(
+  ctx: CommandContext,
+  target: Target,
+) {
+  const all = await rows(ctx);
+  const primary = all.find(available);
+  const selected = all.find((row) => row.id === target.aiModelId);
+  if (!primary || !selected || !available(selected)) changedRoute();
+  const order =
+    primary.id === selected.id
+      ? []
+      : validFallback(all, await storedFallback(ctx));
+  const position = order.findIndex((item) => item.aiModelId === selected.id);
+  if (primary.id !== selected.id && position < 0) changedRoute();
+  return JSON.stringify([
+    primary.id,
+    primary.modelId,
+    order.slice(0, position + 1),
+    selected.modelId,
+    selected.subscriptionGeneration,
+  ]);
+}
+
+function changedRoute(): never {
+  throw new CommandError(
+    "default_model_changed",
+    "The selected workspace model changed. Check this recording's model.",
+    409,
+  );
+}
+
+// Keep the registration lock for local engines and metered accounts. A
+// subscription also retains the shared admission and quota-window reporter.
+export async function dispatchTranscription(
+  actor: Actor,
+  transaction: TransactionRunner,
+  commit: TransactionRunner,
+  target: RecordingTarget & { rootId: string },
+  prompt: (ctx: CommandContext) => Promise<string>,
+  admissionSignal?: AbortSignal,
+) {
+  const targetId = target.rootId;
+  const signal = AbortSignal.timeout(90_000);
+  const { prepared, route } = await transaction(async (tx) => {
+    const ctx = context(tx, actor);
+    const row = await transcriptionRegistration(ctx, target);
+    const route = await checkTranscriptionRoute(ctx, target);
+    if (!concurrentApi(row)) return { route };
+    const text = await prompt(ctx);
+    await checkTranscriptionTarget(ctx, target);
+    const latest = await transcriptionRegistration(ctx, target);
+    if (!concurrentApi(latest)) return { route };
+    const credential = (await connection(latest)) ?? unreadableConnection();
+    return { route, prepared: { row: latest, credential, text } };
+  });
+  const verifyRoute = async (ctx: CommandContext) => {
+    if ((await checkTranscriptionRoute(ctx, target)) !== route) changedRoute();
+  };
+  if (!prepared)
+    return commit(async (tx) => {
+      admissionSignal?.throwIfAborted();
+      const ctx = { ...context(tx, actor), admissionSignal };
+      const text = await callWorkspaceModel(ctx, {
+        purpose: "transcription",
+        targetId,
+        id: target.aiModelId,
+        expectedDefault: target,
+        signal,
+        prompt: () => prompt(ctx),
+      });
+      return { text, verifyRoute };
+    });
+
+  // Nothing holds a database connection while the provider is working.
+  const { row, credential, text } = prepared;
+  admissionSignal?.throwIfAborted();
+  signal.throwIfAborted();
+  const result = await complete(
+    row.provider,
+    credential,
+    target.modelId,
+    text,
+    signal,
+    undefined,
+    false,
+    "transcription",
+  ).catch(async (error: unknown) => {
+    if (!signal.aborted && error instanceof ProviderFailure)
+      await commit(async (tx) => {
+        const ctx = context(tx, actor);
+        // Other calls may have received a longer Retry-After while this
+        // request was in flight. Never shorten that cooldown on a late 5xx.
+        const [current] = await tx
+          .select()
+          .from(models)
+          .where(eq(models.id, row.id));
+        if (
+          !current ||
+          current.secret !== row.secret ||
+          !concurrentApi(current)
+        )
+          return;
+        const health = observedHealth(current);
+        if (
+          health.attentionReason === "usage_limit" &&
+          (!health.resumesAt || health.resumesAt > new Date()) &&
+          (!error.resumesAt ||
+            (health.resumesAt && health.resumesAt >= error.resumesAt))
+        )
+          return;
+        await observeFailure(ctx, row, error);
+      });
+    throw error;
+  });
+
+  // Account for a completed request even if its recipient has since lost
+  // access. A response cannot repair a newer failure or a rotated connection.
+  const valid = await commit(async (tx) => {
+    const ctx = context(tx, actor);
+    const [current] = await tx
+      .select()
+      .from(models)
+      .where(
+        and(eq(models.id, row.id), eq(models.workspaceId, actor.workspaceId)),
+      )
+      .for("no key update");
+    if (!current) return false;
+    await saveUsage(ctx, target, "transcription", { targetId }, result);
+    if (
+      !available(current) ||
+      current.provider !== row.provider ||
+      current.method !== row.method ||
+      current.serverCodex !== row.serverCodex ||
+      !enabledChoice(current, target.modelId)
+    )
+      return false;
+    const saved = await connection(current);
+    if (
+      saved?.apiKey !== credential.apiKey ||
+      saved.baseUrl !== credential.baseUrl
+    )
+      return false;
+    // A newly configured cap applies to the next admission. Count this
+    // paid response against it without losing the recorder's receipt.
+    if (current.monthlyLimit) {
+      const month = startOfMonth();
+      if ((await tokensSince(ctx, current, month)) >= current.monthlyLimit) {
+        month.setUTCMonth(month.getUTCMonth() + 1);
+        await deferHealth(ctx, current, "monthly_limit", month);
+      }
+      return true;
+    }
+    if (
+      current.healthObservedAt === row.healthObservedAt &&
+      current.attentionReason
+    )
+      await deferHealth(ctx, current, null, null);
+    return true;
+  });
+  if (!valid)
+    throw new CommandError(
+      "model_unavailable",
+      "The model registration changed during the task.",
+      409,
+    );
+  return {
+    text: transcriptionText(result.text, credential),
+    verifyRoute,
+  };
+}
+
 async function callTarget(
   ctx: CommandContext,
   target: Target,
@@ -1197,7 +1684,7 @@ async function callTarget(
       "The model configuration changed. Try again.",
       409,
     );
-  if (call.expected) await checkExpected(ctx, call.expected);
+  if (call.expected) await checkExpected(ctx, call.expected, purpose);
   if (!row || !available(row))
     throw new CommandError("not_found", "Model unavailable.", 404);
   if (row.serverCodex && !row.subscriptionBound)
@@ -1273,7 +1760,8 @@ async function callTarget(
         purpose === "transcription"
           ? async () => {
               if (call.parallel) await verifySubscription(false);
-              if (call.expected) await checkExpected(ctx, call.expected);
+              if (call.expected)
+                await checkExpected(ctx, call.expected, purpose);
               return typeof call.prompt === "string"
                 ? call.prompt
                 : call.prompt();
@@ -1331,24 +1819,11 @@ async function callTarget(
       .update(models)
       .set({ healthObservedAt: sql`clock_timestamp()` })
       .where(eq(models.id, row.id));
-  await ctx.db.insert(modelUsage).values({
-    aiModelId: row.id,
-    modelId: target.modelId,
-    purpose,
-    targetId: call.targetId,
-    memberId: call.scheduled ? null : ctx.actor.memberId,
-    inputTokens: result.inputTokens,
-    outputTokens: result.outputTokens,
-  });
+  await saveUsage(ctx, target, purpose, call, result);
   await warnMonthlyLimit(ctx, row, used, total - used);
-  // Never expose an echoed workspace credential to the recording device.
-  if (
-    purpose === "transcription" &&
-    credential.apiKey &&
-    result.text.includes(credential.apiKey)
-  )
-    return "";
-  return result.text;
+  return purpose === "transcription"
+    ? transcriptionText(result.text, credential)
+    : result.text;
 }
 async function refreshCatalog(
   ctx: CommandContext,

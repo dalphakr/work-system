@@ -481,7 +481,13 @@ function compactTopics(value: unknown, batch: Batch) {
       continue;
     check(/^T(?:0|[1-9]\d*)$/u.test(key));
     const id = Number(key.slice(1));
-    check(!labels.has(id) && batch.turns.some((t) => t[0] === id));
+    check(batch.turns.some((t) => t[0] === id));
+    // A T key may restate the required B label at the very same turn.
+    // Compare before trimming, normalizing or assigning topic numbers.
+    if (labels.has(id)) {
+      check(typeof label === "string" && label === labels.get(id));
+      continue;
+    }
     labels.set(id, label);
   }
   return [...labels].sort((a, b) => a[0] - b[0]);
@@ -705,12 +711,14 @@ function boundaryReplies(lines: string[]) {
   );
 }
 
+type AcceptedPlan = Plan & { extracts: Map<number, Set<string>> };
+
 function unpack(
   output: string,
   batch: Batch,
   history: Topic[],
   priorTitle: string,
-): Plan {
+): AcceptedPlan {
   check(typeof output === "string" && output.length <= 24576);
   // Accept an isolated JSON code fence. Prose, concatenated replies and
   // trailing commands still fail as a single invalid document.
@@ -814,19 +822,30 @@ function unpack(
   check(fresh.every((id, i) => id === batch.next + i));
   // Validate the entire partition before using a single model heading.
   alignTitles([...subjects.values()]);
+  const extracts = new Map<number, Set<string>>();
   for (const [topic, group] of subjects) {
     const canExtract =
       topics.length > 1 ||
       (typeof title === "string" &&
         headingWords(title).some((w) => group.words.has(w)));
+    // A literal extract can lose the subject of the model's paraphrase.
+    // Keep its terms only as local clues, never as a label or request input.
+    let clues: Set<string> | undefined;
+    const extract = () => {
+      clues = agendaWords(group.name);
+      return representative(group);
+    };
     const name = label(
       group.name,
       group.lines.join("\n"),
       80,
-      canExtract ? () => representative(group) : undefined,
+      canExtract ? extract : undefined,
     );
-    for (const assignment of assignments.values())
-      if (assignment.topic === topic) assignment.topicTitle = name;
+    for (const [id, assignment] of assignments) {
+      if (assignment.topic !== topic) continue;
+      assignment.topicTitle = name;
+      if (clues) extracts.set(id, clues);
+    }
   }
   if (attached.size) {
     // Only use a genuine neighboring model assignment, including when an
@@ -939,7 +958,13 @@ function unpack(
     }
   }
 
-  return { title: heading, assignments, edits: changes, speakers: repairs };
+  return {
+    title: heading,
+    assignments,
+    edits: changes,
+    speakers: repairs,
+    extracts,
+  };
 }
 
 function encode(value: unknown) {
@@ -1118,19 +1143,38 @@ async function request(
 }
 
 // A pair of different model labels can reduce to the same display text.
-// Coalesce adjacent runs only with a second shared anchor from their speech.
+// Coalesce neighboring runs only with a second shared anchor from their speech.
 // This happens after inference so the model's conversation-local IDs stay
 // stable throughout all requests.
-function combineHeadings(turns: Reply[]) {
+function combineHeadings(turns: Reply[], windows: WindowPlan[]) {
   const evidence = new Map<number, Set<string>>();
   const key = (t: Reply) =>
     t.topicTitle
       ?.normalize("NFKC")
       .toLowerCase()
       .replace(/\b[a-z]{3,}s\b/gu, stem);
+  const pairs = new Map<Reply, Reply>();
+  let pos = 0;
   for (const [i, t] of turns.entries()) {
-    const prev = turns[i - 1];
+    if (windows[pos + 1]?.start === i) pos++;
+    let prev = turns[i - 1];
+    if (!prev || prev.topic === t.topic) continue;
+    if (windows.length > 1) {
+      const window = windows[pos];
+      // Respect intentional splits even when grounding shortened two
+      // headings to the same text. A one-turn aside may interrupt the
+      // window subject. Leave it intact and compare the two sides.
+      if (!window?.blocks.has(i) || newSubject(t.text.trim())) continue;
+      if (
+        key(prev) !== key(t) &&
+        i >= window.start + 2 &&
+        !window.blocks.has(i - 1) &&
+        t.topicTitle?.toLowerCase() === window.title.toLowerCase()
+      )
+        prev = turns[i - 2];
+    }
     if (prev && prev.topic !== t.topic && key(t) === key(prev)) {
+      pairs.set(t, prev);
       evidence.set(t.topic, new Set());
       evidence.set(prev.topic, new Set());
     }
@@ -1145,17 +1189,9 @@ function combineHeadings(turns: Reply[]) {
           words.add(word.replace(/^([a-z]{4,})ing$/u, "$1"));
   }
   const aliases = new Map<number, number>();
-  for (const [i, t] of turns.entries()) {
-    const prev = turns[i - 1];
+  for (const [t, prev] of pairs) {
     const name = key(t);
-    if (
-      !name ||
-      !prev ||
-      aliases.has(t.topic) ||
-      t.topic <= prev.topic ||
-      key(prev) !== name
-    )
-      continue;
+    if (!name || aliases.has(t.topic) || t.topic <= prev.topic) continue;
     const keys = new Set(headingWords(name));
     const prior = evidence.get(prev.topic);
     if (
@@ -1182,7 +1218,12 @@ function combineHeadings(turns: Reply[]) {
 // Topic IDs and prompts are frozen until every model response has passed.
 // A mandatory B marker can split one discussion. An extra T marker is an
 // intentional boundary, even for a short aside.
-type WindowPlan = { start: number; title: string; blocks: Set<number> };
+type WindowPlan = {
+  start: number;
+  title: string;
+  blocks: Set<number>;
+  extracts: Map<number, Set<string>>;
+};
 type Discussion = {
   id: number;
   start: number;
@@ -1191,6 +1232,8 @@ type Discussion = {
   keys: Set<string>;
   words: Map<string, number>;
   intro: string;
+  last: string;
+  clues?: Set<string>;
 };
 
 const conversational = new Set(
@@ -1229,23 +1272,53 @@ function shared(
   return [...words].filter((w) => other.has(w));
 }
 const subjectChange =
-  /^(?:moving on\b|next (?:up|issue|item|topic)\b|separate(?:ly| question| topic)\b|unrelated\b|new topic\b|correction\b|changing (?:the )?subject\b|다음(?:은|으로| 안건)|별개|별건|정정|새로운 (?:안건|주제)|다른 (?:얘기|이야기)|화제를)/iu;
+  /^(?:moving on\b|next (?:up|issue|item|topic)\b|separate(?:ly| question| topic| issue)\b|unrelated\b|new topic\b|correction\b|changing (?:the )?subject\b|다음(?:은|으로| 안건)|별개|별건|정정|새로운 (?:안건|주제)|다른 (?:얘기|이야기)|화제를)/iu;
 const continuation =
   /^(?:that|it's|it|this|there's|there|like|for example|also|those|these|which|mm|uh|oh|ah|그럼|그러면|네|음|그건|이건|그래서)(?:\s|[,.])/iu;
+function newSubject(text: string) {
+  return (
+    shift(text) ||
+    subjectChange.test(text) ||
+    /\b(?:approved|rejected|decided|cancelled|canceled|must|never|will not)\b|^(?:do not|don[’']t)\b|확정|승인|보류|금지|취소|마세요/iu.test(
+      text,
+    )
+  );
+}
+
+function brief(block: Discussion) {
+  return block.words.size > 0 && block.words.size <= 6;
+}
+
+// Look back one exchange inside the same discussion. A word from a
+// paraphrase must also be spoken clearly on both sides of the detour.
+function resumesSubject(
+  prior: Discussion | undefined,
+  a: Discussion,
+  b: Discussion,
+) {
+  if (!prior) return false;
+  const overlap = shared(prior.words.keys(), b.words);
+  if (prior.clues && a.clues) {
+    for (const w of overlap)
+      if (prior.clues.has(w) && b.keys.has(w) && (b.words.get(w) ?? 0) > 1)
+        return true;
+  }
+  return (
+    overlap.length >= 3 &&
+    (shared(overlap, b.keys).length > 0 ||
+      (b.keys.size === 1 && shared(overlap, prior.keys).length >= 2))
+  );
+}
+
 function continuesDiscussion(
   blocks: Discussion[],
   i: number,
   group: Discussion[],
+  returning: boolean,
 ) {
   const a = blocks[i - 1],
     b = blocks[i];
-  if (
-    !a ||
-    !b?.window.blocks.has(b.start) ||
-    shift(b.intro) ||
-    subjectChange.test(b.intro)
-  )
-    return false;
+  if (!a || !b?.window.blocks.has(b.start) || newSubject(b.intro)) return false;
   const parent = agendaWords(b.window.title);
   const adjacent = shared(a.words.keys(), b.words);
   const backed = adjacent.filter(
@@ -1258,15 +1331,70 @@ function continuesDiscussion(
     answer.test(b.intro) ||
     continuation.test(b.intro);
   const repeated = [...b.keys].some((w) => (b.words.get(w) ?? 0) > 1);
-  const nextQuestion =
-    question.test(b.intro) &&
-    !backchannel(b.intro.split(/[,，]/u).at(-1) ?? "");
+  const trailingAnswer = backchannel(b.intro.split(/[,，]/u).at(-1) ?? "");
+  const nextQuestion = question.test(b.intro) && !trailingAnswer;
   if (
     common.length &&
     common.length < b.keys.size &&
     /\b(?:vs|versus)\b|비교|대비/iu.test(b.title)
   )
     return false;
+  const recent = group.slice(-b.window.blocks.size);
+  const after = blocks[i + 1];
+  // A brief reply can close a returning subject, but cannot absorb it.
+  if (b.clues && !nextQuestion && !repeated && brief(b)) {
+    if (question.test(a.last) && b.words.size === 1 && trailingAnswer)
+      return true;
+    if (
+      shared(b.clues, a.words).length &&
+      (link || /\b(?:it|that|those)\b/iu.test(b.intro))
+    )
+      return true;
+  }
+  if (returning) return false;
+  // A lead-in can precede the first clear statement of a subject.
+  if (
+    a.clues &&
+    brief(a) &&
+    shared(a.clues, b.keys).filter((w) => b.words.has(w)).length >= 2
+  )
+    return true;
+
+  // A forced boundary can repeat a narrower part of the window heading.
+  // Check its words against actual speech on both sides of the boundary.
+  const live = [...parent].filter((w) => recent.some((t) => t.words.has(w)));
+  if (!nextQuestion && live.length >= 2) {
+    const linked = live.filter((w) => b.keys.has(w) && b.words.has(w));
+    const fresh = [...b.keys].some(
+      (w) => !parent.has(w) && (b.words.get(w) ?? 0) > 1,
+    );
+    if (linked.length && !direct && fresh) return false;
+    if (linked.length >= 2 && linked.length === b.keys.size) return true;
+    if (
+      linked.length &&
+      (link || trailingAnswer) &&
+      !fresh &&
+      (live.length > 2 ||
+        linked.some((w) => recent.filter((t) => t.keys.has(w)).length >= 2))
+    )
+      return true;
+    if (
+      a.window === b.window &&
+      after?.window === b.window &&
+      adjacent.length &&
+      shared(live, after.keys).length >= 2 &&
+      [...b.keys].some(
+        (w) => b.words.has(w) && recent.some((t) => t.words.has(w)),
+      )
+    )
+      return true;
+  }
+  if (
+    !nextQuestion &&
+    a.window === b.window &&
+    resumesSubject(group.at(-2), a, b)
+  )
+    return true;
 
   // A narrower version of a heading can elaborate the previous subject.
   // Sibling topics sharing only a generic noun need independent evidence.
@@ -1293,7 +1421,6 @@ function continuesDiscussion(
       (direct && adjacent.some((w) => (b.words.get(w) ?? 0) > 1))
     );
 
-  const after = blocks[i + 1];
   // Prefer a newly introduced subject sustained in the following block to
   // a reference back to the preceding one in its opening sentence.
   if (!common.length && after) {
@@ -1312,9 +1439,8 @@ function continuesDiscussion(
   }
   // A recurring parent subject can span an incidental exchange in this
   // window. An independent new subject requires stronger evidence.
-  const active = group.slice(-b.window.blocks.size);
-  const continuing = [...parent].filter((w) =>
-    active.some((t) => t.window === b.window && t.words.has(w)),
+  const continuing = live.filter((w) =>
+    recent.some((t) => t.window === b.window && t.words.has(w)),
   );
   // A follow-up after an aside can refer directly to a multi-word subject
   // even when the immediately preceding reply did not mention it.
@@ -1376,9 +1502,12 @@ function discussionTitle(group: Discussion[]) {
   const counts = new Map<string, number>(),
     coverage = new Map<string, number>();
   const titles = new Set<string>();
+  const extracts = new Set<string>();
   const parents = new Map<string, number>();
   for (const b of group) {
     titles.add(b.title);
+    // A short literal fallback should not outrank a supported model heading.
+    if (b.clues && (brief(b) || b.keys.size === 1)) extracts.add(b.title);
     parents.set(b.window.title, (parents.get(b.window.title) ?? 0) + 1);
     for (const [w, n] of b.words) {
       counts.set(w, (counts.get(w) ?? 0) + n);
@@ -1405,7 +1534,8 @@ function discussionTitle(group: Discussion[]) {
       Math.min(keys.size, 2) +
       repeated +
       (2 * (parents.get(title) ?? 0)) / group.length +
-      (tokens(title).length <= 4 ? 1 : 0);
+      (tokens(title).length <= 4 ? 1 : 0) -
+      (extracts.has(title) ? 2 : 0);
     if (score > best) {
       best = score;
       name = title;
@@ -1490,9 +1620,12 @@ function agenda(turns: Reply[], windows: WindowPlan[]) {
         keys: agendaWords(t.topicTitle),
         words: new Map(),
         intro: t.text.trim(),
+        last: "",
+        clues: current.extracts.get(i),
       };
       blocks.push(b);
     }
+    b.last = t.text.trim();
     const region = regions.get(current) ?? new Set<string>();
     if (!t.uncertain)
       for (const w of agendaWords(t.text)) {
@@ -1509,9 +1642,8 @@ function agenda(turns: Reply[], windows: WindowPlan[]) {
     if (
       prior &&
       a &&
-      !returns.has(a.id) &&
       !returns.has(b.id) &&
-      continuesDiscussion(blocks, i, prior)
+      continuesDiscussion(blocks, i, prior, returns.has(prior[0]?.id ?? a.id))
     )
       prior.push(b);
     else sections.push([b]);
@@ -1520,8 +1652,8 @@ function agenda(turns: Reply[], windows: WindowPlan[]) {
   let next = 0;
   for (const group of sections) {
     const first = group[0];
-    if (!first || map.has(first.id)) continue;
-    const assignment = {
+    if (!first) continue;
+    const assignment = map.get(first.id) ?? {
       topic: next++,
       topicTitle: returns.has(first.id) ? first.title : discussionTitle(group),
     };
@@ -1597,7 +1729,7 @@ export async function composeTranscript(
     signal?.throwIfAborted();
     const start = replies.length;
     const batch = batchFor(turns, voices, start, history, replies);
-    let plan: Plan | undefined;
+    let plan: AcceptedPlan | undefined;
     for (let attempt = 0; attempt < 2; attempt++) {
       const response = await request(
         invoke,
@@ -1614,7 +1746,12 @@ export async function composeTranscript(
     }
     check(plan);
     title = plan.title;
-    windows.push({ start, title, blocks: new Set(checkpoints(batch)) });
+    windows.push({
+      start,
+      title,
+      blocks: new Set(checkpoints(batch)),
+      extracts: plan.extracts,
+    });
     for (const [id] of batch.turns) {
       const original = turns[id],
         group = plan.assignments.get(id);
@@ -1648,7 +1785,7 @@ export async function composeTranscript(
   }
   if (windows.length > 1)
     title = agenda(replies, windows) || windows[0]?.title || title;
-  combineHeadings(replies);
+  combineHeadings(replies, windows);
   if (replies.some((t) => t.uncertain)) {
     const groups = new Map<number, Reply[]>();
     for (const t of replies) {
