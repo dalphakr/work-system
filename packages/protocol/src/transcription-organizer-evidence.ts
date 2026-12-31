@@ -213,6 +213,143 @@ function roleWitness(rows: InputRow[], i: number) {
   if (candidates.size === 1) return [...candidates][0];
 }
 
+const sound = (s: string) =>
+  s
+    .replace(/\s/gu, "")
+    .replace(/ph/gu, "f")
+    .replace(/(?:sh|ch)/gu, "s")
+    .replace(/e$/u, "");
+
+// Keep both ends of a split word. Inside it, allow one extra consonant
+// after grouping labial stops and the dental/alveolar sounds.
+function splitSound(joined: string, word: string) {
+  if (joined.slice(0, 2) !== word.slice(0, 2)) return false;
+  const consonants = (s: string) =>
+    s
+      .replace(/c(?=[eiy])|[tz]/gu, "s")
+      .replace(/b/gu, "p")
+      .replace(/[aeiouy]/gu, "");
+  const a = consonants(joined),
+    b = consonants(word);
+  if (Math.min(a.length, b.length) < 4 || a.at(-1) !== b.at(-1)) return false;
+  const [left, right] = changedSpan(a, b);
+  return left.length + right.length <= 1;
+}
+
+const disputed =
+  /\b(?:no|not|never|cannot|unless|instead|rather|sorry|correction|actually|i mean|i meant|unknown|inaudible|named|called|name is)\b|n['’]t\b|정정|아니|금지|마세요|않/iu;
+
+// Only literal lower-case words in the same utterance. Never join across
+// punctuation, numbers, a name or part of an identifier.
+function phrasesIn(text: string) {
+  const spans = new Set<string>();
+  let prev: RegExpExecArray | undefined;
+  for (const m of text.matchAll(
+    /(?<!\S)[a-z]{3,}(?:['’]s)?(?=[.,?!]?(?:\s|$))/gu,
+  )) {
+    if (!lexical(m[0]) || /^(?:every|either|neither|another)$/u.test(m[0]))
+      continue;
+    spans.add(m[0]);
+    if (prev && text.slice(prev.index + prev[0].length, m.index) === " ")
+      spans.add(`${prev[0]} ${m[0]}`);
+    prev = m;
+  }
+  return spans;
+}
+
+// Compare the preceding verb, modifier or preposition across articles.
+function preceding(text: string, span: string) {
+  const at = text.indexOf(span);
+  if (at < 0 || at !== text.lastIndexOf(span)) return;
+  return /(?:^|\s)([a-z]+) (?:a |an |the )?$/iu
+    .exec(text.slice(0, at))?.[1]
+    ?.toLowerCase();
+}
+
+function phraseHint(
+  [id, voice, weak, text]: InputRow,
+  rows: InputRow[],
+): Edit | undefined {
+  if (disputed.test(text) || /\p{N}/u.test(text)) return;
+  const close = rows.filter(([i]) => i !== id && Math.abs(i - id) <= 8);
+  if (!weak && !close.some(([, v, w]) => v === voice && w)) return;
+  const neighbors = close.map((row) => ({ row, spans: phrasesIn(row[3]) }));
+  const evidence = new Map<string, InputRow[]>();
+  for (const { row, spans } of neighbors) {
+    if (row[2] || disputed.test(row[3])) continue;
+    for (const span of spans) {
+      if (/['’]/u.test(span)) continue;
+      const hits = evidence.get(span) ?? [];
+      hits.push(row);
+      evidence.set(span, hits);
+    }
+  }
+  let hint: Edit | undefined;
+  for (const from of phrasesIn(text)) {
+    const [left, right] = from.split(" ");
+    if (!left || !right || text.indexOf(from) !== text.lastIndexOf(from))
+      continue;
+    const before = preceding(text, from);
+    const repeats = neighbors.filter(({ spans }) => spans.has(from));
+    // A recognition flag may be missing on a close echo of the same question.
+    // An independent use of the original wording is counterevidence.
+    if (
+      repeats.length > 1 ||
+      (!weak && !repeats.length) ||
+      repeats.some(
+        ({ row: [i, v, w, s] }) =>
+          v !== voice ||
+          Math.abs(id - i) > 3 ||
+          !!weak === !!w ||
+          disputed.test(s) ||
+          !before ||
+          before !== preceding(s, from),
+      )
+    )
+      continue;
+    const joined = left + right;
+    for (const [to, hits] of evidence) {
+      if (hits.length < 2 || !hits.some((t) => t[1] === voice) || to === from)
+        continue;
+      const [first, second] = to.split(" ");
+      if (!first) continue;
+      const loose = !second && joined !== to;
+      if (
+        second &&
+        (second !== right ||
+          sound(first) !== sound(left) ||
+          /[sc]h/u.test(first) !== /[sc]h/u.test(left))
+      )
+        continue;
+      if (
+        loose &&
+        (!repeats.length || !splitSound(joined.replace(/['’]/gu, ""), to))
+      )
+        continue;
+      const frame = before && hits.some((t) => preceding(t[3], to) === before);
+      // A noisy join needs both the same grammatical position in a clear
+      // turn and independent context. A weak turn can only supply context.
+      if (loose && !frame) continue;
+      if (loose || !frame) {
+        const anchors = [...terms(text.replace(from, ""))].filter(lexical);
+        if (
+          !neighbors.some(
+            ({ row, spans }) =>
+              (loose || !row[2]) &&
+              spans.has(to) &&
+              !disputed.test(row[3]) &&
+              anchors.some((w) => terms(row[3]).has(w)),
+          )
+        )
+          continue;
+      }
+      if (hint) return;
+      hint = [from, to];
+    }
+  }
+  return hint;
+}
+
 export function hints(batch: Batch) {
   const vocab = new Map<string, number>();
   const phrases = new Map<string, number[]>();
@@ -266,8 +403,14 @@ export function hints(batch: Batch) {
     batch.recurring = cues
       .slice(0, 5)
       .map(([text, ids]) => [text, ids.slice(-4)]);
-  for (const [i, [id, voice, weak, text]] of batch.turns.entries()) {
-    if (weak && (batch.checkWords?.length ?? 0) < 4) {
+  for (const [i, row] of batch.turns.entries()) {
+    const [id, voice, weak, text] = row;
+    const phrase =
+      (batch.checkWords?.length ?? 0) < 4 && phraseHint(row, batch.turns);
+    if (phrase) {
+      batch.checkWords ??= [];
+      batch.checkWords.push([id, ...phrase]);
+    } else if (weak && (batch.checkWords?.length ?? 0) < 4) {
       const neighbors = batch.turns
         .filter((t) => !t[2] && Math.abs(t[0] - id) <= 8)
         .map((t) => terms(t[3]));
@@ -287,7 +430,7 @@ export function hints(batch: Batch) {
         );
         if (matches.length > 1) continue;
         const match = matches[0]?.[0] ?? candidate(word, text, neighbors);
-        if (!match) continue;
+        if (!match || sound(word) === sound(match)) continue;
         batch.checkWords ??= [];
         batch.checkWords.push([id, word, match]);
         break;
@@ -423,12 +566,6 @@ function nearby(a: string, b: string) {
     );
   }
   if (!/^[a-z ]+$/u.test(a + b)) return false;
-  const sound = (s: string) =>
-    s
-      .replace(/\s/gu, "")
-      .replace(/ph/gu, "f")
-      .replace(/(?:sh|ch)/gu, "s")
-      .replace(/e$/u, "");
   const x = sound(a),
     y = sound(b);
   if (x.length < 3 || x[0] !== y[0]) return false;
@@ -478,6 +615,30 @@ export function improve(
     }
     old = x.join(" ");
     next = y.join(" ");
+    if (old.includes(" ") || next.includes(" ") || sound(old) === sound(next)) {
+      // Recheck the actual proposal against original speech in the assigned
+      // topic. Hints alone never authorize an edit or a second change.
+      if (
+        edits.length !== 1 ||
+        turn.speaker === "unknown" ||
+        plan.speakers.has(id)
+      )
+        return base;
+      const topic = plan.assignments.get(id)?.topic;
+      const rows: InputRow[] = [];
+      for (const [i, group] of plan.assignments) {
+        const t = turns[i];
+        if (!t || group.topic !== topic || plan.speakers.has(i)) continue;
+        rows.push([
+          i,
+          Number(t.speaker === turn.speaker),
+          t.uncertain || t.speaker === "unknown" ? 1 : 0,
+          t.text,
+        ]);
+      }
+      const hint = phraseHint([id, 1, turn.uncertain ? 1 : 0, raw], rows);
+      return hint && proposal === clean(edit(raw, [hint])) ? proposal : base;
+    }
   }
   if (protectedWord.test(old) || protectedWord.test(next) || !nearby(old, next))
     return base;
