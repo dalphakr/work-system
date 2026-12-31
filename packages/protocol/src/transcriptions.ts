@@ -147,7 +147,9 @@ export const transcriptionCommands = {
       "List available models for organizing a conversation in this channel.",
     input: z.strictObject({ ...scope, channelId: id }),
     output: z.object({
-      workspace: z.object({ name: z.string() }).optional(),
+      workspace: z
+        .object({ name: z.string(), hasFallback: z.boolean().optional() })
+        .optional(),
       personal: z.array(z.object({ ...personalModel, name: z.string() })),
     }),
   }),

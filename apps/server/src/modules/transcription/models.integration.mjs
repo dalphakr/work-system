@@ -290,6 +290,89 @@ test("transcription model authorization, usage and recovery", async (t) => {
   );
 
   await t.test(
+    "transcription lists only a boolean for another configured, callable workspace model",
+    async (t) => {
+      const fetches = t.mock.method(globalThis, "fetch", async () => {
+        throw new Error("Model discovery must stay local");
+      });
+      const fallback = { aiModelId: randomUUID(), modelId: "second" };
+      const alternate = { ...fallback, modelId: "third" };
+      const options = [
+        { modelId: fallback.modelId, alias: "Second", enabled: true },
+        { modelId: alternate.modelId, alias: "Hidden backup", enabled: true },
+      ];
+      const secretValue = encrypt(
+        JSON.stringify({ baseUrl, apiKey: "" }),
+        secret,
+      );
+      await db.insert(models).values({
+        id: fallback.aiModelId,
+        workspaceId,
+        creatorId: peer.memberId,
+        modelId: fallback.modelId,
+        alias: "Second",
+        choices: options,
+        scope: "workspace",
+        method: "local_llm",
+        provider: "ollama",
+        baseUrl: "",
+        secret: secretValue,
+        keyLast4: "",
+      });
+      const configure = (order) =>
+        peer.run("aiModel.setWorkspaceFallbackOrder", { order });
+      const set = (id, values) =>
+        db.update(models).set(values).where(eq(models.id, id));
+      const check = async (expected) =>
+        assert.deepEqual(
+          (await run("transcription.models", filters)).workspace,
+          expected,
+        );
+      const editor = { name: "Editor" };
+      try {
+        await check(editor);
+        await configure([fallback]);
+        await check({ ...editor, hasFallback: true });
+        await set(fallback.aiModelId, { attentionReason: "unreachable" });
+        await check(editor);
+        await set(fallback.aiModelId, {
+          attentionReason: null,
+          secret: "unreadable",
+        });
+        await check(editor);
+        await set(fallback.aiModelId, {
+          secret: secretValue,
+          choices: [{ ...options[0], enabled: false }, options[1]],
+        });
+        await check(editor);
+        await set(fallback.aiModelId, { choices: options, monthlyLimit: 10 });
+        await db.insert(modelUsage).values({
+          aiModelId: fallback.aiModelId,
+          modelId: fallback.modelId,
+          memberId: peer.memberId,
+          purpose: "transcription",
+          inputTokens: 10,
+        });
+        await check(editor);
+        await set(fallback.aiModelId, { monthlyLimit: null });
+        await set(registration, { attentionReason: "unreachable" });
+        await check({ name: "Second" });
+        await configure([fallback, alternate]);
+        await check({ name: "Second", hasFallback: true });
+        await set(fallback.aiModelId, { scope: "personal" });
+        await check(undefined);
+        await set(registration, { attentionReason: null });
+        await check(editor);
+        assert.equal(fetches.mock.callCount(), 0);
+      } finally {
+        await configure([]);
+        await set(registration, { attentionReason: null });
+        await db.delete(models).where(eq(models.id, fallback.aiModelId));
+      }
+    },
+  );
+
+  await t.test(
     "a workspace result must match the committed model calls, preserving evidence and edits",
     async () => {
       const input = receipt({ ...workspace, allowPrivate: true }, true);

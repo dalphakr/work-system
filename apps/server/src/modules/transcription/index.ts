@@ -93,9 +93,15 @@ export function registerTranscriptions(registry: Registry) {
     checkAccount(ctx, input);
     await checkModelSession(ctx);
     await checkChannel(ctx, input.channelId);
-    const { workspace, personal } = await transcriptionOptions(ctx);
+    const { workspace, personal, hasFallback } =
+      await transcriptionOptions(ctx);
     return {
-      ...(workspace && { workspace: { name: workspace.name } }),
+      ...(workspace && {
+        workspace: {
+          name: workspace.name,
+          ...(hasFallback && { hasFallback }),
+        },
+      }),
       personal,
     };
   });

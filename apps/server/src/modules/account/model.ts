@@ -243,8 +243,8 @@ function recheckDue(row: Row) {
 }
 // Rule 12-23: the default model, then the fallback order, keeping only the
 // models the server can call now.
-async function callableTargets(ctx: CommandContext) {
-  const all = await rows(ctx);
+async function callableTargets(ctx: CommandContext, registrations?: Row[]) {
+  const all = registrations ?? (await rows(ctx));
   const first = all.find(available);
   const targets: Target[] = [];
   const firstUnreadable = first && !(await connection(first));
@@ -426,16 +426,24 @@ export async function transcriptionOptions(
   scope?: "workspace" | "personal",
 ) {
   const all = await rows(ctx);
-  const selected =
-    scope === "personal" ? null : await readWorkspaceDefault(ctx);
+  const [selected, ...remaining] =
+    scope === "personal" ? [] : (await callableTargets(ctx, all)).targets;
+  // The selected model may itself be the first healthy fallback. Only a
+  // distinct configured choice after it can back up that selection.
+  const backups = new Set(
+    remaining
+      .filter((target) => selected && targetKey(target) !== targetKey(selected))
+      .map((target) => target.aiModelId),
+  );
+  let hasFallback = false;
   const personal: (Target & { name: string })[] = [];
   let workspace: (Target & { name: string }) | undefined;
   const month = startOfMonth();
   for (const row of all) {
     if (scope && scope !== row.scope) continue;
+    const backup = !scope && !hasFallback && backups.has(row.id);
     if (row.scope === "workspace") {
-      if (selected?.status !== "ready" || row.id !== selected.aiModelId)
-        continue;
+      if (!backup && row.id !== selected?.aiModelId) continue;
     } else if (
       !personalTextModel(row, ctx.actor.memberId) ||
       healthState(row).reason
@@ -446,6 +454,8 @@ export async function transcriptionOptions(
       (await tokensSince(ctx, row, month)) >= row.monthlyLimit
     )
       continue;
+    if (backup) hasFallback = true;
+    if (row.scope === "workspace" && row.id !== selected?.aiModelId) continue;
     for (const option of choices(row)) {
       if (!option.enabled) continue;
       const target = {
@@ -457,7 +467,7 @@ export async function transcriptionOptions(
       else if (option.modelId === selected?.modelId) workspace = target;
     }
   }
-  return { workspace, personal };
+  return { workspace, personal, hasFallback };
 }
 
 async function describe(row: Row) {
