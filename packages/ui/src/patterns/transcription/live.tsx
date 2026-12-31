@@ -567,8 +567,10 @@ export function LiveCapture(props: {
             >
               <span
                 aria-hidden
-                className="mx-px size-2.5 rounded-xs bg-destructive"
-              />
+                className="inline-grid size-3 place-items-center"
+              >
+                <span className="size-2.5 rounded-xs bg-destructive" />
+              </span>
               Stop
             </Button>
             <DropdownMenu>
