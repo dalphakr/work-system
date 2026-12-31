@@ -20,6 +20,7 @@ import {
   notifications,
   threadFollows,
   threadMentions,
+  threadReactions,
   threads,
   threadTeamMentions,
   transcriptCorrections,
@@ -1655,6 +1656,97 @@ test("native transcription threads", async (t) => {
       await status(rootId, "failed", "storage");
       hidden(await detail());
       await owner.run("thread.delete", { threadId: rootId });
+    },
+  );
+
+  await t.test(
+    "a channel read crossing completion returns the ready title, topics and visible human replies together",
+    async () => {
+      const privatePost = spec({ isPrivate: true });
+      const publicPost = spec();
+      await create(privatePost);
+      await create(publicPost);
+      await post("While processing", publicPost.rootId);
+      await post("A private follow-up", publicPost.rootId, "private");
+      const shared = await owner.run("thread.share", {
+        threadId: publicPost.rootId,
+        channelId,
+        body: "Meeting notes",
+      });
+      const plan = {
+        title: "Browser Viewer",
+        turns: Array.from({ length: 7 }, (_, i) =>
+          line("s1", i * 1000, `Viewer note ${i}`),
+        ),
+      };
+      let pending;
+      await db.transaction(async (tx) => {
+        // Pause the actual command after its initial direct-reply counts
+        // and before the transcript lookup. Publication never uses reactions.
+        await tx.execute(
+          sql`lock table ${threadReactions} in access exclusive mode`,
+        );
+        pending = Promise.all([
+          owner.run("thread.listInChannel", { channelId }),
+          reader.transaction((ctx) =>
+            scopedCommand(
+              registry,
+              ctx,
+              { file: false },
+              "thread.get",
+              { threadId: publicPost.rootId },
+              [],
+            ),
+          ),
+        ]);
+        for (let i = 0; i < 250; i++) {
+          const [waiting] = await tx.execute(sql`
+            select count(distinct pid)::int as readers from pg_locks where not granted
+              and pg_backend_pid() = any(pg_blocking_pids(pid))
+          `);
+          if (waiting.readers === 2) break;
+          if (i === 249)
+            assert.fail("Channel view did not reach the reaction lookup");
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        await complete(privatePost.rootId, plan);
+        await complete(publicPost.rootId, result);
+      });
+      const [{ threads: page }, scoped] = await pending;
+      assert.equal(scoped.thread.transcription.status, "ready");
+      assert.equal(scoped.thread.body, result.title);
+      assert.equal(scoped.thread.replyCount, 3);
+      assert.equal(scoped.thread.transcription.canManage, false);
+      const root = page.find((row) => row.id === privatePost.rootId);
+      assert.equal(root.transcription.status, "ready");
+      assert.equal(root.replyCount, 1);
+      assert.equal(root.body, plan.title);
+      assert.deepEqual(root.replyAuthorIds, [owner.id]);
+      assert.deepEqual(
+        root.replyAuthors.map((author) => author.authorId),
+        [owner.id],
+      );
+      const [topic] = await owner.replies(root.id);
+      assert.equal(topic.replyCount, 7);
+      const visible = page.find((row) => row.id === publicPost.rootId);
+      assert.equal(visible.transcription.status, "ready");
+      assert.equal(visible.replyCount, 3);
+      assert.equal(visible.body, result.title);
+      assert.deepEqual(
+        new Set(visible.replyAuthorIds),
+        new Set([owner.id, reader.id]),
+      );
+      assert.equal(
+        page.find((row) => row.id === shared.id).source.body,
+        result.title,
+      );
+      const other = (await reader.run("thread.listInChannel", { channelId }))
+        .threads;
+      assert.ok(!other.some((row) => row.id === privatePost.rootId));
+      assert.equal(
+        other.find((row) => row.id === publicPost.rootId).replyCount,
+        4,
+      );
     },
   );
 });

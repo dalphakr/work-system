@@ -4,6 +4,7 @@ import {
   threadFollows,
   threads,
   threadTeamMentions,
+  transcriptPosts,
   transcriptTurns,
 } from "@work-system/db/schema/conversations";
 import {
@@ -34,6 +35,7 @@ import { threadLinkCounts } from "../projects/thread-link-counts.ts";
 import { rowAnchorViews } from "../structured-data/table-comments.ts";
 import {
   channelView,
+  missing,
   sharedBranch,
   type Thread,
   visibleChannel,
@@ -74,7 +76,7 @@ export async function threadViews(
       inArray(threads.sourceThreadId, ids),
     ),
   );
-  const visibleRows = rows.filter((row) => !row.deletedAt);
+  let visibleRows = rows.filter((row) => !row.deletedAt);
   const anchors = await rowAnchorViews(ctx, visibleRows);
   const sources = await threadPluginOrigins(
     ctx,
@@ -159,21 +161,21 @@ export async function threadViews(
     alias: string | null;
     speaker: TranscriptionSpeaker | null;
   };
-  const replies = await ctx.db
-    .select({
-      id: ranked.parentId,
-      latest: sql<string>`max(${ranked.latest})`.mapWith(threads.createdAt),
-      total: sql<number>`sum(${ranked.total})`.mapWith(Number),
-      authorIds: sql<string[]>`array_to_json((array_agg(${ranked.authorId}
+  const replyFields = {
+    latest: sql<string>`max(${ranked.latest})`.mapWith(threads.createdAt),
+    total: sql<number>`sum(${ranked.total})`.mapWith(Number),
+    authorIds: sql<string[]>`array_to_json((array_agg(${ranked.authorId}
         order by ${ranked.latest} desc, ${ranked.authorId})
         filter (where ${ranked.authorId} is not null and ${ranked.memberRank} = 1))[1:3])`,
-      authors: sql<ReplyAuthor[]>`array_to_json((array_agg(json_build_object(
+    authors: sql<ReplyAuthor[]>`array_to_json((array_agg(json_build_object(
         'authorId', ${ranked.authorId}, 'speaker', ${ranked.speaker}, 'cloudAgentId', ${ranked.cloudAgentId},
         'githubAuthor', ${ranked.githubAuthor}, 'alias', ${ranked.alias}
       ) order by ${ranked.latest} desc, ${ranked.authorId}, ${ranked.cloudAgentId},
         ${ranked.githubAuthor}, ${ranked.speaker}) filter (where ${ranked.authorId} is not null or ${ranked.speaker} is not null
           or ${ranked.githubAuthor} is not null))[1:3])`,
-    })
+  };
+  const replies = await ctx.db
+    .select({ id: ranked.parentId, ...replyFields })
     .from(ranked)
     .groupBy(ranked.parentId);
   const replyByThread = new Map(replies.map((reply) => [reply.id, reply]));
@@ -286,17 +288,75 @@ export async function threadViews(
     const channel = await visibleChannel(ctx.db, ctx.actor, id);
     if (channel) locations.set(id, (await channelView(ctx, channel)).name);
   }
-  const cloudAgentAuthor = await cloudAgentAuthors(ctx, [
-    ...rows.map((row) => row.authorCloudAgentId),
-    ...originals.map(({ post }) => post.authorCloudAgentId),
-    ...replies.flatMap(({ authors }) =>
-      (authors ?? []).map(({ cloudAgentId }) => cloudAgentId),
-    ),
-  ]);
   const transcripts = await transcriptionViews(ctx, [
     ...visibleRows.map((post) => post.id),
     ...originals.flatMap(({ post }) =>
       locations.has(post.channelId) && !post.deletedAt ? [post.id] : [],
+    ),
+  ]);
+  // Under READ COMMITTED, completion can land between the page, the
+  // reply aggregate and the receipt. Publication advances the root and
+  // receipt revisions together. Refresh only roots that crossed that boundary.
+  const changed = new Set<string>();
+  function checkRoot(row: Thread) {
+    const receipt = transcripts.get(row.id);
+    if (
+      receipt?.status === "ready" &&
+      receipt.rootId === row.id &&
+      row.syncRevision < receipt.revision
+    )
+      changed.add(row.id);
+  }
+  if (transcripts.size) {
+    for (const row of visibleRows) checkRoot(row);
+    for (const { post } of originals) checkRoot(post);
+  }
+  if (changed.size) {
+    const roots = [...changed];
+    const current = await ctx.db
+      .select({
+        id: threads.id,
+        body: threads.body,
+        syncRevision: threads.syncRevision,
+        ...replyFields,
+      })
+      .from(threads)
+      .innerJoin(transcriptPosts, eq(transcriptPosts.rootId, threads.id))
+      .leftJoin(
+        ranked,
+        and(eq(ranked.parentId, threads.id), inArray(ranked.parentId, roots)),
+      )
+      .where(
+        and(
+          inArray(threads.id, roots),
+          eq(transcriptPosts.status, "ready"),
+          eq(threads.isPrivate, transcriptPosts.isPrivate),
+          isNull(threads.deletedAt),
+          visiblePost(ctx.actor.memberId),
+          sharedBranch(filter?.excludePrivateThreads),
+          ctx.pluginPosts,
+          access?.condition(),
+        ),
+      )
+      .groupBy(threads.id);
+    if (current.length !== roots.length) missing();
+    const fresh = new Map(current.map((r) => [r.id, r]));
+    for (const row of current) replyByThread.set(row.id, row);
+    const refresh = (row: Thread) => {
+      const updated = fresh.get(row.id);
+      return updated
+        ? { ...row, body: updated.body, syncRevision: updated.syncRevision }
+        : row;
+    };
+    rows = rows.map(refresh);
+    visibleRows = rows.filter((row) => !row.deletedAt);
+    for (const record of originals) record.post = refresh(record.post);
+  }
+  const cloudAgentAuthor = await cloudAgentAuthors(ctx, [
+    ...rows.map((row) => row.authorCloudAgentId),
+    ...originals.map(({ post }) => post.authorCloudAgentId),
+    ...(changed.size ? [...replyByThread.values()] : replies).flatMap(
+      ({ authors }) => (authors ?? []).map(({ cloudAgentId }) => cloudAgentId),
     ),
   ]);
   const failures = await failedTranscriptModels(ctx, visibleRows, transcripts);
