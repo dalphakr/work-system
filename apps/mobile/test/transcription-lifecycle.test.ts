@@ -625,6 +625,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     t.mock.timers.tick(1000);
     await setImmediate();
   };
+  let loseStop = true;
   const phone = transcriptionClient({
     ...identity,
     platform: "ios",
@@ -642,6 +643,10 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
       assert.ok(!("awaitingMacConsent" in sync));
       if (sync.isPrivate) linkedPrivate = true;
       if (sync.action === "stop") {
+        if (loseStop) {
+          loseStop = false;
+          throw new TypeError("Disconnected before Stop");
+        }
         phase = "stopping";
         remoteStop = true;
       }
@@ -665,7 +670,18 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     await tick();
     assert.equal(client.snapshot().isPrivate, true);
     assert.equal(phone.snapshot().awaitingMacConsent, undefined);
-    await phone.stop();
+    const unrelated = crypto.randomUUID();
+    await assert.rejects(phone.retry(unrelated), /Retry on the device/);
+    await assert.rejects(phone.retry(rootId), /No recording is waiting/);
+    assert.equal(phone.snapshot().phase, "recording");
+    assert.equal(remoteStop, false);
+    if (loseStop) {
+      await assert.rejects(phone.stop(), /Disconnected before Stop/);
+      await assert.rejects(phone.retry(unrelated), /Retry on the device/);
+      assert.equal(phone.snapshot().phase, "pending");
+      assert.equal(remoteStop, false);
+      await phone.retry();
+    } else await phone.stop();
     assert.equal(phone.snapshot().phase, "stopping");
     assert.equal(phone.snapshot().awaitingMacConsent, undefined);
     await tick();

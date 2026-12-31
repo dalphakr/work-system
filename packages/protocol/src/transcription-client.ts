@@ -1118,9 +1118,13 @@ class Controller implements TranscriptionClient {
       .catch(() => {});
   }
   async retry(rootId?: string) {
-    if (this.session?.role === "remote") return this.stop();
     const id = rootId ?? this.state.rootId;
     if (!id) throw new Error("No recording is waiting to post.");
+    if (this.session?.role === "remote" && this.session.id === id) {
+      if (this.state.phase !== "pending")
+        throw new Error("No recording is waiting to post.");
+      return this.stop();
+    }
     await this.publisher.retry(id);
   }
 
