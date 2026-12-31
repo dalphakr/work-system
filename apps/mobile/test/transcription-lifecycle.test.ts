@@ -176,8 +176,11 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
       storedStatus = "receiving";
       return { rootId: input.rootId };
     }
-    if (name === "transcription.advance")
-      return { rootId: input.rootId, status: input.status };
+    if (name === "transcription.advance") {
+      const { status } = transcriptionCommands.advance.input.parse(input);
+      storedStatus = status;
+      return { rootId: input.rootId, status };
+    }
     if (name === "transcription.organize") {
       const { batch } = transcriptionCommands.organize.input.parse(input);
       assert.equal(parseOrganizerPrompt(batch), batch);
@@ -339,7 +342,7 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
 
 test("linked Mac capture, cancellation, erasure and private recovery", async (t) => {
   const page = new EventTarget();
-  const rootId = crypto.randomUUID();
+  let rootId: string = crypto.randomUUID();
   const channelId = "planning";
   const scope = JSON.stringify([
     identity.workspaceId,
@@ -350,6 +353,8 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     phase = "requesting",
     cancelAtPrepare = false,
     linkedPrivate = false,
+    remoteStop = false,
+    waiting = false,
     cannotErase = false,
     expired = false,
     starts = 0,
@@ -358,6 +363,9 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     acks = 0;
   const posts: Record<string, unknown>[] = [];
   const host = {
+    async devices() {
+      return { microphones: [], apps: [], permission: "granted" };
+    },
     async prepareSpeech() {
       if (cancelAtPrepare) phase = "discarded";
       return true;
@@ -416,6 +424,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
         return { status: "ready", rootId: input.rootId };
       }
       assert.equal(definition.name, "transcription.sync");
+      const sync = transcriptionCommands.sync.input.parse(input);
       if (expired || (phase === "public-stop" && input.recovering))
         throw Object.assign(new Error("Link expired"), {
           status: 409,
@@ -443,11 +452,16 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
           phase = "posted";
           break;
       }
+      if (phase !== "stopping" || !remoteStop || !linkedPrivate)
+        waiting = false;
+      else if (sync.awaitingMacConsent !== undefined)
+        waiting = sync.awaitingMacConsent;
       return {
         phase,
         revision: 0,
         elapsedMs: 0,
         isPrivate: linkedPrivate || !!input.isPrivate,
+        ...(waiting && { awaitingMacConsent: true }),
         ...(phase === "stopping" ? { stopPermit: "private-permit" } : {}),
       };
     }) as TranscriptionCommand,
@@ -507,6 +521,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   assert.equal(client.snapshot().phase, "paused");
   assert.equal(client.snapshot().isPrivate, true);
   assert.equal(posts.length, 0);
+  assert.equal(client.snapshot().awaitingMacConsent, undefined);
   await assert.rejects(client.setPrivate(false));
   const detached = client.snapshot().rootId;
   assert.ok(detached && detached !== rootId);
@@ -602,6 +617,86 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   await client.discard();
   assert.equal(stored, "");
   assert.equal(posts.length, 3);
+
+  // Drive both real client state machines. Only the Mac and the server
+  // together can produce the signal. A private audience alone never does.
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const tick = async () => {
+    t.mock.timers.tick(1000);
+    await setImmediate();
+  };
+  const phone = transcriptionClient({
+    ...identity,
+    platform: "ios",
+    registrationId: "phone",
+    command: (async (definition: { name: string }, input: unknown) => {
+      if (definition.name === "transcription.available")
+        return { macName: "Mac", hostId: crypto.randomUUID() };
+      if (definition.name === "transcription.request") {
+        rootId = transcriptionCommands.request.input.parse(input).rootId;
+        return { rootId };
+      }
+      assert.equal(definition.name, "transcription.sync");
+      const sync = transcriptionCommands.sync.input.parse(input);
+      assert.equal(sync.rootId, rootId);
+      assert.ok(!("awaitingMacConsent" in sync));
+      if (sync.isPrivate) linkedPrivate = true;
+      if (sync.action === "stop") {
+        phase = "stopping";
+        remoteStop = true;
+      }
+      return {
+        phase,
+        revision: 0,
+        elapsedMs: 0,
+        isPrivate: linkedPrivate,
+        ...(waiting && { awaitingMacConsent: true }),
+      };
+    }) as TranscriptionCommand,
+  });
+  t.after(() => phone.dispose());
+  await phone.devices();
+  for (const action of ["discard", "confirm"]) {
+    linkedPrivate = false;
+    remoteStop = false;
+    await phone.start({ channelId, source: "mac", isPrivate: false });
+    await start();
+    await phone.setPrivate(true);
+    await tick();
+    assert.equal(client.snapshot().isPrivate, true);
+    assert.equal(phone.snapshot().awaitingMacConsent, undefined);
+    await phone.stop();
+    assert.equal(phone.snapshot().phase, "stopping");
+    assert.equal(phone.snapshot().awaitingMacConsent, undefined);
+    await tick();
+    await tick();
+    assert.equal(client.snapshot().phase, "paused");
+    assert.equal(client.snapshot().awaitingMacConsent, true);
+    assert.equal(phone.snapshot().awaitingMacConsent, true);
+    assert.equal(phone.snapshot().model, undefined);
+    await assert.rejects(phone.setPrivate(true, true), /recording Mac/);
+    await tick();
+    assert.equal(posts.length, 3);
+    if (action === "discard") {
+      await client.discard();
+      assert.equal(posts.length, 3);
+    } else {
+      await client.setPrivate(true, true);
+      await tick();
+      assert.equal(phone.snapshot().awaitingMacConsent, undefined);
+      assert.equal(client.snapshot().awaitingMacConsent, undefined);
+      assert.equal(posts.length, 3);
+      await client.stop();
+      await setImmediate();
+      assert.equal(posts.length, 4);
+      assert.equal(posts.at(-1)?.rootId, rootId);
+    }
+    await tick();
+    assert.equal(phone.snapshot().phase, "idle");
+    assert.equal(phone.snapshot().awaitingMacConsent, undefined);
+    assert.equal(client.snapshot().awaitingMacConsent, undefined);
+    assert.equal(waiting, false);
+  }
 });
 
 test("room speech preserves far-field audio without changing the meeting or voice clip capture path", () => {

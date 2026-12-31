@@ -3,6 +3,7 @@ import type { TranscriptionOptions } from "./transcription-client.ts";
 import { nativeRecorder } from "./transcription-media.ts";
 import {
   composeTranscript,
+  organizerBatchStart,
   type SourceTurn,
 } from "./transcription-organizer.ts";
 import { recognizeMeeting } from "./transcription-processing.ts";
@@ -34,8 +35,17 @@ export function networkFailure(e: unknown) {
   const status = failureStatus(e);
   return !status || status === 408 || status === 429 || status >= 500;
 }
+function errorCode(e: unknown) {
+  return typeof e === "object" && e && "code" in e && typeof e.code === "string"
+    ? e.code
+    : "";
+}
+// The Mac adapter preserves the command code but not the HTTP status.
 const accessLost = (e: unknown) =>
-  [401, 403, 404, 410].includes(failureStatus(e));
+  [401, 403, 404, 410].includes(failureStatus(e)) ||
+  ["forbidden", "unauthorized", "unauthenticated", "not_found"].includes(
+    errorCode(e),
+  );
 export function identity(options: TranscriptionOptions) {
   const { workspaceId, memberId } = options;
   return { workspaceId, memberId };
@@ -62,11 +72,24 @@ type Receipt = (row: LocalMeeting, error?: Error) => void;
 const localOnly =
   "Retry on the device that recorded this conversation. Local recordings expire after 24 hours.";
 class NoSpeech extends Error {}
+type AcceptedBatch = {
+  firstDigest: string;
+  digest: string;
+  text: string;
+};
+type PersonalPrefix = {
+  adapter: NonNullable<TranscriptionOptions["personalModel"]>;
+  command: TranscriptionOptions["command"];
+  registrationId?: string;
+  batches: AcceptedBatch[];
+};
 type Checkpoint = {
   until: number;
   binding: string;
   turns: SourceTurn[];
   result?: TranscriptionResult;
+  prefix?: PersonalPrefix;
+  expiry: ReturnType<typeof setTimeout>;
 };
 function checkpointBinding(row: LocalMeeting) {
   return JSON.stringify([
@@ -77,7 +100,16 @@ function checkpointBinding(row: LocalMeeting) {
     row.model,
     row.expires,
     row.durationMs,
+    row.source,
+    row.language,
+    row.recordedAt,
+    row.incomplete,
   ]);
+}
+async function promptDigest(prompt: string) {
+  const bytes = new TextEncoder().encode(prompt);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
 type JobKey = ReturnType<typeof identity> & { rootId: string };
 
@@ -123,7 +155,7 @@ export class DevicePublisher {
   dispose() {
     this.disposed = true;
     this.abort.abort();
-    this.waiting.clear();
+    for (const id of this.waiting.keys()) this.forgetCheckpoint(id);
     clearTimeout(this.networkRetry);
     clearTimeout(this.cleanup);
     globalThis.removeEventListener?.("online", this.recover);
@@ -144,11 +176,15 @@ export class DevicePublisher {
         this.recovering = false;
       });
   };
-  private async restore() {
+  private async storedJobs() {
     const rows = await savedMeetings(storageScope(this.options));
+    const ids = new Set(rows.map(({ id }) => id));
     for (const [id, saved] of this.waiting)
-      if (saved.until <= Date.now() || !rows.some((row) => row.id === id))
-        this.waiting.delete(id);
+      if (saved.until <= Date.now() || !ids.has(id)) this.forgetCheckpoint(id);
+    return rows;
+  }
+  private async restore() {
+    const rows = await this.storedJobs();
     for (const row of rows) {
       if (this.disposed) return;
       if (row.state === "discarding") {
@@ -181,7 +217,7 @@ export class DevicePublisher {
       }, 3_600_000);
   }
   async retry(id: string) {
-    const row = (await savedMeetings(storageScope(this.options))).find(
+    const row = (await this.storedJobs()).find(
       (candidate) => (candidate.privateRootId ?? candidate.id) === id,
     );
     if (!row || row.state === "recording" || row.state === "discarding")
@@ -203,8 +239,10 @@ export class DevicePublisher {
     );
     const job = { ...row, model };
     const cached = this.waiting.get(job.id);
-    if (cached && cached.binding !== checkpointBinding(job))
+    if (cached && cached.binding !== checkpointBinding(job)) {
+      cached.prefix = undefined;
       throw new Error("The saved recording changed. Reopen this workspace.");
+    }
     if (this.inFlight.has(row.id)) return this.inFlight.get(row.id);
     const task = this.open(job, manual, prepared).finally(() =>
       this.inFlight.delete(job.id),
@@ -227,6 +265,10 @@ export class DevicePublisher {
       until: row.expires,
       binding: checkpointBinding(row),
       turns,
+      expiry: setTimeout(
+        () => this.forgetCheckpoint(row.id),
+        Math.max(0, row.expires - Date.now()),
+      ),
     };
     this.waiting.set(row.id, checkpoint);
     return checkpoint;
@@ -244,8 +286,14 @@ export class DevicePublisher {
       }
     });
   }
+  private forgetCheckpoint(id: string) {
+    const checkpoint = this.waiting.get(id);
+    if (!checkpoint) return;
+    clearTimeout(checkpoint.expiry);
+    this.waiting.delete(id);
+  }
   private async remove(row: LocalMeeting) {
-    this.waiting.delete(row.id);
+    this.forgetCheckpoint(row.id);
     return forgetMeeting(row.id, row.scope);
   }
   private async open(
@@ -276,9 +324,9 @@ export class DevicePublisher {
       );
       status = reply.status;
       if (this.disposed) return;
-      // An explicitly failed server attempt has lost its model receipts.
-      // A lost Complete response on a live attempt keeps the validated result.
-      if (status === "failed") {
+      // A live attempt cannot move backwards from organizing. An earlier
+      // phase means another device already reset the failed attempt.
+      if (status !== "organizing") {
         const cached = this.waiting.get(row.id);
         if (cached) cached.result = undefined;
       }
@@ -301,6 +349,7 @@ export class DevicePublisher {
         this.receipt(row, failure);
         throw failure;
       }
+      if (errorCode(e) === "model_unavailable") this.forgetCheckpoint(row.id);
       const offline = networkFailure(e);
       const error = new Error(
         offline
@@ -340,6 +389,7 @@ export class DevicePublisher {
         { ...key, batch },
         request,
       );
+      request.throwIfAborted();
       return reply.text;
     }
     if (!canUsePersonal(this.options) || !this.options.personalModel)
@@ -355,7 +405,105 @@ export class DevicePublisher {
       },
       request,
     );
+    request.throwIfAborted();
     return reply.text;
+  }
+  private async compose(
+    row: LocalMeeting,
+    key: JobKey,
+    checkpoint: Checkpoint,
+    signal: AbortSignal,
+  ) {
+    const invoke = (batch: string) => this.invoke(row, key, batch, signal);
+    const { turns } = checkpoint;
+    if (row.model.scope === "workspace")
+      return composeTranscript({ turns }, invoke, signal);
+
+    // Create has just rechecked the recorder, destination, model and private
+    // audience. Every outstanding call goes through the Mac's per-call grant.
+    const { personalModel: adapter, command, registrationId } = this.options;
+    if (!adapter || !canUsePersonal(this.options)) {
+      checkpoint.prefix = undefined;
+      throw new Error("Reconnect the selected personal model on your Mac.");
+    }
+    const previous = checkpoint.prefix;
+    const batches: AcceptedBatch[] = [];
+    checkpoint.prefix = { adapter, command, registrationId, batches };
+    let replay =
+      previous?.adapter === adapter &&
+      previous.command === command &&
+      previous.registrationId === registrationId;
+    let firstDigest: string | undefined;
+    let candidate: AcceptedBatch | undefined;
+    let offset = 0;
+    // Bound retained model output to the post's existing character budget.
+    // If unusually verbose replies exceed it, only keep the contiguous prefix.
+    let remaining = 2_000_000;
+    const check = () => {
+      signal.throwIfAborted();
+      if (
+        Date.now() >= checkpoint.until ||
+        this.waiting.get(row.id) !== checkpoint ||
+        this.options.personalModel !== adapter ||
+        this.options.command !== command ||
+        this.options.registrationId !== registrationId ||
+        !canUsePersonal(this.options) ||
+        storageScope(this.options) !== row.scope
+      ) {
+        checkpoint.prefix = undefined;
+        throw new Error("The personal model session changed.");
+      }
+    };
+    return composeTranscript(
+      { turns },
+      async (batch) => {
+        check();
+        if (organizerBatchStart(batch) !== offset)
+          throw new Error("Unexpected transcription batch.");
+        // A second prompt for this offset means the first answer was rejected.
+        // Drop that answer before awaiting anything else.
+        candidate = undefined;
+        const digest = await promptDigest(batch);
+        check();
+        const saved = replay ? previous?.batches[batches.length] : undefined;
+        const initial = firstDigest === undefined;
+        firstDigest ??= digest;
+        if (saved && saved.firstDigest === firstDigest) {
+          // Only the retry was accepted. Let the composer issue its canonical
+          // retry prompt without retaining or replaying the invalid answer.
+          if (initial && saved.digest !== digest) return "";
+          if (saved.digest === digest) {
+            candidate = saved;
+            return saved.text;
+          }
+        }
+        // Changed input invalidates all later context, even at matching offsets.
+        replay = false;
+        const text = await invoke(batch);
+        check();
+        candidate = Object.freeze({ firstDigest, digest, text });
+        return text;
+      },
+      signal,
+      ({ start, endExclusive }) => {
+        check();
+        if (
+          !candidate ||
+          start !== offset ||
+          endExclusive <= start ||
+          endExclusive > turns.length
+        )
+          throw new Error("Invalid transcription batch receipt.");
+        // A reset cannot finish on a previous attempt's authority. The last
+        // batch is reusable only via the intact, live delivery result.
+        remaining -= candidate.text.length;
+        if (endExclusive < turns.length && remaining >= 0)
+          batches.push(candidate);
+        candidate = undefined;
+        firstDigest = undefined;
+        offset = endExclusive;
+      },
+    );
   }
   private async process(row: LocalMeeting, prepared?: SpeechEngine) {
     if (this.disposed) return;
@@ -413,11 +561,7 @@ export class DevicePublisher {
       await update();
       if (!checkpoint.result) {
         stage = "model";
-        const result = await composeTranscript(
-          { turns: checkpoint.turns },
-          (batch) => this.invoke(row, key, batch, local.signal),
-          local.signal,
-        );
+        const result = await this.compose(row, key, checkpoint, local.signal);
         local.signal.throwIfAborted();
         checkpoint.result = transcriptionResult.parse(result);
       }
@@ -438,6 +582,15 @@ export class DevicePublisher {
       if (this.disposed) return;
       if (lost || accessLost(e) || row.expires <= Date.now())
         return this.remove(row);
+      if (
+        [
+          "wrong_account",
+          "model_unavailable",
+          "not_connected",
+          "runtime_unavailable",
+        ].includes(errorCode(e))
+      )
+        this.forgetCheckpoint(row.id);
       if (interrupted) {
         row.state = "failed";
         return saveMeeting(row);

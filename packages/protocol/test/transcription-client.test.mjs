@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { transcriptionClient } from "../src/transcription-client.ts";
-import { parseOrganizerPrompt } from "../src/transcription-organizer.ts";
+import {
+  organizerBatchStart,
+  parseOrganizerPrompt,
+} from "../src/transcription-organizer.ts";
 import {
   DevicePublisher,
   storageScope,
@@ -71,6 +74,10 @@ async function fixture(t, model = personal) {
   });
   t.after(() => Reflect.deleteProperty(globalThis, "workSystemTranscription"));
   const controls = {
+    reset(next = "failed") {
+      status = next;
+    },
+    async reopen() {},
     async model() {
       return { text: JSON.stringify(plan) };
     },
@@ -113,7 +120,8 @@ async function fixture(t, model = personal) {
       else if (def === commands.retry) {
         status = "receiving";
         return def.output.parse({ rootId });
-      } else if (def !== commands.create) assert.fail(def.name);
+      } else if (def === commands.create) await controls.reopen(input);
+      else assert.fail(def.name);
       return def.output.parse({ rootId, status });
     },
   };
@@ -369,6 +377,204 @@ test("a lost personal completion retries delivery once and cannot reuse a result
   assert.deepEqual(attempts[1], attempts[0]);
   assert.equal(f.rows.size, 0);
 });
+
+// Deterministic device text and adapter replies exercise real batch selection,
+// prompt validation, retry, and publication without contacting any provider.
+function meeting(f, count = 80) {
+  const turns = Array.from({ length: count }, (_, index) => ({
+    speaker: index % 2 ? "s2" : "s1",
+    text: `I will check inventory item ${index} after approval.`,
+    startMs: index * 4500,
+    endMs: index * 4500 + 3000,
+  }));
+  f.row.durationMs = count * 4500;
+  f.engine.recognize = async (_, clip, from) =>
+    turns.filter(
+      (t) => t.startMs >= from && t.startMs < from + clip.length / 16,
+    );
+  const reply = async ({ batch }) => {
+    const start = organizerBatchStart(batch);
+    const ids = Array.from({ length: 40 }, (_, i) => start + i);
+    return {
+      text: JSON.stringify({
+        title: start ? "" : "Inventory",
+        topics: [[0, start ? "" : "Inventory", ids]],
+        edits: [],
+      }),
+    };
+  };
+  const attempts = () =>
+    f.calls.map(({ input }) => organizerBatchStart(input.batch));
+  f.controls.model = reply;
+  return { reply, turns, attempts };
+}
+
+test("an hour of speech resumes at batch 19 and reuses an earlier validated second answer", async (t) => {
+  const f = await fixture(t);
+  const { reply, turns, attempts } = meeting(f, 800);
+  let retry = false;
+  f.controls.model = async (input) => {
+    const start = organizerBatchStart(input.batch);
+    if (start === 80 && !retry) {
+      retry = true;
+      return { text: "invalid first answer" };
+    }
+    if (start === 720) return { text: "invalid last answer" };
+    return reply(input);
+  };
+  await f.publish();
+  assert.equal(f.row.durationMs, 3_600_000);
+  assert.deepEqual(attempts(), [
+    0,
+    40,
+    80,
+    80,
+    ...Array.from({ length: 15 }, (_, i) => (i + 3) * 40),
+    720,
+    720,
+  ]);
+  assert.notEqual(f.calls[2].input.batch, f.calls[3].input.batch);
+  assert.equal(f.sent(commands.advance).at(-1).reason, "model");
+  assert.equal(f.sent(commands.complete).length, 0);
+  assert.doesNotMatch(
+    f.rows.get(f.row.id),
+    /INPUT=|inventory|topics|answer|digest/i,
+  );
+  f.controls.model = reply;
+  const before = f.calls.length;
+  await f.publisher.retry(f.row.id);
+  assert.deepEqual(attempts().slice(before), [720, 760]);
+  assert.equal(f.calls[before].input.batch, f.calls[before - 2].input.batch);
+  assert.equal(f.sent(commands.create).length, 2);
+  assert.equal(f.sent(commands.retry).length, 1);
+  const [{ result }] = f.sent(commands.complete);
+  assert.deepEqual(
+    result.turns.map((t) => t.text),
+    turns.map((t) => t.text),
+  );
+  assert.equal(f.rows.size, 0);
+});
+
+for (const status of ["failed", "receiving"]) {
+  test(`a reset to ${status} after uncertain delivery requires a real final call, while the prefix survives`, async (t) => {
+    const f = await fixture(t);
+    const { attempts } = meeting(f);
+    f.controls.complete = async () => {
+      throw new TypeError("Lost receipt");
+    };
+    await f.publish();
+    assert.deepEqual(attempts(), [0, 40]);
+    f.controls.reset(status);
+    f.controls.complete = async () => "ready";
+    await f.publisher.retry(f.row.id);
+    assert.deepEqual(attempts(), [0, 40, 40]);
+    assert.equal(f.sent(commands.retry).length, status === "failed" ? 1 : 0);
+    assert.equal(f.rows.size, 0);
+  });
+}
+
+test("a revoked root cannot reuse the prefix or invoke the remaining personal batch", async (t) => {
+  const f = await fixture(t);
+  const { reply, attempts } = meeting(f);
+  f.controls.model = async (input) => {
+    if (organizerBatchStart(input.batch))
+      throw new Error("Provider interrupted");
+    return reply(input);
+  };
+  await f.publish();
+  f.controls.reopen = async () => {
+    throw Object.assign(new Error("Denied"), { status: 403 });
+  };
+  await assert.rejects(f.publisher.retry(f.row.id), /access changed/);
+  assert.deepEqual(attempts(), [0, 40]);
+  assert.equal(f.sent(commands.complete).length, 0);
+  assert.equal(f.rows.size, 0);
+});
+
+test("a Mac authorization error with no HTTP status removes the prefix and cannot publish", async (t) => {
+  const f = await fixture(t);
+  const { reply, attempts } = meeting(f);
+  f.controls.model = async (input) => {
+    if (organizerBatchStart(input.batch))
+      throw Object.assign(new Error("Access revoked"), { code: "forbidden" });
+    return reply(input);
+  };
+  await f.publish();
+  assert.deepEqual(attempts(), [0, 40]);
+  assert.equal(f.sent(commands.complete).length, 0);
+  assert.equal(f.rows.size, 0);
+  await assert.rejects(f.publisher.retry(f.row.id), /Retry on the device/);
+});
+
+test("a reply arriving after the watchdog reset cannot finish the new attempt", async (t) => {
+  const f = await fixture(t);
+  const { reply, attempts } = meeting(f);
+  let pulse;
+  t.mock.method(globalThis, "setInterval", (fn) => {
+    pulse = fn;
+  });
+  const started = Promise.withResolvers();
+  const delayed = Promise.withResolvers();
+  f.controls.model = async (input, signal) => {
+    if (!organizerBatchStart(input.batch)) return reply(input);
+    started.resolve(signal);
+    return delayed.promise;
+  };
+  const publication = f.publish();
+  const signal = await started.promise;
+  const original = f.controls.advance;
+  f.controls.advance = async () => "failed";
+  pulse();
+  await publication;
+  assert.equal(signal.aborted, true);
+  delayed.resolve(await reply(f.calls.at(-1).input));
+  await setImmediate();
+  assert.equal(f.sent(commands.complete).length, 0);
+  f.controls.advance = original;
+  f.controls.model = reply;
+  await f.publisher.retry(f.row.id);
+  assert.deepEqual(attempts(), [0, 40, 40]);
+  assert.equal(f.sent(commands.complete).length, 1);
+});
+
+test("expired personal batches cannot reopen a root or invoke another model", async (t) => {
+  const f = await fixture(t);
+  const { reply, attempts } = meeting(f);
+  f.controls.model = async (input) => {
+    if (organizerBatchStart(input.batch))
+      throw new Error("Provider interrupted");
+    return reply(input);
+  };
+  await f.publish();
+  t.mock.method(Date, "now", () => f.row.expires);
+  await assert.rejects(f.publisher.retry(f.row.id), /Retry on the device/);
+  assert.deepEqual(attempts(), [0, 40]);
+  assert.equal(f.sent(commands.create).length, 1);
+  assert.equal(f.rows.size, 0);
+});
+
+for (const kind of ["workspace", "replacement adapter", "new registration"]) {
+  test(`${kind} does not replay responses in the client`, async (t) => {
+    const f = await fixture(t, kind === "workspace" ? workspace : personal);
+    const { reply, attempts } = meeting(f);
+    f.controls.model = async (input) => {
+      if (organizerBatchStart(input.batch))
+        throw new Error("Provider interrupted");
+      return reply(input);
+    };
+    await f.publish();
+    const original = f.options.personalModel;
+    if (kind === "replacement adapter")
+      f.options.personalModel = (...args) => original(...args);
+    if (kind === "new registration")
+      f.options.registrationId = "different registration";
+    f.controls.model = reply;
+    await f.publisher.retry(f.row.id);
+    assert.deepEqual(attempts(), [0, 40, 0, 40]);
+    assert.equal(f.sent(commands.complete).length, 1);
+    assert.equal(f.rows.size, 0);
+  });
+}
 
 test("browser storage keeps model consent sealed and restores it only in the original scope", async (t) => {
   // Exercise the real Web Crypto and structured-clone paths with an in-memory

@@ -55,6 +55,7 @@ export type TranscriptionState = {
   incomplete?: boolean;
   level?: number;
   cannotResume?: boolean;
+  awaitingMacConsent?: boolean;
 };
 export type StartTranscription = {
   channelId: string;
@@ -161,6 +162,7 @@ const idle = (): TranscriptionState => ({
   turns: [],
   level: 0,
   cannotResume: false,
+  awaitingMacConsent: undefined,
 });
 type Action = z.input<typeof commands.sync.input>["action"];
 type Session = {
@@ -383,7 +385,7 @@ class Controller implements TranscriptionClient {
       id: row.id,
       row,
       channelId: row.channelId,
-      role: "owner",
+      role: row.source === "mac" && !row.privateRootId ? "host" : "owner",
       abort: new AbortController(),
       closed: false,
       writes: Promise.resolve(),
@@ -393,10 +395,9 @@ class Controller implements TranscriptionClient {
       recovered: true,
     };
     this.session = s;
-    if (row.source === "mac" && !row.privateRootId && !row.stopPermit) {
+    if (s.role === "host" && !row.stopPermit) {
       // Rejoin a live link without reopening either input. A discard that
       // won while this Mac was down must take precedence over recovery.
-      s.role = "host";
       row.isPrivate = true;
       try {
         const reply = await this.options.command(
@@ -415,6 +416,8 @@ class Controller implements TranscriptionClient {
         if (reply.phase === "discarding") return this.discardHost(s);
         if (["declined", "discarded", "posted"].includes(reply.phase))
           return this.drop(s);
+        if (reply.phase === "stopping" && reply.isPrivate && reply.stopPermit)
+          row.stopPermit = reply.stopPermit;
       } catch (e) {
         if (s.closed) return;
         if (pairExpired(e)) {
@@ -455,7 +458,10 @@ class Controller implements TranscriptionClient {
             ? lostPair
             : "Recording was interrupted. Post the captured part or discard it."),
     });
-    if (s.role === "host") this.monitor(s);
+    if (s.role === "host") {
+      this.monitor(s);
+      if (row.stopPermit) await this.syncConsent(s);
+    }
   }
   private changed(
     row: Pick<LocalMeeting, "id" | "channelId" | "privateRootId">,
@@ -561,6 +567,7 @@ class Controller implements TranscriptionClient {
       channelId: input.channelId,
       rootId: session.id,
       isPrivate: input.isPrivate,
+      awaitingMacConsent: undefined,
       model,
       elapsedMs: 0,
       turns: [],
@@ -838,6 +845,8 @@ class Controller implements TranscriptionClient {
       throw new Error("The recording audience cannot be changed right now.");
     if (this.state.phase === "starting" || (!s.row && s.role !== "remote"))
       throw new Error("Wait for recording to start.");
+    if (s.role === "remote" && allowPrivate === true)
+      throw new Error("Confirm private processing on the recording Mac.");
     if (
       !value &&
       (s.role !== "owner" || s.recovered) &&
@@ -883,12 +892,15 @@ class Controller implements TranscriptionClient {
       row.isPrivate = value;
       row.model = model;
     });
-    if (!s.closed)
+    if (!s.closed) {
       this.set({
         isPrivate: value,
         model,
+        awaitingMacConsent: undefined,
         ...(this.state.error === privateConsent && { error: undefined }),
       });
+      if (s.role === "host" && row.stopPermit) await this.syncConsent(s);
+    }
   }
   async discard() {
     const s = this.session;
@@ -896,7 +908,8 @@ class Controller implements TranscriptionClient {
     if (s.discardPending && s.closed)
       return s.role === "host" ? this.discardHost(s) : this.drop(s);
     if (s.stopping) throw new Error("This transcription is already posting.");
-    if (s.role === "owner" || s.row?.stopPermit) return this.drop(s);
+    if (s.role === "owner") return this.drop(s);
+    if (s.role === "host" && s.row?.stopPermit) return this.discardHost(s);
     if (s.role === "host") await this.stopInput(s);
     s.discardPending = true;
     try {
@@ -1073,6 +1086,10 @@ class Controller implements TranscriptionClient {
         error: privateConsent,
       });
       await saved;
+      if (s.role === "host" && !s.closed && !s.stopping && row.stopPermit) {
+        this.monitor(s);
+        await this.syncConsent(s);
+      }
       return;
     }
     s.closed = true;
@@ -1182,6 +1199,26 @@ class Controller implements TranscriptionClient {
     });
     this.set({ request: undefined });
   }
+  // A stop permit freezes the audience. Only the recording Mac can signal
+  // that it is waiting, and only the server knows which device requested Stop.
+  private async syncConsent(s: Session) {
+    try {
+      await this.apply(s, await this.exchange(s));
+    } catch (e) {
+      if (s.closed || this.session !== s) return;
+      if ([401, 403, 404, 410].includes(failureStatus(e))) {
+        await this.drop(s);
+        throw new Error("Access changed. Recording has stopped.");
+      }
+      // Transient failures are retried by the paired heartbeat. A signed
+      // permit survives link expiry but there is no longer a waiting phone.
+      if (pairExpired(e)) this.endConsentSync(s);
+    }
+  }
+  private endConsentSync(s: Session) {
+    clearInterval(s.sync);
+    this.set({ awaitingMacConsent: undefined });
+  }
   private async exchange(s: Session, action?: Action, privacy?: boolean) {
     const turns = this.state.turns;
     const changed = s.role === "host" && s.sent !== turns;
@@ -1196,6 +1233,13 @@ class Controller implements TranscriptionClient {
         ...(s.role === "host" && {
           elapsedMs: s.row?.durationMs,
           cannotResume: this.state.cannotResume,
+          ...(s.row?.stopPermit &&
+            s.row.isPrivate && {
+              awaitingMacConsent:
+                this.state.phase === "paused" &&
+                !s.discardPending &&
+                needsConsent(s.row),
+            }),
           ...(s.recovered && { recovering: true as const }),
         }),
         ...(changed && {
@@ -1230,7 +1274,9 @@ class Controller implements TranscriptionClient {
             else await this.check(s);
           } catch (e) {
             if (s.closed || s.stopping) return;
-            if (pairExpired(e) && s.role === "remote") {
+            if (pairExpired(e) && s.role === "host" && s.row?.stopPermit) {
+              this.endConsentSync(s);
+            } else if (pairExpired(e) && s.role === "remote") {
               await this.drop(s);
               this.set({
                 phase: "error",
@@ -1239,8 +1285,7 @@ class Controller implements TranscriptionClient {
               });
             } else if (
               !networkFailure(e) &&
-              (!linked ||
-                [401, 403, 404].includes((e as { status: number }).status))
+              (!linked || [401, 403, 404, 410].includes(failureStatus(e)))
             ) {
               await this.drop(s);
               this.set({
@@ -1249,7 +1294,10 @@ class Controller implements TranscriptionClient {
               });
             } else if (linked && Date.now() - s.lastSync > 15_000) {
               if (s.role === "remote") {
-                this.set({ error: "Waiting for your Mac to reconnect." });
+                this.set({
+                  error: "Waiting for your Mac to reconnect.",
+                  awaitingMacConsent: undefined,
+                });
                 if (Date.now() - s.lastSync > 90_000) {
                   await this.drop(s);
                   this.set({
@@ -1289,10 +1337,9 @@ class Controller implements TranscriptionClient {
   ) {
     if (this.session !== s || s.closed || s.stopping) return;
     if (response.phase === "posted") {
-      clearInterval(s.sync);
-      this.session = undefined;
-      s.closed = true;
-      this.reset();
+      // A recovered Mac can learn about an already committed root while
+      // waiting. Retire its sealed job as well as the phone's control state.
+      await this.drop(s);
       this.changed(s);
       return;
     }
@@ -1307,7 +1354,10 @@ class Controller implements TranscriptionClient {
     }
     if (response.phase === "discarding") {
       if (s.role === "host") return this.discardHost(s);
-      this.set({ error: "Waiting for your Mac to confirm discard." });
+      this.set({
+        error: "Waiting for your Mac to confirm discard.",
+        awaitingMacConsent: undefined,
+      });
       return;
     }
     if (response.phase === "requesting") {
@@ -1315,6 +1365,10 @@ class Controller implements TranscriptionClient {
         this.set({ isPrivate: true });
       return;
     }
+    const waiting =
+      response.phase === "stopping" &&
+      response.isPrivate &&
+      response.awaitingMacConsent === true;
     if (s.role === "remote") {
       let turns = this.state.turns;
       if (response.captions && response.revision > s.revision) {
@@ -1331,11 +1385,14 @@ class Controller implements TranscriptionClient {
         turns: liveTurns(turns, this.options),
         isPrivate: response.isPrivate,
         cannotResume: response.cannotResume,
-        error: response.resumeRequested
-          ? "Confirm Resume on your Mac."
-          : response.cannotResume
-            ? "Audio stopped on the Mac. Post what was captured or discard it."
-            : undefined,
+        awaitingMacConsent: waiting || undefined,
+        error: waiting
+          ? undefined
+          : response.resumeRequested
+            ? "Confirm Resume on your Mac."
+            : response.cannotResume
+              ? "Audio stopped on the Mac. Post what was captured or discard it."
+              : undefined,
       });
       return;
     }
@@ -1352,8 +1409,21 @@ class Controller implements TranscriptionClient {
       if (s.closed || s.stopping || s.changingPrivacy) return;
     }
     if (response.phase === "stopping") {
-      // A restarted app must wait for the recorder to confirm again.
-      if (s.recovered) return;
+      // Polling a frozen stop must never simulate the recorder's next Stop.
+      if (s.recovered || s.row.stopPermit) {
+        if (!s.row.stopPermit && response.isPrivate && response.stopPermit) {
+          const row = s.row;
+          row.stopPermit = response.stopPermit;
+          await this.persist(s, () => saveMeeting(row));
+          if (s.closed || s.stopping) return;
+          return this.syncConsent(s);
+        }
+        const awaitingMacConsent =
+          (waiting && needsConsent(s.row)) || undefined;
+        if (awaitingMacConsent !== this.state.awaitingMacConsent)
+          this.set({ awaitingMacConsent });
+        return;
+      }
       return this.finish(s);
     }
     if (response.phase === "paused" && this.state.phase === "recording") {
