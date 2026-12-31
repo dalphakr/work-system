@@ -43,6 +43,33 @@ private struct RecordingKey {
 
 private enum VaultError: Error { case invalid, unavailable, missing, conflict }
 
+// Only identifiers and recording-specific consent belong in metadata.
+// Provider settings, credentials and prompts never enter this vault.
+private enum RecordingModel: Equatable {
+    case workspace(allowPrivate: Bool)
+    case personal(connection: String, model: String)
+
+    init(_ value: Any?) throws {
+        guard let fields = value as? [String: Any] else { throw VaultError.invalid }
+        switch fields["scope"] as? String {
+        case "workspace":
+            guard Set(fields.keys).isSubset(of: ["scope", "allowPrivate"]) else { throw VaultError.invalid }
+            if let flag = fields["allowPrivate"] {
+                guard let choice = flag as? NSNumber, CFGetTypeID(choice) == CFBooleanGetTypeID(),
+                      choice.boolValue else { throw VaultError.invalid }
+            }
+            self = .workspace(allowPrivate: fields["allowPrivate"] != nil)
+        case "personal":
+            guard fields.count == 3, let connection = fields["aiModelId"] as? String,
+                  UUID(uuidString: connection) != nil, let model = fields["modelId"] as? String,
+                  (1...256).contains(model.utf16.count), !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  model.rangeOfCharacter(from: .controlCharacters) == nil else { throw VaultError.invalid }
+            self = .personal(connection: connection, model: model)
+        default: throw VaultError.invalid
+        }
+    }
+}
+
 private enum Field {
     case integer(Int64)
     case bytes(Data)
@@ -273,8 +300,16 @@ final class RecordingVault {
               let source = metadata["source"] as? String, ["room", "call", "mac", "file"].contains(source),
               let state = metadata["state"] as? String, ["recording", "discarding", "pending", "processing", "failed"].contains(state),
               Set(metadata.keys).isSubset(of: ["id","scope","channelId","language","source","isPrivate",
-                                               "durationMs","incomplete","state","expires","recordedAt","stopPermit","privateRootId"])
+                                               "durationMs","incomplete","state","expires","recordedAt","stopPermit","privateRootId","model"]),
+              let privacy = metadata["isPrivate"] as? NSNumber, CFGetTypeID(privacy) == CFBooleanGetTypeID()
         else { throw VaultError.invalid }
+        let model = try RecordingModel(metadata["model"])
+        // A link can narrow its audience or expire before consent. Preserve
+        // that paused capture for confirmation or discard, never for posting.
+        if privacy.boolValue && model == .workspace(allowPrivate: false)
+            && state != "recording" && state != "discarding" {
+            throw VaultError.invalid
+        }
         if let detached = metadata["privateRootId"] {
             guard let post = detached as? String, UUID(uuidString: post) != nil, post != raw,
                   source == "mac", metadata["isPrivate"] as? Bool == true,
@@ -285,9 +320,19 @@ final class RecordingVault {
         let expires = min(requested, existing?.expires ?? now + Self.day)
         guard expires > now else { throw VaultError.missing }
         if let existing {
-            let old = try JSONSerialization.jsonObject(with: Data(existing.metadata().utf8)) as? [String: Any]
-            guard old?["scope"] as? String == scope, old?["channelId"] as? String == channel,
-                  old?["source"] as? String == source else { throw VaultError.conflict }
+            guard let old = try JSONSerialization.jsonObject(with: Data(existing.metadata().utf8)) as? [String: Any],
+                  old["scope"] as? String == scope, old["channelId"] as? String == channel,
+                  old["source"] as? String == source else { throw VaultError.conflict }
+            let choice = try RecordingModel(old["model"])
+            let consent = op == "save" && state == "recording" && old["state"] as? String == "recording"
+                && privacy.boolValue && choice == .workspace(allowPrivate: false) && model == .workspace(allowPrivate: true)
+            guard choice == model || consent else { throw VaultError.conflict }
+            if source == "mac" && old["isPrivate"] as? Bool == true && !privacy.boolValue {
+                throw VaultError.conflict
+            }
+            if let detached = old["privateRootId"] as? String, metadata["privateRootId"] as? String != detached {
+                throw VaultError.conflict
+            }
         }
         if op == "append" {
             guard let existing else { throw VaultError.missing }

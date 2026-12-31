@@ -13,13 +13,19 @@ struct VaultTest {
     static let day: Int64 = 86_400_000
     static let full = Data(repeating: 0x7d, count: 128000)
     static let channel = "private-fixture-channel"
+    static let connection = "4e924cb9-4b56-4fb8-9b30-cf33d7683a81"
+    static let selected = "example/model-42"
+    static let personal = ["scope": "personal", "aiModelId": connection, "modelId": selected]
 
-    static func metadata(_ duration: Int, state: String = "recording", expires: Int64 = now + day) -> String {
-        let fields: [String: Any] = [
+    static func metadata(_ duration: Int, state: String = "recording", expires: Int64 = now + day,
+                         model: [String: Any] = personal, linked: Bool = false,
+                         isPrivate: Bool = true, detached: String? = nil) -> String {
+        var fields: [String: Any] = [
             "id": id, "durationMs": duration, "state": state, "expires": expires,
-            "channelId": channel, "scope": "[\"space\",\"user\",\"\"]", "isPrivate": true,
-            "source": "call", "language": "en-GB", "incomplete": false
+            "channelId": channel, "scope": "[\"space\",\"user\",\"\"]", "isPrivate": isPrivate,
+            "source": linked ? "mac" : "call", "language": "en-GB", "incomplete": detached != nil, "model": model
         ]
+        fields["privateRootId"] = detached
         return String(data: try! JSONSerialization.data(withJSONObject: fields, options: .sortedKeys),
                       encoding: .utf8)!
     }
@@ -74,6 +80,29 @@ struct VaultTest {
 
         switch args[1] {
         case "write":
+            let workspace = ["scope": "workspace"]
+            let approved: [String: Any] = ["scope": "workspace", "allowPrivate": true]
+            let detached = UUID().uuidString
+            let invalid: [[String: Any]] = [
+                [:], ["scope": "workspace", "allowPrivate": 1], ["scope": "workspace", "allowPrivate": false],
+                ["scope": "workspace", "prompt": "untrusted text"],
+                ["scope": "personal", "aiModelId": "unknown", "modelId": selected],
+                ["scope": "personal", "aiModelId": connection, "modelId": String(repeating: "a", count: 257)],
+                ["scope": "personal", "aiModelId": connection, "modelId": selected, "key": "unexpected"]
+            ]
+            for value in invalid { rejects { try call("save", ["meta": metadata(0, model: value)]) } }
+            try call("save", ["meta": metadata(0, model: workspace, linked: true, isPrivate: false)])
+            try call("save", ["meta": metadata(4000, model: workspace, linked: true, detached: detached)])
+            rejects { try call("save", ["meta": metadata(4000, state: "pending", model: workspace,
+                                                         linked: true, detached: detached)]) }
+            rejects { try call("save", ["meta": metadata(4000, model: workspace, linked: true, isPrivate: false)]) }
+            rejects { try call("save", ["meta": metadata(4000, linked: true, detached: detached)]) }
+            try call("save", ["meta": metadata(4000, model: approved, linked: true, detached: detached)])
+            rejects { try call("save", ["meta": metadata(4000, model: workspace, linked: true, detached: detached)]) }
+            try call("save", ["meta": metadata(4000, state: "pending", model: approved, linked: true, detached: detached)])
+            let confirmed = try rows()
+            precondition(confirmed == [metadata(4000, state: "pending", model: approved, linked: true, detached: detached)])
+            try call("forget")
             let mutation = try call("save", ["meta": metadata(0)])
             precondition(mutation.isEmpty)
             for start in stride(from: 0, to: 32000, by: 4000) {
@@ -84,11 +113,21 @@ struct VaultTest {
             let data = try Data(contentsOf: file)
             precondition(data.range(of: Data(channel.utf8)) == nil)
             precondition(data.range(of: Data(id.utf8)) == nil)
+            precondition(data.range(of: Data(connection.utf8)) == nil)
+            precondition(data.range(of: Data("model-42".utf8)) == nil)
             precondition(data.range(of: full.prefix(512)) == nil)
             print("Encrypted audio and metadata written to a backup-excluded directory.")
         case "reload":
             let saved = try rows()
             precondition(saved == [metadata(32000, state: "pending")])
+            for field in ["aiModelId", "modelId"] {
+                var changed = personal
+                changed[field] = UUID().uuidString
+                rejects { try call("save", ["meta": metadata(32000, model: changed)]) }
+                var update = part(32000, full)
+                update["meta"] = metadata(36000, model: changed)
+                rejects { try call("append", update) }
+            }
             let window = try read("mic", 0, 28000)
             precondition(window.count == 7 && window.first?["startMs"] as? Int64 == 0)
             precondition(window.last?["startMs"] as? Int64 == 24000)

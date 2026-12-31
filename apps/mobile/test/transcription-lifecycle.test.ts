@@ -8,14 +8,25 @@ import {
   transcriptionClient,
 } from "@work-system/protocol/transcription-client";
 import { microphoneConstraints } from "@work-system/protocol/transcription-media";
+import { parseOrganizerPrompt } from "@work-system/protocol/transcription-organizer";
 import { storageScope } from "@work-system/protocol/transcription-publisher";
-import { transcriptionCommands } from "@work-system/protocol/transcriptions";
+import {
+  type TranscriptionModel,
+  transcriptionCommands,
+} from "@work-system/protocol/transcriptions";
 
 const identity = {
   memberId: "recorder",
   displayName: "Alex",
   workspaceId: "workspace",
 };
+const workspace = { scope: "workspace" } as const;
+const confirmed = { scope: "workspace", allowPrivate: true } as const;
+const personal = {
+  scope: "personal",
+  aiModelId: crypto.randomUUID(),
+  modelId: "test/model",
+} as const;
 const line = (speaker: string, startMs: number, text: string) => ({
   id: String(startMs),
   startMs,
@@ -56,6 +67,8 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
     starts = 0,
     connected = true;
   let refusal = 0;
+  let modelCalls = 0;
+  let loseCompletion = false;
   let storedStatus = "receiving";
   let id = "";
   const host = {
@@ -133,8 +146,28 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
       JSON.stringify(input),
       /"pcm"|"chunks"|"embedding"|"samples"/,
     );
+    if (name === "transcription.models") {
+      assert.deepEqual(input, {
+        workspaceId: "workspace",
+        memberId: "recorder",
+        channelId: "channel",
+      });
+      return {
+        workspace: { name: "Shared" },
+        personal: [
+          {
+            aiModelId: personal.aiModelId,
+            modelId: personal.modelId,
+            name: "Mac",
+          },
+        ],
+      };
+    }
     if (name === "transcription.check") return { allowed: true };
     if (name === "transcription.create") {
+      const request = transcriptionCommands.create.input.parse(input);
+      assert.deepEqual(request.model, confirmed);
+      assert.equal(request.isPrivate, true);
       if (!connected || refusal)
         throw Object.assign(new Error("Not ready"), { status: refusal });
       return { rootId: input.rootId, status: storedStatus };
@@ -145,8 +178,25 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
     }
     if (name === "transcription.advance")
       return { rootId: input.rootId, status: input.status };
+    if (name === "transcription.organize") {
+      const { batch } = transcriptionCommands.organize.input.parse(input);
+      assert.equal(parseOrganizerPrompt(batch), batch);
+      assert.match(batch, /Please keep the old release\./);
+      modelCalls++;
+      return {
+        text: JSON.stringify({
+          title: "Old release",
+          topics: [[0, "Release", [0]]],
+          edits: [],
+        }),
+      };
+    }
     assert.equal(name, "transcription.complete");
-    transcriptionCommands.complete.input.parse(input);
+    const { result } = transcriptionCommands.complete.input.parse(input);
+    assert.equal(result.title, "Old release");
+    assert.equal(result.turns[0]?.topicTitle, "Release");
+    assert.equal(result.turns[0]?.text, "Please keep the old release.");
+    if (loseCompletion) throw new TypeError("Disconnected");
     return { rootId: input.rootId, status: "ready" };
   };
   const options: TranscriptionOptions = {
@@ -171,12 +221,13 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
     Math.round(6500 * Math.sin(i * 0.15)),
   );
   const pcm = Buffer.from(data.buffer).toString("base64");
+  const room = {
+    channelId: "channel",
+    source: "room",
+    isPrivate: true,
+  } as const;
   const start = async () => {
-    await client.start({
-      channelId: "channel",
-      source: "room",
-      isPrivate: true,
-    });
+    await client.start({ ...room, model: confirmed });
     send({ type: "audio", track: "mic", pcm, startMs: 0 });
     await setImmediate();
   };
@@ -184,6 +235,21 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
     for (let i = 0; i < 180 && !predicate(); i++) await setImmediate();
     assert(predicate(), calls.join(","));
   };
+  assert.deepEqual(await client.models("channel"), {
+    workspace: { name: "Shared" },
+    personal: [],
+  });
+  calls.length = 0;
+  await assert.rejects(client.start(room), /Choose a model/);
+  await assert.rejects(
+    client.start({ ...room, model: workspace }),
+    /private recording/,
+  );
+  await assert.rejects(
+    client.start({ ...room, model: personal }),
+    /recording Mac/,
+  );
+  assert.equal(starts, 0);
   await start();
   send({ type: "ended", message: "Microphone disconnected." });
   await setImmediate();
@@ -203,12 +269,14 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
   await client.stop();
   await settle(() => finalPasses === 1);
   assert.equal(client.snapshot().phase, "pending");
+  assert.equal(modelCalls, 0);
   assert.equal(vault.size, 1);
   assert.equal(calls.includes("transcription.complete"), false);
   await setImmediate();
   connected = true;
   await client.retry();
   assert.equal(finalPasses, 1);
+  assert.equal(modelCalls, 1);
   assert.equal(preparations, preparedAtStop);
   assert.equal(vault.size, 0);
   assert.equal(calls.filter((c) => c === "transcription.complete").length, 1);
@@ -236,6 +304,37 @@ test("the recording device holds the audio until an explicit Stop or Discard", a
   assert.equal(calls.filter((c) => c === "transcription.complete").length, 2);
   assert.equal(starts, 4);
   assert.equal(stops, 4);
+
+  client.resetError();
+  const selection: TranscriptionModel = { ...workspace };
+  await client.start({ ...room, isPrivate: false, model: selection });
+  selection.allowPrivate = true;
+  await assert.rejects(client.setPrivate(true), /private recording/);
+  assert.equal(client.snapshot().isPrivate, false);
+  await client.setPrivate(true, true);
+  assert.deepEqual(client.snapshot().model, confirmed);
+  send({ type: "audio", track: "mic", pcm, startMs: 0 });
+  await setImmediate();
+  const root = client.snapshot().rootId;
+  assert.ok(root);
+  const saved = JSON.parse(vault.get(root)?.meta ?? "{}");
+  assert.deepEqual(saved.model, confirmed);
+  assert.equal(saved.isPrivate, true);
+  refusal = 0;
+  loseCompletion = true;
+  await client.stop();
+  await settle(
+    () => calls.filter((c) => c === "transcription.complete").length === 3,
+  );
+  await setImmediate();
+  assert.equal(vault.size, 1);
+  assert.doesNotMatch(vault.get(root)?.meta ?? "", /release|INPUT=/);
+  const beforeRetry = modelCalls;
+  loseCompletion = false;
+  await client.retry(root);
+  assert.equal(modelCalls, beforeRetry);
+  assert.equal(vault.size, 0);
+  assert.equal(calls.filter((c) => c === "transcription.complete").length, 4);
 });
 
 test("linked Mac capture, cancellation, erasure and private recovery", async (t) => {
@@ -250,6 +349,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   let stored = "",
     phase = "requesting",
     cancelAtPrepare = false,
+    linkedPrivate = false,
     cannotErase = false,
     expired = false,
     starts = 0,
@@ -304,11 +404,14 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
             id: rootId,
             channelId,
             channelName: "Planning",
-            isPrivate: false,
+            isPrivate: linkedPrivate,
           },
         };
       if (definition.name === "transcription.check") return { allowed: true };
       if (definition.name === "transcription.create") {
+        const post = transcriptionCommands.create.input.parse(input);
+        assert.equal(post.isPrivate, true);
+        assert.deepEqual(post.model, confirmed);
         posts.push(input);
         return { status: "ready", rootId: input.rootId };
       }
@@ -344,7 +447,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
         phase,
         revision: 0,
         elapsedMs: 0,
-        isPrivate: !!input.isPrivate,
+        isPrivate: linkedPrivate || !!input.isPrivate,
         ...(phase === "stopping" ? { stopPermit: "private-permit" } : {}),
       };
     }) as TranscriptionCommand,
@@ -360,7 +463,12 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     const close = client.host("Mac");
     await setImmediate();
     close();
-    await client.accept({ id: rootId, isPrivate: false, appId: "meeting" });
+    await client.accept({
+      id: rootId,
+      isPrivate: false,
+      appId: "meeting",
+      model: workspace,
+    });
     page.dispatchEvent(
       new CustomEvent("work-system-transcription", {
         detail: {
@@ -403,6 +511,12 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   const detached = client.snapshot().rootId;
   assert.ok(detached && detached !== rootId);
   await client.stop();
+  assert.equal(posts.length, 0);
+  assert.equal(client.snapshot().phase, "paused");
+  await assert.rejects(client.setPrivate(true), /private recording/);
+  await client.setPrivate(true, true);
+  assert.deepEqual(JSON.parse(stored).model, confirmed);
+  await client.stop();
   await setImmediate();
   assert.equal(posts[0]?.rootId, detached);
   assert.equal(posts[0]?.isPrivate, true);
@@ -419,6 +533,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     state: "recording",
     durationMs: 750,
     source: "mac",
+    model: workspace,
     language: "en-US",
     isPrivate: false,
     expires: Date.now() + 100000,
@@ -430,6 +545,11 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   assert.equal(client.snapshot().phase, "paused");
   assert.equal(client.snapshot().isPrivate, true);
   assert.equal(posts.length, 1);
+  await client.stop();
+  assert.equal(posts.length, 1);
+  assert.equal(client.snapshot().phase, "paused");
+  assert.equal(JSON.parse(stored).stopPermit, "private-permit");
+  await client.setPrivate(true, true);
   await client.stop();
   await setImmediate();
   assert.equal(posts[1]?.stopPermit, "private-permit");
@@ -456,11 +576,32 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   assert.equal(client.snapshot().isPrivate, true);
   assert.notEqual(client.snapshot().rootId, rootId);
   assert.equal(posts.length, 2);
+  await client.setPrivate(true, true);
   await client.stop();
   await setImmediate();
   assert.equal(posts[2]?.source, "call");
   assert.equal(posts[2]?.isPrivate, true);
   assert.equal(stored, "");
+
+  linkedPrivate = true;
+  await assert.rejects(start(), /private recording/);
+  assert.equal(starts, 2);
+  assert.equal(stored, "");
+  await client.decline(rootId);
+  linkedPrivate = false;
+  await start();
+  // The phone narrows the audience at the same time as Stop. Its stop
+  // permit covers posting only and cannot authorize a workspace model.
+  linkedPrivate = true;
+  await client.stop();
+  assert.equal(client.snapshot().phase, "paused");
+  assert.equal(client.snapshot().isPrivate, true);
+  assert.deepEqual(client.snapshot().model, workspace);
+  assert.equal(posts.length, 3);
+  await assert.rejects(client.setPrivate(false));
+  await client.discard();
+  assert.equal(stored, "");
+  assert.equal(posts.length, 3);
 });
 
 test("room speech preserves far-field audio without changing the meeting or voice clip capture path", () => {
@@ -484,4 +625,18 @@ test("room speech preserves far-field audio without changing the meeting or voic
     channelCount: 1,
     echoCancellation: true,
   });
+});
+
+test("mobile may list and invoke workspace models but never call personal runtime commands", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const allow: string[] = JSON.parse(
+    await readFile(new URL("../public/commands.json", import.meta.url), "utf8"),
+  );
+  assert.ok(allow.includes(transcriptionCommands.models.name));
+  assert.ok(allow.includes(transcriptionCommands.organize.name));
+  assert.ok(
+    !allow.some((name) =>
+      /^(transcription\.personal|local\.models\.)/.test(name),
+    ),
+  );
 });

@@ -3,7 +3,11 @@ import {
   nativeRecorder,
   type Track,
 } from "./transcription-media.ts";
-import type { TranscriptionSource } from "./transcriptions.ts";
+import {
+  type TranscriptionModel,
+  type TranscriptionSource,
+  transcriptionModel,
+} from "./transcriptions.ts";
 
 // A crash must not publish a recording before the user actually pressed Stop.
 // The key is non-extractable and per recording. Neither keys nor the local
@@ -15,6 +19,7 @@ export type LocalMeeting = {
   language: string;
   source: TranscriptionSource;
   isPrivate: boolean;
+  model: Readonly<TranscriptionModel>;
   durationMs: number;
   recordedAt?: string;
   incomplete: boolean;
@@ -34,6 +39,28 @@ const day = 24 * 60 * 60 * 1000;
 const meetings = "meetings",
   parts = "audio";
 const encode = new TextEncoder();
+
+export const privateConsent =
+  "Confirm that the workspace model can process this private recording, or discard it.";
+export function needsConsent(row: LocalMeeting) {
+  return (
+    (row.isPrivate || !!row.privateRootId) &&
+    row.model.scope === "workspace" &&
+    row.model.allowPrivate !== true
+  );
+}
+export function recordingModel(model: unknown, isPrivate: boolean) {
+  const parsed = transcriptionModel.safeParse(model);
+  if (!parsed.success) throw new Error("Choose a model for this recording.");
+  if (
+    isPrivate &&
+    parsed.data.scope === "workspace" &&
+    parsed.data.allowPrivate !== true
+  )
+    throw new Error(privateConsent);
+  // Do not let the settings object or a subscriber change a running job.
+  return Object.freeze(parsed.data);
+}
 
 function result<T>(request: IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
@@ -125,22 +152,82 @@ export async function forgetMeeting(id: string, scope: string) {
   tx.objectStore(parts).delete(IDBKeyRange.bound([id], [id, []]));
   return commit(tx);
 }
+
+// The native vault seals its metadata. Give the browser's model selection,
+// consent and audience the same protection as the recording's audio parts.
+type Sealed = Pick<LocalMeeting, "id" | "scope" | "expires"> & {
+  key: CryptoKey;
+  iv: Uint8Array<ArrayBuffer>;
+  data: ArrayBuffer;
+};
+function metadataEnvelope(
+  row: Pick<Sealed, "id" | "scope" | "expires" | "iv">,
+) {
+  return {
+    name: "AES-GCM",
+    iv: row.iv,
+    additionalData: encode.encode(
+      JSON.stringify(["meta", row.scope, row.id, row.expires]),
+    ),
+  };
+}
+async function sealMetadata(row: LocalMeeting): Promise<Sealed> {
+  const { id, scope, expires, key, ...metadata } = row;
+  if (!key) throw new Error("Open the original recording device to continue.");
+  const header = {
+    id,
+    scope,
+    expires,
+    key,
+    iv: crypto.getRandomValues(new Uint8Array(12)),
+  };
+  const data = await crypto.subtle.encrypt(
+    metadataEnvelope(header),
+    key,
+    encode.encode(JSON.stringify(metadata)),
+  );
+  return { ...header, data };
+}
+async function readMetadata(row: Sealed): Promise<LocalMeeting> {
+  const { id, scope, expires, key } = row;
+  const plain = await crypto.subtle.decrypt(
+    metadataEnvelope(row),
+    key,
+    row.data,
+  );
+  return {
+    ...JSON.parse(new TextDecoder().decode(plain)),
+    id,
+    scope,
+    expires,
+    key,
+  };
+}
 export async function savedMeetings(scope: string): Promise<LocalMeeting[]> {
   const send = vault(scope);
-  const rows: LocalMeeting[] = send
-    ? ((await send({ op: "list" })).rows ?? []).map(
-        (s) => JSON.parse(s) as LocalMeeting,
-      )
+  const rows: (LocalMeeting | Sealed)[] = send
+    ? ((await send({ op: "list" })).rows ?? []).map((s) => JSON.parse(s))
     : await result(
         (await local()).transaction(meetings).objectStore(meetings).getAll(),
       );
   const now = Date.now();
-  for (const row of rows)
-    if (row.expires <= now && row.scope === scope)
-      await forgetMeeting(row.id, row.scope);
-  return rows
-    .filter((row) => row.scope === scope && row.expires > now)
-    .sort((a, b) => a.expires - b.expires);
+  const saved: LocalMeeting[] = [];
+  for (const entry of rows) {
+    if (entry.scope !== scope) continue;
+    if (entry.expires <= now) {
+      await forgetMeeting(entry.id, scope);
+      continue;
+    }
+    // Older queues have no selection. Never infer one from current settings
+    // or treat unsealed browser metadata as consent.
+    if (!send && !("data" in entry)) continue;
+    const row = "data" in entry ? await readMetadata(entry) : entry;
+    const model = transcriptionModel.safeParse(row.model);
+    if (!model.success && row.state !== "discarding") continue;
+    if (model.success) row.model = Object.freeze(model.data);
+    saved.push(row);
+  }
+  return saved.sort((a, b) => a.expires - b.expires);
 }
 export async function saveMeeting(row: LocalMeeting) {
   const send = vault(row.scope);
@@ -148,8 +235,9 @@ export async function saveMeeting(row: LocalMeeting) {
     await send({ op: "save", id: row.id, meta: JSON.stringify(row) });
     return;
   }
+  const sealed = await sealMetadata(row);
   const tx = (await local()).transaction(meetings, "readwrite");
-  tx.objectStore(meetings).put(row);
+  tx.objectStore(meetings).put(sealed);
   return commit(tx);
 }
 export async function openMeeting(
@@ -158,9 +246,11 @@ export async function openMeeting(
     "expires" | "key" | "durationMs" | "state" | "incomplete"
   >,
 ): Promise<LocalMeeting> {
+  const model = recordingModel(input.model, input.isPrivate);
   if (vault(input.scope)) {
     const row: LocalMeeting = {
       ...input,
+      model,
       durationMs: 0,
       incomplete: false,
       state: "recording",
@@ -176,14 +266,16 @@ export async function openMeeting(
   );
   const row: LocalMeeting = {
     ...input,
+    model,
     durationMs: 0,
     incomplete: false,
     state: "recording",
     expires: Date.now() + day,
     key,
   };
+  const sealed = await sealMetadata(row);
   const tx = (await local()).transaction(meetings, "readwrite");
-  tx.objectStore(meetings).add(row);
+  tx.objectStore(meetings).add(sealed);
   await commit(tx);
   return row;
 }
@@ -227,6 +319,7 @@ export async function appendPart(
       row.key,
       pcm.slice().buffer,
     );
+    const sealed = await sealMetadata({ ...row, durationMs });
     const tx = (await local()).transaction([meetings, parts], "readwrite");
     tx.objectStore(parts).add({
       id: row.id,
@@ -235,7 +328,7 @@ export async function appendPart(
       iv,
       data,
     } satisfies Part);
-    tx.objectStore(meetings).put({ ...row, durationMs });
+    tx.objectStore(meetings).put(sealed);
     await commit(tx);
   }
   row.durationMs = durationMs;
@@ -299,6 +392,7 @@ export async function readClip(
   return pcm;
 }
 export function endRecording(row: LocalMeeting) {
+  recordingModel(row.model, row.isPrivate || !!row.privateRootId);
   row.state = "pending";
   return saveMeeting(row);
 }

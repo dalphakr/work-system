@@ -1,10 +1,17 @@
 import type { SpeechEngine } from "./speech-engine.ts";
 import type { TranscriptionOptions } from "./transcription-client.ts";
+import { nativeRecorder } from "./transcription-media.ts";
+import {
+  composeTranscript,
+  type SourceTurn,
+} from "./transcription-organizer.ts";
 import { recognizeMeeting } from "./transcription-processing.ts";
 import {
   forgetMeeting,
   hasDeviceVault,
   type LocalMeeting,
+  needsConsent,
+  recordingModel,
   savedMeetings,
   saveMeeting,
 } from "./transcription-vault.ts";
@@ -33,6 +40,11 @@ export function identity(options: TranscriptionOptions) {
   const { workspaceId, memberId } = options;
   return { workspaceId, memberId };
 }
+export function canUsePersonal(options: TranscriptionOptions) {
+  return (
+    options.platform === "mac" && !!nativeRecorder() && !!options.personalModel
+  );
+}
 export function storageScope(options: TranscriptionOptions) {
   return JSON.stringify([
     options.workspaceId,
@@ -50,6 +62,24 @@ type Receipt = (row: LocalMeeting, error?: Error) => void;
 const localOnly =
   "Retry on the device that recorded this conversation. Local recordings expire after 24 hours.";
 class NoSpeech extends Error {}
+type Checkpoint = {
+  until: number;
+  binding: string;
+  turns: SourceTurn[];
+  result?: TranscriptionResult;
+};
+function checkpointBinding(row: LocalMeeting) {
+  return JSON.stringify([
+    row.scope,
+    row.channelId,
+    row.privateRootId ?? row.id,
+    row.isPrivate,
+    row.model,
+    row.expires,
+    row.durationMs,
+  ]);
+}
+type JobKey = ReturnType<typeof identity> & { rootId: string };
 
 // A receipt commits independently of recognition. Retrying always uses the
 // original root ID, even when a successful response was lost in transit.
@@ -57,11 +87,9 @@ export class DevicePublisher {
   private networkRetry?: ReturnType<typeof setTimeout>;
   private recovering = false;
   private disposed = false;
-  // Volatile only. The sealed recording can regenerate the transcript after a restart.
-  private waiting = new Map<
-    string,
-    { until: number; result: TranscriptionResult }
-  >();
+  // Never put recognized text, model replies or prompts in recording metadata.
+  // The sealed recording can regenerate speech after a process restart.
+  private waiting = new Map<string, Checkpoint>();
   private enqueue<T>(task: () => Promise<T>) {
     const done = this.processing.then(task);
     this.processing = done.then(
@@ -74,12 +102,20 @@ export class DevicePublisher {
   private processing = Promise.resolve();
   private abort = new AbortController();
   private cleanup?: ReturnType<typeof setTimeout>;
+  private readonly options: TranscriptionOptions;
+  private readonly receipt: Receipt;
+  private readonly changed: (row: LocalMeeting) => void;
+  private readonly interrupted?: (row: LocalMeeting) => void;
   constructor(
-    private options: TranscriptionOptions,
-    private receipt: Receipt,
-    private changed: (row: LocalMeeting) => void,
-    private interrupted?: (row: LocalMeeting) => void,
+    options: TranscriptionOptions,
+    receipt: Receipt,
+    changed: (row: LocalMeeting) => void,
+    interrupted?: (row: LocalMeeting) => void,
   ) {
+    this.options = options;
+    this.receipt = receipt;
+    this.changed = changed;
+    this.interrupted = interrupted;
     if (!hasDeviceVault() && typeof indexedDB === "undefined") return;
     globalThis.addEventListener?.("online", this.recover);
     queueMicrotask(this.recover);
@@ -127,8 +163,12 @@ export class DevicePublisher {
             .catch(() => {});
         continue;
       }
-      if (row.state === "recording" && row.durationMs > 0 && hasDeviceVault()) {
+      if (
+        needsConsent(row) ||
+        (row.state === "recording" && row.durationMs > 0 && hasDeviceVault())
+      ) {
         this.interrupted?.(row);
+        continue;
       }
       if (row.state === "processing" || row.state === "pending")
         await this.publish(row).catch(() => {});
@@ -150,12 +190,46 @@ export class DevicePublisher {
   }
   async publish(row: LocalMeeting, manual = false, prepared?: SpeechEngine) {
     if (this.disposed) return;
+    if (
+      row.scope !== storageScope(this.options) ||
+      row.expires <= Date.now() ||
+      row.state === "recording" ||
+      row.state === "discarding"
+    )
+      throw new Error(localOnly);
+    const model = recordingModel(
+      row.model,
+      row.isPrivate || !!row.privateRootId,
+    );
+    const job = { ...row, model };
+    const cached = this.waiting.get(job.id);
+    if (cached && cached.binding !== checkpointBinding(job))
+      throw new Error("The saved recording changed. Reopen this workspace.");
     if (this.inFlight.has(row.id)) return this.inFlight.get(row.id);
-    const task = this.open(row, manual, prepared).finally(() =>
-      this.inFlight.delete(row.id),
+    const task = this.open(job, manual, prepared).finally(() =>
+      this.inFlight.delete(job.id),
     );
     this.inFlight.set(row.id, task);
     return task;
+  }
+  private async recognize(
+    row: LocalMeeting,
+    signal: AbortSignal,
+    prepared?: SpeechEngine,
+  ) {
+    signal.throwIfAborted();
+    const cached = this.waiting.get(row.id);
+    if (cached) return cached;
+    const turns = await recognizeMeeting(row, signal, prepared);
+    signal.throwIfAborted();
+    if (!turns.length) throw new NoSpeech();
+    const checkpoint: Checkpoint = {
+      until: row.expires,
+      binding: checkpointBinding(row),
+      turns,
+    };
+    this.waiting.set(row.id, checkpoint);
+    return checkpoint;
   }
   private async offline(row: LocalMeeting, prepared?: SpeechEngine) {
     if (this.disposed || this.waiting.has(row.id) || row.expires <= Date.now())
@@ -164,17 +238,7 @@ export class DevicePublisher {
     // receipt visible and recheck access before sending any resulting words.
     await this.enqueue(async () => {
       try {
-        const result = await recognizeMeeting(
-          row,
-          this.abort.signal,
-          async () => {},
-          prepared,
-        );
-        if (!this.disposed && result.turns.length)
-          this.waiting.set(row.id, {
-            until: row.expires,
-            result: transcriptionResult.parse(result),
-          });
+        await this.recognize(row, this.abort.signal, prepared);
       } catch {
         // An unavailable model or a backgrounded worker can be retried on return.
       }
@@ -200,6 +264,7 @@ export class DevicePublisher {
         {
           ...key,
           channelId: row.channelId,
+          model: row.model,
           isPrivate: row.privateRootId ? true : row.isPrivate,
           source: row.privateRootId ? "call" : row.source,
           durationMs: row.durationMs,
@@ -210,6 +275,13 @@ export class DevicePublisher {
         AbortSignal.any([this.abort.signal, AbortSignal.timeout(8000)]),
       );
       status = reply.status;
+      if (this.disposed) return;
+      // An explicitly failed server attempt has lost its model receipts.
+      // A lost Complete response on a live attempt keeps the validated result.
+      if (status === "failed") {
+        const cached = this.waiting.get(row.id);
+        if (cached) cached.result = undefined;
+      }
       if (manual && status === "failed") {
         await this.options.command(
           commands.retry,
@@ -250,8 +322,40 @@ export class DevicePublisher {
     }
     row.state = "processing";
     await saveMeeting(row);
-    // Keep only one final decoder in memory. Other receipts remain interactive.
-    await this.enqueue(() => this.process(row, prepared));
+    await this.process(row, prepared);
+  }
+  private async invoke(
+    row: LocalMeeting,
+    key: JobKey,
+    batch: string,
+    signal: AbortSignal,
+  ) {
+    signal.throwIfAborted();
+    if (row.expires <= Date.now()) throw new Error(localOnly);
+    const { model } = row;
+    const request = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+    if (model.scope === "workspace") {
+      const reply = await this.options.command(
+        commands.organize,
+        { ...key, batch },
+        request,
+      );
+      return reply.text;
+    }
+    if (!canUsePersonal(this.options) || !this.options.personalModel)
+      throw new Error("Reconnect the selected personal model on your Mac.");
+    const reply = await this.options.personalModel(
+      {
+        expectedWorkspaceId: key.workspaceId,
+        expectedMemberId: key.memberId,
+        rootId: key.rootId,
+        aiModelId: model.aiModelId,
+        modelId: model.modelId,
+        batch,
+      },
+      request,
+    );
+    return reply.text;
   }
   private async process(row: LocalMeeting, prepared?: SpeechEngine) {
     if (this.disposed) return;
@@ -264,6 +368,8 @@ export class DevicePublisher {
     };
     let phase: "separating" | "organizing" = "separating";
     let lost = false;
+    let interrupted = false;
+    const expiry = setTimeout(cancel, Math.max(0, row.expires - Date.now()));
     let ping: ReturnType<typeof setInterval> | undefined;
     const update = async () => {
       const response = await this.options.command(
@@ -275,17 +381,18 @@ export class DevicePublisher {
         lost = true;
         cancel();
       }
-      if (response.status === "failed")
-        throw new Error("The device disconnected. Try again.");
+      if (response.status === "failed") {
+        interrupted = true;
+        cancel();
+      }
       this.changed(row);
+      local.signal.throwIfAborted();
     };
-    let dispatching = false;
+    let stage: "delivery" | "recognition" | "model" = "delivery";
     let commandFailed = false;
     try {
-      dispatching = true;
       await update();
       local.signal.throwIfAborted();
-      dispatching = false;
       ping = setInterval(() => {
         void update().catch((e) => {
           if (accessLost(e)) {
@@ -294,33 +401,48 @@ export class DevicePublisher {
           }
         });
       }, 30_000);
-      const previouslyRecognized = this.waiting.get(row.id);
-      const organize = async () => {
-        phase = "organizing";
-        dispatching = true;
-        await update();
-        dispatching = false;
-      };
-      if (previouslyRecognized) await organize();
-      const result =
-        previouslyRecognized?.result ??
-        (await recognizeMeeting(row, local.signal, organize, prepared));
+      // A slow model must not block offline recognition or another job's
+      // heartbeat. Only the device decoder needs the serial queue.
+      stage = "recognition";
+      const checkpoint = await this.enqueue(() =>
+        this.recognize(row, local.signal, prepared),
+      );
       local.signal.throwIfAborted();
-      if (!result.turns.length) throw new NoSpeech();
-      const validated = transcriptionResult.parse(result);
-      this.waiting.set(row.id, { until: row.expires, result: validated });
-      dispatching = true;
-      await this.options.command(
+      phase = "organizing";
+      stage = "delivery";
+      await update();
+      if (!checkpoint.result) {
+        stage = "model";
+        const result = await composeTranscript(
+          { turns: checkpoint.turns },
+          (batch) => this.invoke(row, key, batch, local.signal),
+          local.signal,
+        );
+        local.signal.throwIfAborted();
+        checkpoint.result = transcriptionResult.parse(result);
+      }
+      local.signal.throwIfAborted();
+      if (row.expires <= Date.now()) return this.remove(row);
+      stage = "delivery";
+      const completed = await this.options.command(
         commands.complete,
-        { ...key, result: validated },
+        { ...key, result: checkpoint.result },
         local.signal,
       );
+      local.signal.throwIfAborted();
+      if (completed.status !== "ready")
+        throw new Error("Delivery was not confirmed.");
       this.changed(row);
       await this.remove(row);
     } catch (e) {
       if (this.disposed) return;
-      if (lost || accessLost(e)) return this.remove(row);
-      if (dispatching && networkFailure(e)) {
+      if (lost || accessLost(e) || row.expires <= Date.now())
+        return this.remove(row);
+      if (interrupted) {
+        row.state = "failed";
+        return saveMeeting(row);
+      }
+      if (stage === "delivery" && networkFailure(e)) {
         this.later();
         return;
       }
@@ -330,7 +452,12 @@ export class DevicePublisher {
           {
             ...key,
             status: "failed",
-            reason: e instanceof NoSpeech ? "empty" : "processing",
+            reason:
+              e instanceof NoSpeech
+                ? "empty"
+                : stage === "model"
+                  ? "model"
+                  : "processing",
           },
           this.abort.signal,
         );
@@ -347,6 +474,7 @@ export class DevicePublisher {
       }
     } finally {
       clearInterval(ping);
+      clearTimeout(expiry);
       this.abort.signal.removeEventListener("abort", cancel);
       cancel();
     }

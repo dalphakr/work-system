@@ -1,6 +1,7 @@
 import type { SpeechEngine, SpeechTurn } from "./speech-engine.ts";
 import type { LiveTurn } from "./transcription-client.ts";
 import { nativeRecorder, type Track } from "./transcription-media.ts";
+import type { SourceTurn } from "./transcription-organizer.ts";
 import { type LocalMeeting, readClip } from "./transcription-vault.ts";
 
 export function meetingTracks(row: LocalMeeting): Track[] {
@@ -41,9 +42,8 @@ export function quietCut(pcm: Int16Array) {
 export async function recognizeMeeting(
   row: LocalMeeting,
   signal: AbortSignal,
-  organizing: () => Promise<void>,
   prepared?: SpeechEngine,
-) {
+): Promise<SourceTurn[]> {
   const engine = prepared ?? (await localEngine(row, signal));
   const cancel = () => engine.dispose();
   if (prepared) signal.addEventListener("abort", cancel, { once: true });
@@ -69,8 +69,19 @@ export async function recognizeMeeting(
       }
     }
     signal.throwIfAborted();
-    await organizing();
-    return await engine.organize(turns.sort((a, b) => a.startMs - b.startMs));
+    // The device reconciles echoes and segment boundaries. Only the original
+    // speech fields cross into composition, never heuristic topics or edits.
+    const raw = await engine.organize(
+      turns.sort((a, b) => a.startMs - b.startMs),
+    );
+    signal.throwIfAborted();
+    return raw.turns.map(({ speaker, startMs, endMs, text, uncertain }) => ({
+      speaker,
+      startMs,
+      endMs,
+      text,
+      ...(uncertain !== undefined && { uncertain }),
+    }));
   } finally {
     signal.removeEventListener("abort", cancel);
     engine.dispose();
@@ -80,7 +91,7 @@ export async function recognizeMeeting(
 function speakerName(id: string) {
   if (id === "me") return "You";
   if (id === "unknown") return "Unknown speaker";
-  return "Speaker " + (id.match(/\d+$/)?.[0] ?? id);
+  return `Speaker ${id.match(/\d+$/)?.[0] ?? id}`;
 }
 export const caption = (
   turn: SpeechTurn,
@@ -101,12 +112,21 @@ export class LiveSpeech {
   private closed = false;
   private running = false;
   private rows = new Map<Track, LiveTurn[]>();
+  private readonly row: LocalMeeting;
+  private readonly engine: SpeechEngine;
+  private readonly update: (rows: LiveTurn[]) => void;
+  private readonly interrupted: (reason: unknown) => void;
   constructor(
-    private row: LocalMeeting,
-    private engine: SpeechEngine,
-    private update: (rows: LiveTurn[]) => void,
-    private interrupted: (reason: unknown) => void,
-  ) {}
+    row: LocalMeeting,
+    engine: SpeechEngine,
+    update: (rows: LiveTurn[]) => void,
+    interrupted: (reason: unknown) => void,
+  ) {
+    this.row = row;
+    this.engine = engine;
+    this.update = update;
+    this.interrupted = interrupted;
+  }
   takeForFinal(): SpeechEngine | undefined {
     if (this.closed) return;
     this.closed = true;
@@ -146,7 +166,7 @@ export class LiveSpeech {
       const tail = result.map((turn, index) =>
         caption(
           turn,
-          track + "-" + turn.startMs + "-" + index,
+          `${track}-${turn.startMs}-${index}`,
           index === result.length - 1,
         ),
       );
