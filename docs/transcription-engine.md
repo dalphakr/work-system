@@ -1,6 +1,6 @@
-# On-device transcription
+# From speech to channel threads
 
-[prepareSpeech](../packages/protocol/src/speech-engine.ts) creates a speech engine for one recording. It runs on the recording device, including the Mac when another device controls a paired recording. A workspace server can serve immutable client assets and receive text and timing. It has no speech worker and needs no model service, inference credentials, microphone access or recording directory.
+The [speech engine](../packages/protocol/src/speech-engine.ts) runs on the recording device, including a Mac that accepts a paired recording. Audio and speaker features stay on that device. Live captions use the local recognizer. A selected Work System language model organizes the recognized text after recording stops. Its provider may run on another machine.
 
 ## Turn a conversation into a thread
 
@@ -11,17 +11,25 @@ In a workspace or project channel, open **Attach → Transcribe conversation**. 
 - On iPhone, iPad and Android, record locally or request **Meeting on my Mac** from another login of the same account. The Mac must confirm the microphone and meeting app before capture. A phone does not intercept another app’s call audio. During a paired session, the server relays a short, temporary window of live text and controls only between the paired sessions. Pause and Stop can be requested remotely. Resuming requires confirmation on the Mac.
 - For an existing recording, choose an audio file the device can decode, then **Transcribe and post**. The file remains on the device.
 
-**Stop and post** restores your draft and creates a processing thread. Progress appears in the channel while your device finishes recognition.
+**Stop and post** restores your draft and creates a processing thread. Progress appears on that post while recognition finishes and the model prepares replies. You can keep writing in the channel.
 
 Open the completed thread to see one reply for each topic. For example, a conversation about a release date and a customer notice has two direct replies. Open **Customer notice** to see what each speaker said, starting with the first exchange. If the conversation returns to the release date, that comment belongs under **Release date**.
 
 Use the usual reply box to start a follow-up on the conversation, a topic or an individual remark. A thin line separates the last generated reply from the first follow-up. The reply count on each post covers its direct replies. People can continue the discussion without changing the original transcript.
 
-In the post menu, choose **View original transcript** to see the words in recording order before grouping and light cleanup. Search the text and choose **Go to post** to jump to the corresponding reply, even when it belongs to a different topic. The recording itself is never attached. The recorder owns the generated posts and can correct the speaker for a single turn or across the conversation. Assigning a name does not grant permissions or let the recorder act as another member.
+In the post menu, choose **View original transcript** to see the words in recording order before the model grouped or corrected them. Search the text and choose **Go to post** to jump to the corresponding reply, even when it belongs to a different topic. The recording itself is never attached. The recorder owns the generated posts and can correct the speaker for a single turn or across the conversation. Assigning a name does not grant permissions or let the recorder act as another member.
+
+## Choose where to process text
+
+The workspace provides the default language model. A Mac with an enabled personal text model can use that connection instead. When requesting a recording from a phone or tablet, confirm the model on the Mac. For a private post, the workspace model can process the text only with permission for that recording. The phone can restrict who sees a paired thread. It cannot grant the Mac permission to send private text to the workspace model.
+
+The selected provider receives recognized words, temporary speaker numbers, uncertainty markers and short relevant excerpts. Words can include names and confidential details spoken aloud. The processing request has no tools, workspace search or access to other conversations. The Mac keeps personal credentials local. The server records usage for the selected model and stores the original text and resulting posts under the thread’s visibility rules.
+
+A dedicated GPU on the recorder or the Work System server is unnecessary. The portable speech path uses WebAssembly on the CPU. For text processing, use an existing hosted connection or an independent compatible endpoint. A local CPU provider can also serve a small quantized model. Choose a model that follows structured instructions in the languages being used. A small model may need another attempt, return a poor label or confuse a speaker. Check **Transcription** in model usage for measured token counts. Provider charges depend on the selected model and the number of input and output tokens it bills.
 
 ## Storage and recovery
 
-The recording device keeps an encrypted queue scoped to the signed-in user, workspace and server. A completed post or confirmed discard removes the queued recording. Unfinished recordings expire after 24 hours. While offline, locally available models can finish the speech pass. Publication waits for connectivity and fresh channel access. A receipt with the same ID prevents duplicated posts when a response is lost. Retry on the recording device.
+The recording device keeps an encrypted queue scoped to the signed-in user, workspace and server. A completed post or confirmed discard removes the queued recording. Unfinished recordings expire after 24 hours. While offline, locally available models can finish the speech pass. Publication waits for connectivity and fresh channel access. A receipt with the same ID prevents duplicated posts when a response is lost. Retry on the recording device. If the selected provider is unavailable, restore that connection and retry. A rules-only transcript cannot mark a thread as complete.
 
 An interrupted recording requires an explicit choice to post the captured part or discard it. A disconnected Mac pauses when the controller stops checking in. If the link expires, the recorder can keep a private copy with a new post ID or discard it. Never upload audio as a fallback when local recognition is unavailable.
 
@@ -62,12 +70,19 @@ For final WASM recognition, a speaker change or a pause can start a new language
 
 The organizer keeps speech in chronological order and joins short continuations. During a call, the device compares the microphone and meeting audio for possible duplicates. Either signal can arrive first. The comparison uses speech levels, relative timing and recognized words. For an unclear microphone segment with brief nearby speech, the local Whisper worker can also try a second pass that isolates the louder voice. The engine checks the second pass against the other track before using it. Temporary audio features stay in memory. A later repetition remains a separate turn.
 
-Topic assignment uses recurring phrases, word fragments, pauses, adjacent answers and references to earlier statements. A phrase repeated in one topic can bring a late correction back to it even after a short interruption. A paraphrase with no shared words can still go to the wrong topic. The recording title joins up to three distinct topic labels in their original order, keeping whole labels within 80 characters. Each label comes from reliable turns in its branch. The organizer favors repeated subjects, skips filler words and uses numbered headings when a topic has no reliable label. Without any supported label, the recording title is “Meeting transcript”. The posted body normalizes whitespace and can drop a clearly separated opening hesitation before a longer phrase. It preserves standalone responses, corrections and mid-sentence hesitations. The transcript keeps the original recognized text and time range.
+## Organizing replies
+
+The [organizer](../packages/protocol/src/transcription-organizer.ts) sends bounded groups of consecutive turns. Repeated terms, topic changes and likely recognition errors provide hints. The model returns headings, grouping decisions, targeted text corrections and speaker changes. It can resume an earlier topic and propose a different speaker based on the conversation. The client checks coverage, source spans and evidence, then applies the changes to the original turns. A proposed speaker cannot sign in, gain permissions or be linked to a member by the model. A person's explicit correction takes precedence.
+
+Live captions do not spend language-model tokens. Each batch covers up to 40 turns, with a separate byte limit for long turns. Instead of rewriting the whole conversation, the model supplies topic labels and changes. An invalid plan can trigger one retry for that batch. Each new batch receives selected evidence from earlier turns. The original transcript stays available in chronological order, including initial proposals that were later withdrawn. The model can still miss a correction or assign an answer to the wrong person. Check the original when an amount, deadline, condition or speaker attribution matters.
+
+Workspace processing checks access immediately before dispatch and verifies the final result against the active recording’s encrypted model responses. The server can replay the same batch without a second provider call during the same attempt. A personal call requires a recording-specific grant and an idempotent usage receipt. A lost delivery acknowledgment can reuse a completed result. Restarting a failed attempt can use more tokens.
 
 Run the focused tests from the repository root using the workspace Node version.
 
 ```sh
 node --test packages/protocol/test/speech-engine.test.mjs
+node --test packages/protocol/test/transcription-{client,organizer}.test.mjs
 pnpm --filter @work-system/mobile exec tsc --noEmit
 ```
 
