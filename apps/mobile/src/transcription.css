@@ -362,6 +362,9 @@
   box-shadow: var(--m-shadow-float);
   overflow-wrap: anywhere;
 }
+:root[data-platform="ios"][data-input="touch"] dialog.tx-model-consent:focus {
+  outline: none;
+}
 .tx-model-consent::backdrop {
   background: var(--m-scrim, rgb(0 0 0 / 32%));
 }
