@@ -305,6 +305,32 @@ test("a short low-evidence answer is never confidently attributed, even to the c
   }
 });
 
+test("word uncertainty keeps strong anonymous voice evidence but never links a personal account", () => {
+  const phrases = [
+    { startMs: 0, endMs: 3500, text: "Wait until Friday.", uncertain: true },
+  ];
+  const voice = { startMs: 80, endMs: 3400, speaker: "s2" };
+  const [stable] = align(phrases, [voice], 0, 4000, false);
+  assert.equal(stable.speaker, "s2");
+  assert.equal(stable.uncertain, true);
+  assert.equal(organize([stable]).title, "Meeting transcript");
+  for (const [local, spans] of [
+    [true, [{ ...voice, speaker: "me" }]],
+    [false, [{ ...voice, endMs: 1900 }]],
+    [
+      false,
+      [
+        { ...voice, endMs: 2900 },
+        { startMs: 2910, endMs: 3300, speaker: "unknown" },
+      ],
+    ],
+  ]) {
+    const [line] = align(phrases, spans, 0, 4000, local);
+    assert.equal(line.speaker, "unknown");
+    assert.equal(line.uncertain, true);
+  }
+});
+
 test("weak onsets, low overall likelihood and several weak tokens require review", () => {
   const segment = {
     t0: 0,

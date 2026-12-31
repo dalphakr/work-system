@@ -951,6 +951,46 @@ test("native transcription threads", async (t) => {
   );
 
   await t.test(
+    "unclear words do not split a clean anonymous speaker or merge overlapping voices",
+    async () => {
+      const recording = spec();
+      const { rootId } = recording;
+      await create(recording);
+      await complete(rootId, {
+        title: "Timing",
+        turns: [
+          { ...line("s1", 0, "Before Friday."), uncertain: true },
+          line("s2", 1700, "Is that a deadline?"),
+          line("s1", 3300, "It is tentative."),
+          { ...line("unknown", 3500, "What?"), uncertain: true },
+        ],
+      });
+      const original = await owner.read(rootId);
+      const [first, second, same, overlap] = original.turns;
+      assert.deepEqual(first.speaker, same.speaker);
+      assert.equal(first.speaker.name, "Speaker 1");
+      assert.equal(first.uncertain, true);
+      assert.equal(second.speaker.name, "Speaker 2");
+      assert.equal(overlap.speaker.name, "Unknown speaker");
+      assert.equal(
+        (await reader.get(rootId)).thread.transcription.speakerCount,
+        2,
+      );
+      const changed = await owner.run("transcription.identify", {
+        rootId,
+        turnId: first.id,
+        scope: "turn",
+        name: "Alex",
+        revision: original.revision,
+      });
+      assert.equal(changed.turns[0].speaker.name, "Alex");
+      assert.equal(changed.turns[0].uncertain, true);
+      assert.equal(changed.turns[2].speaker.name, "Speaker 1");
+      assert.notEqual(changed.turns[0].speaker.id, changed.turns[2].speaker.id);
+    },
+  );
+
+  await t.test(
     "a single correction can join an identified voice and undo restores the guest group",
     async () => {
       const recording = spec({ source: "call" });

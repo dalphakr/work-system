@@ -152,15 +152,26 @@ export function align(
       const startMs =
         offset + (primary ? Math.max(start, part.startMs) : part.startMs);
       const endMs = offset + (primary ? Math.min(end, part.endMs) : part.endMs);
+      // The words can be uncertain while one anonymous voice is clear.
+      // A short answer, a collision or a personal account needs stronger
+      // evidence. Never infer the recorder's identity from a weak phrase.
+      const clearVoice =
+        !local &&
+        primary &&
+        !secondary &&
+        primary[0] !== "unknown" &&
+        primary[1] >= 1500 &&
+        primary[1] >= (part.endMs - part.startMs) * 0.7;
       output.push({
         text,
         startMs,
         endMs,
-        speaker: uncertain
-          ? "unknown"
-          : local
-            ? "me"
-            : (primary?.[0] ?? "unknown"),
+        speaker:
+          uncertain && !clearVoice
+            ? "unknown"
+            : local
+              ? "me"
+              : (primary?.[0] ?? "unknown"),
         ...(uncertain ? { uncertain: true } : {}),
       });
     }

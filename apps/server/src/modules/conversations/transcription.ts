@@ -286,11 +286,12 @@ function prepareTurns(
     Pick<Turn, "speakerNumber" | "speakerId" | "speakerName" | "memberId">
   >();
   const ordered = [...result.turns].sort((a, b) => a.startMs - b.startMs);
-  const confirmed = new Set(
-    ordered
-      .filter((t) => !t.uncertain && t.speaker !== "unknown")
-      .map((t) => t.speaker),
-  );
+  // Recognition confidence and anonymous voice grouping are independent.
+  // Keep uncertain personal attribution and mixed voices isolated per turn.
+  const grouped = (turn: TranscriptionResult["turns"][number]) =>
+    turn.speaker !== "unknown" &&
+    (!turn.uncertain || /^s[1-9]\d{0,3}$/u.test(turn.speaker));
+  const confirmed = new Set(ordered.filter(grouped).map((t) => t.speaker));
   const personal =
     (post.source === "call" || post.source === "mac") && confirmed.has("me");
   // Keep the engine's s1, s2, … labels even if a later speaker is the
@@ -344,8 +345,9 @@ function prepareTurns(
       );
     // A collision carries no reliable identity. Keep it out of both the
     // personal mic account and bulk corrections for unrelated mixed voices.
-    const uncertain = !!item.uncertain || item.speaker === "unknown";
-    const key = uncertain ? `uncertain:${ordinal}` : item.speaker;
+    const isolated = !grouped(item);
+    const uncertain = !!item.uncertain || isolated;
+    const key = isolated ? `uncertain:${ordinal}` : item.speaker;
     let identity = speakers.get(key);
     if (!identity) {
       const speakerNumber = numbers.get(key) ?? 0;
@@ -353,7 +355,7 @@ function prepareTurns(
       identity = {
         speakerId: crypto.randomUUID(),
         speakerNumber,
-        speakerName: uncertain
+        speakerName: isolated
           ? unknownSpeaker
           : mine
             ? owner.name
@@ -492,7 +494,7 @@ async function correctedIdentity(
 ) {
   let id = turn.speakerId;
   let number = turn.speakerNumber;
-  if (scope === "turn" && !turn.uncertain) {
+  if (scope === "turn" && turn.speakerNumber > 0) {
     const [last] = await ctx.db
       .select({ previous: transcriptCorrections.previous })
       .from(transcriptCorrections)
@@ -547,7 +549,7 @@ async function correctedIdentity(
     name:
       member?.name ??
       guest ??
-      (turn.uncertain ? unknownSpeaker : `Speaker ${number}`),
+      (turn.speakerNumber === 0 ? unknownSpeaker : `Speaker ${number}`),
     ...(member && { memberId: member.id }),
   };
 }
