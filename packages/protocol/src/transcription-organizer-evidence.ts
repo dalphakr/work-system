@@ -533,8 +533,10 @@ function canonical(text: string) {
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .trim();
 }
+// Only presence matters. Matching the last Sino-Korean numeral before a unit
+// avoids rescanning a compound number from each syllable.
 export const protectedWord =
-  /\p{N}|\b(?:i|we|you|they|my|our|your|mine|his|her|not|no|never|unless|before|after|until|without|must|should|may|might|cannot|can|could|will|would|if|when|only|except|don't|isn't|won't|yes|maybe|approve|reject|cancel|defer|hold|today|tomorrow|yesterday|next|last|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|june|july|august|september|october|november|december|am|pm|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[a-z]+teen|[a-z]+ty|hundred|thousand|million|billion)\b|[월화수목금토일]요일|오늘|내일|어제|다음|이번|오전|오후|승인|취소|정정|절대|보류|아니|말아|마세요|않|못|없|금지|지만|기한|까지|하면|라면|경우|전에|이후|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|[일이삼사오육칠팔구십백천만억]+)\s*(?:개|일|시|분|원|명|건|주|달|월|년)/iu;
+  /\p{N}|\b(?:i|we|you|they|my|our|your|mine|his|her|not|no|never|unless|before|after|until|without|must|should|may|might|cannot|can|could|will|would|if|when|only|except|don't|isn't|won't|yes|maybe|approve|reject|cancel|defer|hold|today|tomorrow|yesterday|next|last|monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|june|july|august|september|october|november|december|am|pm|zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|[a-z]+teen|[a-z]+ty|hundred|thousand|million|billion)\b|[월화수목금토일]요일|오늘|내일|어제|다음|이번|오전|오후|승인|취소|정정|절대|보류|아니|말아|마세요|않|못|없|금지|지만|기한|까지|하면|라면|경우|전에|이후|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|[일이삼사오육칠팔구십백천만억])\s*(?:개|일|시|분|원|명|건|주|달|월|년)/iu;
 
 function changedSpan(a: string, b: string) {
   let start = 0,

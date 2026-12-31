@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { hints, improve } from "../src/transcription-organizer-evidence.ts";
+import {
+  hints,
+  improve,
+  protectedWord,
+} from "../src/transcription-organizer-evidence.ts";
 
 function sample(lines) {
   const turns = lines.map(([speaker, text, uncertain = false], i) => ({
@@ -139,6 +143,30 @@ test("a proposal cannot override names, corrections, conflicting usage or an unk
     conflict.apply(0, ["cash", "cache"]),
     "Please check the cash flow.",
   );
+});
+
+test("Korean quantities match inside words and allow whitespace before the unit", () => {
+  for (const text of [
+    "삼분",
+    "다섯 명",
+    "이십삼만 \t원",
+    "일일",
+    "십일",
+    "총삼건입니다",
+  ])
+    assert.ok(protectedWord.test(text), text);
+  for (const text of ["일", "삼십", "명", "삼십 초", "삼-분", "일지"])
+    assert.equal(protectedWord.test(text), false, text);
+});
+
+test("context can support a Korean correction but cannot replace a protected time", () => {
+  const s = sample([
+    ["s1", "회의 위치를 확인했어요."],
+    ["s2", "회의 일시를 알려 주세요.", true],
+    ["s2", "회의 일지를 알려 주세요.", true],
+  ]);
+  assert.equal(s.apply(1, ["일시", "위치"]), "회의 일시를 알려 주세요.");
+  assert.equal(s.apply(2, ["일지", "위치"]), "회의 위치를 알려 주세요.");
 });
 
 test("Korean spelling and prohibitions remain independent of English phrase edits", () => {
