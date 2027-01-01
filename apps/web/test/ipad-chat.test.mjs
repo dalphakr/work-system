@@ -3,11 +3,11 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { JSDOM } from "jsdom";
-import { createElement as h } from "react";
+import { act, createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createServer } from "vite";
 
-test("the tablet uses the desktop composer and server activity without device controls", async (t) => {
+async function tablet(t) {
   const server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     mode: "ipad",
@@ -17,15 +17,95 @@ test("the tablet uses the desktop composer and server activity without device co
     optimizeDeps: { noDiscovery: true },
     appType: "custom",
   });
+  t.after(() => server.close());
+  return server;
+}
+
+test("the opening New divider follows late issue growth until the reader scrolls or focuses", async (t) => {
+  const server = await tablet(t);
+  const { useTabletReadingAnchor } =
+    await server.ssrLoadModule("/src/ipad/chat.ts");
+  const dom = new JSDOM(`<main>
+    <div data-slot="thread-list"><div class="thread-posts">
+      <div data-slot="unread-boundary"><span>New</span></div><article></article>
+    </div></div>
+    <div data-ipad-composer><input></div>
+  </main><div id="mount"></div>`);
+  const { window } = dom;
+  const { document } = window;
+  const watched = new Map();
+  globalThis.window = window;
+  globalThis.document = document;
+  globalThis.Element = window.Element;
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  globalThis.ResizeObserver = class {
+    constructor(resize) {
+      this.resize = resize;
+    }
+    observe(target) {
+      watched.set(target, this.resize);
+    }
+    disconnect() {
+      watched.clear();
+    }
+  };
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.querySelector("#mount"));
+  t.after(async () => {
+    await act(() => root.unmount());
+    window.close();
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.Element;
+    delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+    delete globalThis.ResizeObserver;
+  });
+  const pane = document.querySelector("main");
+  const stack = pane.querySelector(".thread-posts");
+  const list = stack.parentElement;
+  const marker = stack.firstElementChild;
+  const input = pane.querySelector("input");
+  Object.defineProperty(list, "clientHeight", { value: 503 });
+  Object.defineProperty(marker, "offsetHeight", { value: 24 });
+  list.getBoundingClientRect = () => ({ top: 97, bottom: 600 });
+  let top = 126;
+  marker.getBoundingClientRect = () => ({ top, bottom: top + 24 });
+  const scrolls = [];
+  marker.scrollIntoView = (options) => scrolls.push(options);
+  function Opening() {
+    useTabletReadingAnchor({ current: pane }, undefined, { current: marker });
+    return null;
+  }
+  await act(() => root.render(h(Opening)));
+  watched.get(stack)();
+  assert.deepEqual(scrolls, []);
+  // The issue card grows from 0 to 50 px without resizing the scrollport.
+  top -= 50;
+  watched.get(stack)();
+  assert.deepEqual(scrolls, [{ block: "start" }]);
+  assert.ok(watched.has(list));
+  list.dispatchEvent(new window.Event("touchmove"));
+  assert.equal(watched.size, 0);
+  await act(() => root.render(h(Opening, { key: "arrival" })));
+  stack.append(document.createElement("article"));
+  watched.get(stack)();
+  assert.equal(watched.size, 0);
+  await act(() => root.render(h(Opening, { key: "focus" })));
+  assert.ok(watched.has(stack));
+  input.focus();
+  assert.equal(watched.size, 0);
+  assert.equal(document.activeElement, input);
+  assert.equal(scrolls.length, 1);
+});
+
+test("the tablet uses the desktop composer and server activity without device controls", async (t) => {
+  const server = await tablet(t);
   const client = new QueryClient({
     defaultOptions: {
       queries: { gcTime: Infinity, staleTime: Infinity, retry: false },
     },
   });
-  t.after(async () => {
-    client.clear();
-    await server.close();
-  });
+  t.after(() => client.clear());
   const { isIPad } = await server.ssrLoadModule("/src/ipad/platform.ts");
   assert.equal(isIPad(), true);
   const { ComposerContext } = await server.ssrLoadModule(

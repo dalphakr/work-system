@@ -1882,7 +1882,11 @@ function Pane(p: TimelineProps) {
     : selectedLocation?.kind === "thread" || selectedLocation?.kind === "issue"
       ? selectedLocation.id
       : undefined;
-  useTabletReadingAnchor(active, positioned ? readingRow : undefined);
+  useTabletReadingAnchor(
+    active,
+    positioned ? readingRow : undefined,
+    positioned && !detail && !p.restoredScroll ? firstUnread : undefined,
+  );
   const [newThreadsBelow, setNewThreadsBelow] = useState(false);
   // Counts the times a hidden feed got its layout, so the opening runs again.
   const [shownAfterHidden, setShownAfterHidden] = useState(0);
