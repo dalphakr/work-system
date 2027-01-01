@@ -41,35 +41,39 @@ Your team’s decisions show up in documents, code and data. That’s why you ca
 
 ### Threads and channels
 
-**Channel posts, document comments, issues and pull requests are all threads.** Each reply is also a thread, so your team can discuss several proposals separately under one question. No matter how deep the replies go, you can still see the original question and the conversation that led to each reply.
+**Channel posts, document comments, issues and pull requests are all threads.** Every reply is a thread of its own. Replies can nest as deeply as you need. Open any reply to see the original post and the conversation that led to it.
 
 ![Two proposals in the workshop plan. Replies to the indoor option compare a lab that seats 36 with a print room that seats 48.](docs/assets/readme/file-threads-en.png)
 
-*Move the class indoors or wait a day for the rain to clear? Both proposals are on the left. On the right, replies to the first proposal compare rooms for 46 people.*
+*Two people answer the same question on the left. The right pane shows the discussion under the first proposal.*
 
-Each [project file](https://work-system.dalpha.so/docs/files/comments/) has its own channel for comments. Teammates can discuss different passages at the same time, each in its own thread. Databases, schemas and tables have comment channels too.
+Reply privately to a public post to start a [**private thread**](https://work-system.dalpha.so/docs/threads/private/). Only you can see it. Until you make it public, it stays out of everyone else’s reply lists, reply counts and search results.
+
+Each project file has its own [comment channel](https://work-system.dalpha.so/docs/files/comments/). See all the comments on a document in one place and open each one as a separate discussion. Databases, schemas and tables have comment channels too.
 
 ### AI Models and Agents
 
-#### Local agents in team threads
+#### Local agents
 
-Choose **Write with AI** on a reply to start [Codex or Claude Code](https://work-system.dalpha.so/docs/agents/local/) on your Mac. The agent gets the channel summary, recent updates and the conversation around that reply. It can read and edit files in your project folder.
+Choose **Write with AI** on a post or reply to start a private AI thread with [Codex or Claude Code](https://work-system.dalpha.so/docs/agents/local/) on your Mac. The agent can use the channel summary, recent messages and the discussion around that post to work on files in your project folder.
 
-Open the [work log](https://work-system.dalpha.so/docs/agents/context/) to see the context, commands and files behind the answer. Here, the agent picks up the proposed amount from the discussion and checks it against the original brief.
+Open the [work log](https://work-system.dalpha.so/docs/agents/context/) to see which messages the agent received, which commands it ran and which files it edited.
 
 ![A teammate proposes a budget change on the left. On the right, the agent reads the brief and compares the two budgets in a private reply.](docs/assets/readme/private-agent-en.png)
 
 #### Side chats
 
-[Open a side chat](https://work-system.dalpha.so/docs/agents/run/) from an earlier question while the first task continues. The chats share a working folder, so a file edited in one is visible in the other.
+A [side chat](https://work-system.dalpha.so/docs/agents/run/) starts a separate private thread with the conversation so far. If you edit and resend an earlier question, the side chat picks up just before that question.
+
+The original task keeps running. Both threads use the same project folder, so file changes in one are visible in the other.
 
 ![Two private conversations compare the cost of offering eight free passes and six free passes.](docs/assets/readme/agent-alternatives-en.png)
 
-*“What if we invite only six?” is enough. The side chat already has the ticket price, printing cost and target from the original discussion.*
+#### Publishing an AI thread
 
-#### Sharing results
+You can [publish your request in the original channel](https://work-system.dalpha.so/docs/threads/private/) and make individual replies public later. Publishing all replies at once also includes side chats.
 
-Local agent conversations start out private. [Publish one post or include all replies](https://work-system.dalpha.so/docs/threads/private/). The work log is a separate choice, so you can share a calculation with your team while keeping commands, output and filenames private.
+Turn off **Include work logs** to keep commands, output and filenames in the work log private.
 
 <p align="center">
   <img src="docs/assets/readme/agent-sharing-en.png" width="556" alt="The sharing dialog includes the conversation and all four replies, with Include work logs turned off.">
@@ -77,11 +81,9 @@ Local agent conversations start out private. [Publish one post or include all re
 
 #### Cloud agents
 
-Once someone connects [@Dot](https://work-system.dalpha.so/docs/agents/cloud/), anyone in a public channel can mention it in a thread. Teammates can ask follow-up questions without setting up an agent of their own.
+Mention [@Dot](https://work-system.dalpha.so/docs/agents/cloud/) in a public thread to get an answer based on the conversation so far. Once your team connects Dot, anyone in the channel can ask follow-up questions without setting up an agent of their own.
 
 ![Two teammates share booking counts on the left. On the right, Dot finds two classes with enough seats and a teammate chooses a time.](docs/assets/readme/team-agent-en.png)
-
-*Two people post booking counts. Dot works out which classes can take the group, and a teammate picks a time in the same thread.*
 
 ### Meeting transcripts
 
@@ -89,7 +91,7 @@ Once someone connects [@Dot](https://work-system.dalpha.so/docs/agents/cloud/), 
 
 ![The meeting has three topics. On the right, a teammate replies to a request for eight seats with an update that the teacher is coming too.](docs/assets/readme/meeting-thread-en.png)
 
-*The meeting on the left covered three topics. On the right, a teammate replies to the request for eight seats. The teacher can come too, so they’ll need nine.*
+*The left pane lists topics from the meeting. On the right, a teammate replies to a specific remark after the meeting ends.*
 
 If the conversation returns to an earlier topic, those remarks appear together. **Original transcript** keeps the conversation in recording order. Search for a phrase and choose **Go to post** to open the remark and read the follow-up.
 
@@ -141,7 +143,7 @@ Edit [Markdown files](https://work-system.dalpha.so/docs/files/markdown/) in a *
 
 ### Structured Data
 
-Use the built-in PostgreSQL database or [connect your own](https://work-system.dalpha.so/docs/data/databases/). Start a conversation on a single row. [Entities](https://work-system.dalpha.so/docs/data/entities/) bring records from several tables together, so you can see a customer’s orders and the discussions about them in one place.
+Use the built-in PostgreSQL database or [connect your own](https://work-system.dalpha.so/docs/data/databases/). Start a conversation on a single row. [Entities](https://work-system.dalpha.so/docs/data/entities/) bring related rows from multiple tables and the discussions about them into one view.
 
 #### Database pull requests
 
@@ -153,13 +155,13 @@ You can [submit a data-only PR](https://work-system.dalpha.so/docs/data/changes/
 
 ![A reviewer’s comment below a change from active to paused, followed by two new rows.](docs/assets/readme/row-comments-en.png)
 
-#### SQL charts in Markdown
+#### SQL charts in documents and threads
 
 [Embed a query](https://work-system.dalpha.so/docs/data/queries/) in a document, thread or PR to display a table or chart. **The same SQL reads the original data in a regular thread and includes the proposed changes in a PR description.** Reviewers can see the impact before they approve the change.
 
 ![The daily budgets in the original table on the left and the proposed budgets in the PR on the right.](docs/assets/readme/compare-budgets-en.png)
 
-*Compare the original on the left with the proposal on the right. Meta gains $200 a day and YouTube loses $200. The daily total stays at $2,316.*
+*The same query shows the current values on the left and the proposed values on the right.*
 
 Each reader runs the query with their own permissions. Save a calculation as a [metric](https://work-system.dalpha.so/docs/data/metrics/) to use the same definition across reports.
 
@@ -175,9 +177,9 @@ Each reader runs the query with their own permissions. Save a calculation as a [
 
 [Browse all plugins →](https://github.com/dalphakr/work-system-plugin) · [Install or update a plugin →](https://work-system.dalpha.so/docs/plugins/manage/)
 
-#### Build a custom editor with an agent
+#### Custom file formats and editors
 
-[Build a plugin](https://work-system.dalpha.so/docs/plugins/build/) that treats a folder as a [single file](https://work-system.dalpha.so/docs/plugins/custom-files/). In the Campaigns example, teammates adjust budgets visually while an agent edits `campaign.json` and `brief.md` inside the folder. Git tracks both files separately.
+[Build an editor with an agent](https://work-system.dalpha.so/docs/plugins/build/) for a format your team uses. A plugin can open a [folder as a single file](https://work-system.dalpha.so/docs/plugins/custom-files/). Teammates can edit its contents in one view while agents work directly on the files inside. Git tracks each file separately.
 
 ![The Campaigns example displays the contents of a campaign folder as an editable budget with spending and revenue by channel.](docs/assets/readme/spring-sale-campaign-en.webp)
 
