@@ -22,7 +22,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-en-dark.png">
-  <img width="100%" src="docs/assets/workspace-en.png" alt="Work System in split view. A project channel on the left and an agent reviewing open issues and release notes on the right.">
+  <img width="100%" src="docs/assets/workspace-en.png" alt="A project channel shows daily ad budgets on the left. In a private thread on the right, an agent checks how a teammate’s proposal would change them.">
 </picture>
 
 ## Why Work System
@@ -103,7 +103,7 @@ Connect Work System to [Codex or Claude Code](https://work-system.dalpha.so/docs
 
 Choose **Write with AI** on a post or reply in a project channel to start a private AI thread. Work System gives the agent the discussion so far. You don’t have to explain the team’s decisions all over again.
 
-Open the [work log](https://work-system.dalpha.so/docs/agents/context/) to see which messages the agent received and which files it read or edited.
+Expand the [work log](https://work-system.dalpha.so/docs/agents/context/) in the agent’s reply to see which messages it received and which files it read or edited. Select a command or a tool call to inspect the result.
 
 ![A teammate proposes a budget change on the left. On the right, the agent reads the brief and compares the two budgets in a private reply.](docs/assets/readme/private-agent-en.png)
 
@@ -136,19 +136,21 @@ Mention [@Dot](https://work-system.dalpha.so/docs/agents/cloud/) in a public thr
 
 ### Meeting transcripts
 
-**Reply to the exact sentence someone said in a meeting.** Record a conversation in the room, capture an online meeting on your Mac or bring in an existing recording. When recording stops, a thread appears in the channel. The person who recorded the meeting chooses a model to organize the conversation by topic. Each topic gets a reply of its own. Open it to see what each speaker said.
+**Reply to a specific remark after the meeting ends.** Start a recording with **Transcribe** in the channel’s message box to see live captions. You can record in person, capture an online meeting on your Mac or import an existing recording.
 
-![The meeting has three topics. On the right, a teammate replies to a request for eight seats with an update that the teacher is coming too.](docs/assets/readme/meeting-thread-en.png)
+![The team’s workshop agenda and the Transcribe controls in the same channel.](docs/assets/readme/meeting-input-en.png)
 
-*The left pane lists topics from the meeting. On the right, a teammate replies to a specific remark after the meeting ends.*
+When you stop recording, a thread appears in the channel. If you selected **Private**, only you can read it. You can choose a model and select **Organize** whenever you’re ready. Each topic becomes a reply. Open it to see what everyone said about that topic, even if it came up several times during the meeting.
 
-If the conversation returns to an earlier topic, those remarks appear together. **Original transcript** keeps the conversation in recording order. Search for a phrase and choose **Go to post** to open the remark and read the follow-up.
+![On the left, a speaker suggests reserving eight seats for Saturday. On the right, a teammate replies to that remark and asks for a ninth seat for the teacher.](docs/assets/readme/meeting-thread-en.png)
+
+Select the waveform on the meeting post, a topic or a remark to read the **Original transcript** in recording order. Search for a phrase and choose **Go to post** to see the remark and any replies it received.
 
 <p align="center">
   <img src="docs/assets/readme/transcript-search-en.png" width="734" alt="Searching for 12:30 finds the reservation request at 00:31 with the speaker’s name and a link to the post.">
 </p>
 
-Speech recognition runs on the recording device. The audio stays there. The model you choose receives the text to organize it by topic. [How transcription works](docs/transcription-engine.md)
+Speech recognition runs on the recording device. The model receives the text only when you select **Organize**. By default, the audio stays on that device. You can delete it in Settings and keep the transcript and its threads. [How transcription works](docs/transcription-engine.md)
 
 ### Project Files
 
@@ -213,7 +215,9 @@ Use the built-in PostgreSQL database or [connect your own](https://work-system.d
 
 You can [submit a data-only PR](https://work-system.dalpha.so/docs/data/changes/) without a GitHub repository. Reviewers can compare rows and individual values, comment on a cell and check schema changes before approving the proposal.
 
-![A reviewer’s comment below a change from active to paused, followed by two new rows.](docs/assets/readme/row-comments-en.png)
+In **Comments & Activities**, a comment on a row appears alongside the old and new values. Select the table name to jump to the row in **Diff**, or choose **Open thread** to follow the discussion.
+
+![The reviewer’s comment and the change from active to paused appear on the left. The diff on the right shows the same comment under the edited row, followed by two new ads.](docs/assets/readme/row-comments-en.png)
 
 #### SQL charts in documents and threads
 
