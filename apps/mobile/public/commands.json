@@ -86,6 +86,8 @@
   "search.members",
   "search.channels",
   "projects.list",
+  "projects.directory",
+  "projects.join",
   "projects.get",
   "projects.github.teams",
   "projects.files.listTree",

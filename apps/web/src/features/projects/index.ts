@@ -43,7 +43,7 @@ export const feature = {
       kind: "projects",
       title: "Browse projects",
       icon: FolderGit2,
-      component: withGitHubConnection(Browse),
+      component: Browse,
     },
     {
       kind: "project",

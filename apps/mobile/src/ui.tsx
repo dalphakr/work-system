@@ -25,6 +25,7 @@ import { messageOf } from "./api";
 import { useFileNameFit } from "./file-card-name";
 import { type MenuEntry, useAppleBar } from "./ios";
 import { appleUI, native } from "./native";
+import { useLargeReaderText } from "./reader-text";
 import { useApp } from "./workspace";
 
 export function IconButton({
@@ -349,6 +350,74 @@ export function Filter({
     </div>
   );
 }
+export function BrowsePage({
+  kind,
+  context,
+  action,
+  filter,
+  onFilter,
+  archived,
+  onArchive,
+  children,
+}: {
+  kind: "channel" | "project";
+  context?: string;
+  action?: ReactNode;
+  filter: string;
+  onFilter: (value: string) => void;
+  archived: boolean;
+  onArchive: (value: boolean) => void;
+  children: ReactNode;
+}) {
+  const { api } = useApp();
+  // Native text scaling updates the root font size, including while browsing.
+  const large = useLargeReaderText(true, false, 22);
+  return (
+    <Page
+      header={
+        <>
+          <Header title={`Browse ${kind}s`} context={context} action={action} />
+          <div
+            className={
+              kind === "project"
+                ? "page-head tight project-filter"
+                : "page-head tight"
+            }
+          >
+            <Filter
+              value={filter}
+              placeholder={`Find a ${kind}`}
+              onChange={onFilter}
+            />
+            <fieldset className="f-seg wide browse-segments" aria-label="Show">
+              {["Active", "Archived"].map((s, i) => (
+                <button
+                  type="button"
+                  key={s}
+                  aria-pressed={archived === !!i}
+                  onClick={() => onArchive(!!i)}
+                >
+                  {api.platform === "android" && archived === !!i && (
+                    <CheckIcon size={18} aria-hidden />
+                  )}
+                  {s}
+                </button>
+              ))}
+            </fieldset>
+          </div>
+        </>
+      }
+    >
+      <section
+        aria-label={kind === "project" ? "Projects" : "Channels"}
+        data-text={large ? "large" : undefined}
+      >
+        {children}
+      </section>
+    </Page>
+  );
+}
+
 export function useDebounced(value: string, delay = 240) {
   const [text, setText] = useState(value);
   useEffect(() => {

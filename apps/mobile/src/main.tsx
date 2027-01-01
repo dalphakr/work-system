@@ -13,6 +13,7 @@ import {
   ScrollTextIcon,
   SearchIcon,
   SquarePenIcon,
+  TriangleAlertIcon,
 } from "lucide-react";
 import {
   Component,
@@ -36,6 +37,7 @@ import {
   WorkspaceMenu,
 } from "./account";
 import { Workspace } from "./api";
+import { BrowseProjects } from "./browse-projects";
 import {
   BrowseChannels,
   ChannelForm,
@@ -62,6 +64,7 @@ import { useLive } from "./live";
 import { MessageDeletions } from "./message-delete";
 import {
   appleUI,
+  appVersion,
   native,
   observe,
   type Platform,
@@ -74,7 +77,9 @@ import {
   type Route,
   rootNavigation,
   type Tab,
+  withoutProjectDirectory,
 } from "./navigation";
+import { canBrowseProjects } from "./project-directory";
 import { usePhonePush } from "./push";
 import { usePushActivation } from "./push-open";
 import { ThreadContext } from "./thread-context";
@@ -226,6 +231,8 @@ function Screen({ route }: { route: Route }) {
       return <ChannelPage id={route.id} view={route.kind} />;
     case "channels":
       return <BrowseChannels projectId={route.projectId} />;
+    case "projectDirectory":
+      return <BrowseProjects />;
     case "dm":
       return <Directs />;
     case "newDM":
@@ -284,7 +291,12 @@ function About() {
   const { go } = useApp(),
     copy = useCopy();
   const server = useRead(accountCommands.getInfo, {}, true, "identity");
-  const version = `Version 0.1.0${server.data ? ` · Server ${server.data.version}` : ""}`;
+  const version = [
+    appVersion && `Version ${appVersion}`,
+    server.data && `Server ${server.data.version}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <Page header={<Header title="About" />}>
       <div className="about-head">
@@ -408,6 +420,10 @@ function Phone({
       : rootNavigation(),
   );
   const [sheets, setSheets] = useState<SheetContent[]>([]);
+  const owner = canBrowseProjects(me.member);
+  useLayoutEffect(() => {
+    if (!owner) navigate(withoutProjectDirectory);
+  }, [owner]);
   const leaving = useRef(false);
   const entry = active(nav);
   // A return to a retained reader is a new visit. Late copy, playback and
@@ -424,6 +440,7 @@ function Phone({
   const [notice, setNotice] = useState<{
     message: string;
     action?: { label: string; run: () => void };
+    variant?: "warning";
     visit?: symbol;
   }>();
   useLayoutEffect(() => {
@@ -433,9 +450,13 @@ function Phone({
     );
   }, [visit]);
   const notify = useCallback<WorkspaceUI["toast"]>(
-    (message, action) => {
+    (message, action, variant) => {
       if (visit && visit !== currentVisit.current) return;
-      setNotice(message ? { message, action, visit } : undefined);
+      if (message) setNotice({ message, action, visit, variant });
+      else
+        setNotice((prior) =>
+          variant && prior?.variant !== variant ? prior : undefined,
+        );
     },
     [visit],
   );
@@ -462,9 +483,14 @@ function Phone({
   const hasTabs =
     !androidKeyboard &&
     (isRoot ||
-      ["channels", "feed", "issues", "folder", "database"].includes(
-        entry.route.kind,
-      ));
+      [
+        "channels",
+        "projectDirectory",
+        "feed",
+        "issues",
+        "folder",
+        "database",
+      ].includes(entry.route.kind));
   const back = useCallback(() => {
     if (leaving.current) return;
     const consent = document.querySelector<HTMLDialogElement>(
@@ -668,7 +694,19 @@ function Phone({
           </Boundary>
           {hasTabs && !appleUI && <TabBar />}
           {notice && (!notice.visit || notice.visit === visit) && (
-            <div className="f-toast in" role="status">
+            <div
+              className={
+                notice.variant === "warning"
+                  ? "f-toast in project-warning"
+                  : "f-toast in"
+              }
+              role="status"
+            >
+              {notice.variant === "warning" && (
+                <span className="warning-mark" aria-hidden>
+                  <TriangleAlertIcon size={16} />
+                </span>
+              )}
               <span>{notice.message}</span>
               {notice.action && (
                 <button

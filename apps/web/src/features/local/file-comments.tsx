@@ -28,7 +28,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { z } from "zod";
-import { CommandError, requestCommand, requestCommandOutput } from "../../api";
+import { CommandError, requestCommandOutput } from "../../api";
 import { copyText } from "../../clipboard";
 import type { ScreenProps } from "../../feature";
 import {
@@ -56,6 +56,7 @@ import {
   type PluginCommentOrigin,
   pluginCommentOrigin,
 } from "../plugins/comment-origin";
+import { joinActiveProject } from "../projects/join-project";
 import {
   canWriteProjectFiles,
   file as documentFile,
@@ -820,9 +821,7 @@ function Comments(
     if (busy) return;
     setBusy(true);
     try {
-      await requestCommand("projects.join", {
-        projectId: props.file.projectId,
-      });
+      await joinActiveProject(props, props.file.projectId);
       await Promise.all([
         q.refetch(),
         project.refetch(),

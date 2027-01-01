@@ -54,4 +54,14 @@
       @apply mt-0.5;
     }
   }
+
+  /* Keep the directory warning inside both viewport insets at large text sizes. */
+  [data-slot="toast-viewport"]:has([data-directory-join-warning]) {
+    max-width: min(var(--container-sm), calc(100% - 8 * var(--spacing)));
+  }
+
+  [data-slot="toast-content"]:has([data-directory-join-warning])
+    > [data-slot="toast-icon"] {
+    @apply flex h-5 items-center self-start text-badge-amber-foreground;
+  }
 }

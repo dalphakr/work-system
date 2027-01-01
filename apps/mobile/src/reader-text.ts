@@ -6,13 +6,18 @@ export function largeReaderText(
   fontSize: number,
   height: number,
   compact: boolean,
+  minimum = 24,
 ) {
-  return fontSize >= 24 && (!compact || height < 700);
+  return fontSize >= minimum && (!compact || height < 700);
 }
 
 // Follow the same 16px base as the grid, including a text-size change while
 // the reader stays open. Unrelated composers do not observe the viewport.
-export function useLargeReaderText(enabled = true, compact = false) {
+export function useLargeReaderText(
+  enabled = true,
+  compact = false,
+  minimum = 24,
+) {
   const [large, setLarge] = useState(false);
   useLayoutEffect(() => {
     if (!enabled) return;
@@ -23,6 +28,7 @@ export function useLargeReaderText(enabled = true, compact = false) {
           Number.parseFloat(getComputedStyle(root).fontSize),
           window.innerHeight,
           compact,
+          minimum,
         ),
       );
     update();
@@ -33,7 +39,7 @@ export function useLargeReaderText(enabled = true, compact = false) {
       observer.disconnect();
       window.removeEventListener("resize", update);
     };
-  }, [enabled, compact]);
+  }, [enabled, compact, minimum]);
   return enabled && large;
 }
 
