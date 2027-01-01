@@ -22,7 +22,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/workspace-ko-dark.png">
-  <img width="100%" src="docs/assets/workspace-ko.png" alt="Work System 분할 화면. 왼쪽에는 프로젝트 채널이, 오른쪽에는 Agent가 릴리스 노트와 이슈 현황을 검토한 답글이 열려 있습니다.">
+  <img width="100%" src="docs/assets/workspace-ko.png" alt="왼쪽 프로젝트 채널에는 광고 예산 차트가 보입니다. 오른쪽에서는 동료의 제안을 바탕으로 Agent가 예산 조정 전후를 비교합니다.">
 </picture>
 
 ## Work System을 만든 이유
@@ -103,7 +103,7 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 프로젝트 채널의 글이나 답글에서 **Write with AI**를 선택하면 비공개 AI 스레드가 열립니다. Work System이 앞선 논의를 Agent에게 전달하므로 팀과 합의한 내용을 다시 설명할 필요가 없습니다.
 
-[작업 기록](https://work-system.dalpha.so/ko/docs/agents/context/)을 펼치면 Agent가 어떤 대화를 전달받았고 어떤 파일을 읽거나 수정했는지 확인할 수 있습니다.
+Agent의 답변에서 [작업 기록](https://work-system.dalpha.so/ko/docs/agents/context/)을 펼치면 Agent가 어떤 대화를 전달받았고 어떤 파일을 읽거나 수정했는지 알 수 있습니다. 명령어나 도구 이름을 누르면 실행 결과도 볼 수 있습니다.
 
 ![왼쪽의 예산 조정 제안을 바탕으로 오른쪽 비공개 스레드에서 Agent가 기획서를 읽고 변경 전후를 비교합니다.](docs/assets/readme/private-agent-ko.png)
 
@@ -136,19 +136,21 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 ### 회의 전사
 
-**회의에서 나온 한마디에도 답글을 달 수 있습니다.** 대면 회의나 Mac에서 진행하는 온라인 회의를 녹음하거나, 기존 녹음 파일을 불러오세요. 녹음을 마치면 채널에 회의 스레드가 생깁니다. 녹음한 사람이 모델을 골라 대화를 정리하면 주제마다 답글이 하나씩 달립니다. 주제를 열면 누가 무슨 말을 했는지 볼 수 있습니다.
+**회의가 끝난 뒤에도 특정 발언에 바로 답글을 달 수 있습니다.** 채널 입력창에서 **Transcribe**로 녹음을 시작하면 발언이 실시간 자막으로 나타납니다. 대면 회의와 Mac에서 진행하는 온라인 회의를 녹음할 수 있고, 기존 녹음 파일도 불러올 수 있습니다.
 
-![왼쪽에 회의 주제 세 가지가 보입니다. 오른쪽에는 여덟 자리를 예약하자는 발언에 인솔 교사까지 아홉 자리를 부탁한다는 답글이 달렸습니다.](docs/assets/readme/meeting-thread-ko.png)
+![워크숍 안건을 논의한 채널에서 Transcribe를 선택하고 회의 녹음을 준비하는 모습](docs/assets/readme/meeting-input-ko.png)
 
-*왼쪽에서 주제를 선택하면 오른쪽에 회의 중에 오간 말과 회의가 끝난 뒤 달린 답글이 함께 보입니다.*
+녹음을 멈추면 채널에 스레드가 생깁니다. **Private**을 선택했다면 나만 볼 수 있습니다. 원할 때 이 스레드에서 모델을 골라 **Organize**를 누르면 주제마다 답글이 하나씩 달립니다. 회의 중에 같은 주제가 여러 번 나와도 해당 답글을 열면 관련 발언을 모아 볼 수 있습니다.
 
-회의 도중 다른 이야기를 하다가 앞서 다룬 주제로 돌아와도 관련 발언을 한곳에서 읽을 수 있습니다. **Original transcript**에서는 발언을 시간순으로 읽거나 원문을 검색할 수 있습니다. 검색한 발언에서 **Go to post**를 누르면 그 발언에 달린 답글까지 볼 수 있습니다.
+![왼쪽에서 토요일 수업 여덟 자리를 잡아 두자는 발언을 열었습니다. 오른쪽에는 인솔 교사까지 아홉 자리를 예약해 달라는 답글이 보입니다.](docs/assets/readme/meeting-thread-ko.png)
+
+회의에서 오간 말을 시간순으로 읽으려면 회의 글이나 주제, 개별 발언 아래의 파형 아이콘을 누르세요. **Original transcript**에서 기억나는 표현을 검색한 뒤 **Go to post**를 누르면 해당 발언과 그에 달린 답글이 열립니다.
 
 <p align="center">
   <img src="docs/assets/readme/transcript-search-ko.png" width="734" alt="전사 원문에서 ‘12시 반’을 검색해 발언 시간과 화자, 해당 글로 이동하는 버튼을 확인하는 화면">
 </p>
 
-녹음한 기기에서 음성을 텍스트로 변환합니다. 오디오는 기기에 남고, 대화를 정리할 때는 변환한 텍스트를 선택한 모델에 보냅니다. [전사 방법과 데이터 처리](docs/transcription-engine.md)
+음성은 녹음한 기기에서 텍스트로 변환됩니다. **Organize**를 누를 때만 선택한 모델에 텍스트를 보냅니다. 녹음 원본은 기본적으로 그 기기에만 보관합니다. 설정에서 녹음을 지워도 전사 원문과 스레드는 남습니다. [전사 방법과 데이터 처리](docs/transcription-engine.md)
 
 ### 프로젝트 파일
 
@@ -213,7 +215,9 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 GitHub 저장소 없이 [데이터만 PR로 올릴 수도 있습니다](https://work-system.dalpha.so/ko/docs/data/changes/). 검토자는 행과 셀의 변경 전후를 비교하고 특정 셀에 댓글을 달 수 있습니다. 승인하기 전에 테이블 구조가 어떻게 달라지는지도 확인할 수 있습니다.
 
-![광고 상태가 active에서 paused로 바뀐 행 바로 아래에 검토자의 댓글이 보입니다.](docs/assets/readme/row-comments-ko.png)
+**Comments & Activities**에서는 검토자가 남긴 의견과 해당 행의 변경 전후 값을 함께 볼 수 있습니다. 테이블 이름을 누르면 **Diff**에서 그 행이 보이고, **Open thread**를 누르면 해당 댓글에 이어진 논의가 열립니다.
+
+![왼쪽에는 검토자의 의견과 광고 상태가 active에서 paused로 바뀐 내역이, 오른쪽에는 같은 댓글이 달린 행과 새 광고 두 건이 보입니다.](docs/assets/readme/row-comments-ko.png)
 
 #### 문서와 스레드의 SQL 차트
 
