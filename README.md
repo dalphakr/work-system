@@ -41,15 +41,37 @@ Your team’s decisions show up in documents, code and data. That’s why you ca
 
 ### Threads and channels
 
-**Channel posts, document comments, issues and pull requests (PRs) are all threads.** Every reply is a thread of its own. Replies can nest as deeply as you need. Open any reply to see the original post and the conversation that led to it.
+**Channel posts, file comments, issues and pull requests (PRs) are all [threads](https://work-system.dalpha.so/docs/concepts/threads/).** You can pick up a discussion where it started and bring in an agent with the conversation so far.
 
-![Two proposals in the workshop plan. Replies to the indoor option compare a lab that seats 36 with a print room that seats 48.](docs/assets/readme/file-threads-en.png)
+#### Unlimited nested replies
 
-*Two people answer the same question on the left. The right pane shows the discussion under the first proposal.*
+**Every reply can have a discussion of its own.** When several people suggest different approaches, open each proposal to discuss it separately. Even when one proposal raises several more questions, you can still tell which question each reply addresses.
 
-Reply privately to a public post to start a [**private thread**](https://work-system.dalpha.so/docs/threads/private/). Only you can see it. Until you make it public, it stays out of everyone else’s reply lists, reply counts and search results.
+Open any reply and you’ll see the path from the original question to that reply. A teammate joining later can see how the decision took shape without reading through the other proposals.
 
-Each project file has its own [comment channel](https://work-system.dalpha.so/docs/files/comments/). See all the comments on a document in one place and open each one as a separate discussion. Databases, schemas and tables have comment channels too.
+![Two people answer the same question. The discussion under the first proposal compares the capacity of two rooms.](docs/assets/readme/file-threads-en.png)
+
+#### Private threads
+
+You can start a [private thread](https://work-system.dalpha.so/docs/threads/private/) right under a public post. Leave yourself a note or work with a local agent in private. When you return to the post, you can open your notes alongside the team’s discussion.
+
+Until you make them public, your private replies stay out of other people’s reply lists, reply counts and search results.
+
+![A team discussion on the left and a private checklist on the right. Only the author can see the checklist and the note below it.](docs/assets/readme/personal-replies-en.png)
+
+#### Comment channels for files and data
+
+**Every project file has its own [comment channel](https://work-system.dalpha.so/docs/files/comments/).** Read all the comments on a document in one place. Select a quote to jump to the passage, or select the highlighted text in the document to open its discussion. Comments are stored separately, so they leave the file untouched.
+
+![Three highlighted passages in a document on the left and the corresponding quotes and discussions in its comment channel on the right.](docs/assets/readme/document-comments-en.png)
+
+Databases, schemas and tables have comment channels too. You can open the [discussion for a single row](https://work-system.dalpha.so/docs/data/tables/). If the team agrees on a change, you can turn a public discussion into an issue in a project channel.
+
+#### Channel summaries for teammates and agents
+
+The AI model your team connects to the workspace summarizes channel discussions. Channel members can [read and edit the summary](https://work-system.dalpha.so/docs/agents/context/) to distinguish what the team has decided from what’s still open.
+
+When you ask an agent to work in a channel, Work System passes along the summary, recent updates and the current thread. The agent can use decisions from other threads without you having to explain them again.
 
 ### Projects and Git
 
@@ -87,11 +109,11 @@ Open the [work log](https://work-system.dalpha.so/docs/agents/context/) to see w
 
 #### Side chats
 
-A [side chat](https://work-system.dalpha.so/docs/agents/run/) starts a separate private thread with the conversation so far. If you edit and resend an earlier question, the side chat picks up just before that question.
+[Open a side chat](https://work-system.dalpha.so/docs/agents/run/) to **start another task while the agent keeps working on the first one**. The new private thread picks up the conversation so far. If you edit and resend an earlier question, it starts just before that question.
 
-The original task keeps running. Both threads use the same project folder, so file changes in one are visible in the other.
+The two tasks run independently in the same project folder. A file edited in one thread is visible in the other.
 
-![Two private conversations compare the cost of offering eight free passes and six free passes.](docs/assets/readme/agent-alternatives-en.png)
+![After checking the existing waitlist code, the user asks the agent to implement seat offers. While tests run on the left, a side chat drafts an email based on the same policy.](docs/assets/readme/agent-alternatives-en.png)
 
 #### Sharing an AI thread
 
