@@ -41,13 +41,13 @@ Your team’s decisions show up in documents, code and data. That’s why you ca
 
 ### Threads and channels
 
-**Channel posts, document comments, issues and pull requests are all threads.** Replies can nest as deeply as the discussion goes. Open any reply to see the path from the original post to that point, followed by the answers to that reply.
+**Channel posts, document comments, issues and pull requests are all threads.** Each reply is also a thread, so your team can discuss several proposals separately under one question. No matter how deep the replies go, you can still see the original question and the conversation that led to each reply.
+
+![Two proposals in the workshop plan. Replies to the indoor option compare a lab that seats 36 with a print room that seats 48.](docs/assets/readme/file-threads-en.png)
+
+*Move the class indoors or wait a day for the rain to clear? Both proposals are on the left. On the right, replies to the first proposal compare rooms for 46 people.*
 
 Each [project file](https://work-system.dalpha.so/docs/files/comments/) has its own channel for comments. Teammates can discuss different passages at the same time, each in its own thread. Databases, schemas and tables have comment channels too.
-
-![Three questions in the comments channel for Workshop plan.md. The thread on the right follows the first question through four levels of replies.](docs/assets/readme/file-threads-en.png)
-
-*The file has three open discussions on the left. On the right, the first question leads to a decision about the last seat in a workshop.*
 
 ### AI Models and Agents
 
