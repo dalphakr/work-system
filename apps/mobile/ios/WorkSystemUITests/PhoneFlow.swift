@@ -463,19 +463,25 @@ private final class Phone {
     // the first response from this visit before asking XCTest for a snapshot.
     private func waitForOrderRows() async throws {
         let request = try checkpointRequest("rows", timeout: 15)
-        let deadline = ContinuousClock.now + .seconds(85)
+        // The app starts its 90 s command timeout only after table.describe
+        // succeeds. Allow another 15 s for navigation, describe and the probe.
+        let deadline = ContinuousClock.now + .seconds(105)
+        var lastProbe = "no response"
         repeat {
             do {
                 let (_, response) = try await URLSession.shared.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode
                 if status == 204 { return }
                 if status != 202 { throw URLError(.badServerResponse) }
+                lastProbe = "peer reached, still waiting for table.rows"
             } catch let error as URLError where error.code == .timedOut || error.code == .networkConnectionLost {
                 // This probe reads the same observation. It never asks the app
                 // to reopen the table or repeat its query.
+                lastProbe = "peer transport error \(error.code.rawValue)"
             }
             try await Task.sleep(for: .seconds(1))
         } while ContinuousClock.now < deadline
+        print("Orders checkpoint timed out:", lastProbe)
         throw URLError(.timedOut)
     }
 
@@ -491,9 +497,13 @@ private final class Phone {
             capture("Orders opened without a fresh row response")
             throw error
         }
-        wait(readerTitle("orders"), "Orders table navigation title")
+        // A server response can precede WebKit's first grid layout. Resolve
+        // the exact controls before running the descendant title predicate.
         wait(app.navigationBars.buttons["mobile.action.0"].firstMatch, "Table discussion control")
-        return firstOrder()
+        let row = firstOrder()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8), "First order is not reachable")
+        wait(readerTitle("orders"), "Orders table navigation title")
+        return row
     }
 
     func firstOrder() -> XCUIElement {
@@ -603,12 +613,17 @@ final class PhoneFlow: XCTestCase {
         p.text("Are we ready for the review?")
         p.capture("14-direct")
         p.back()
-        let notice = p.activity()
+        _ = p.activity()
+        // The DM list also contains Anna's name. Target her notification after
+        // the tab change, and give UIKit a single hold inside the row's text.
+        let notice = p.wait(p.button("Anna Park sent you a message"), "Activity direct message")
         p.capture("15-activity")
-        notice.press(forDuration: 0.8)
-        _ = p.menuAction("Open thread")
+        XCTAssertTrue(notice.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        notice.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.65)).press(forDuration: 1.2)
+        let open = p.menuAction("Open thread")
         p.capture("16-activity-actions")
         p.app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.84)).tap()
+        XCTAssertTrue(open.waitForNonExistence(timeout: 8), "Activity menu did not close")
         p.wait(notice, "Activity row after menu dismissal")
     }
 
