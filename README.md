@@ -37,7 +37,7 @@ Your team’s decisions show up in documents, code and data. That’s why you ca
 
 ## Features
 
-[Threads](#threads-and-channels) · [Projects](#projects-and-git) · [AI agents](#ai-models-and-agents) · [Transcription](#meeting-transcripts) · [Files](#project-files) · [Data](#structured-data) · [Plugins](#custom-apps-and-plugins) · [Search](#search-and-tabs)
+[Threads](#threads-and-channels) · [Projects](#projects-and-git) · [AI agents](#ai-models-and-agents) · [Transcription](#meeting-transcripts) · [Files](#project-files) · [Plugins](#custom-apps-and-plugins) · [Data](#structured-data) · [Search](#search-and-tabs)
 
 ### Threads and channels
 
@@ -152,25 +152,54 @@ Speech recognition runs on the recording device. The audio stays there. The mode
 
 ### Project Files
 
-**Open and save the [files you already work on](https://work-system.dalpha.so/docs/files/browse/).** Your usual editor and Work System read the same working folder. You can review local edits from either editor or your agent with `git diff`.
+**Open and edit files directly in the repository you cloned from GitHub to your Mac.** [Project Files](https://work-system.dalpha.so/docs/files/browse/) shows the contents of your linked folder. When you save, Work System writes to the file in that folder, so you can pick up the same work in your usual editor.
 
-#### Markdown block editor
+You can link to a file in a thread. Any changes you haven’t pushed to GitHub stay on your Mac. You can compare your edits and the agent’s changes against the last commit, then choose which files to include in a PR for your team to review.
 
-Edit [Markdown files](https://work-system.dalpha.so/docs/files/markdown/) in a **Notion-style block editor**. Type `/` to insert a heading, checklist or table. Drag the six-dot handle to move a block. Save the document as plain `.md` and keep working in any text editor.
+![The sidebar shows the current issue and modified file. A Markdown document is open in the block editor beside a comparison with the last commit.](docs/assets/readme/working-copy-en.png)
+
+### Custom Apps and plugins
+
+**The editors and viewers in Project Files are plugins.** The [Markdown editor](https://work-system.dalpha.so/docs/files/markdown/) above comes with Work System. You can edit a document in Notion-style blocks and save it as a plain `.md` file.
+
+Work System also includes [Text Editor](plugins/text-editor) for code and text, a [PDF viewer](https://work-system.dalpha.so/docs/files/media/) and [Media](https://work-system.dalpha.so/docs/files/media/) for images, audio and video.
+
+<details>
+<summary>See the built-in editors and viewers</summary>
+
+**Markdown** · Block menu, checklist and table
 
 ![The block handle and slash menu below a formatted workshop schedule and checklist in Workshop plan.md.](docs/assets/readme/markdown-blocks-en.png)
 
-#### Code and text
-
-[Text Editor](plugins/text-editor) highlights syntax by file type and includes find and replace, optional line numbers and a minimap. Discuss a line of code beside the implementation. Comments stay out of the source file.
+**Text Editor** · A line of code and its discussion
 
 ![The booking function and the discussion about which button to show when a class fills up.](docs/assets/readme/code-review-en.png)
 
-#### PDF and media
-
-[PDF](https://work-system.dalpha.so/docs/files/media/) supports text search, thumbnails, zoom, rotation and continuous, single-page and two-page views. Open an image in [Media](https://work-system.dalpha.so/docs/files/media/) for a closer look, or play audio and video alongside your documents.
+**PDF and Media** · A document and an image side by side
 
 ![An event program in PDF and the matching guest pass in Media, open side by side.](docs/assets/readme/studio-viewing.png)
+
+</details>
+
+#### Add editors to your workspace
+
+[Find a plugin by file extension](https://work-system.dalpha.so/docs/plugins/manage/) and install it once for the workspace. Everyone on the team can access it in **Custom Apps**. You can edit Word documents, Excel workbooks, PowerPoint slides and vector graphics in the same project tabs.
+
+| [Docs](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/wordcraft) · Word documents | [Sheet](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/gridcraft) · Excel workbooks |
+| --- | --- |
+| [![Editing a passage in a Word handbook with formatting and review tools in Docs.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/wordcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/wordcraft/docs/editor.png) | [![Sheet shows selected remaining balances and the formula that subtracts spending from the budget.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/gridcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/gridcraft/docs/editor.png) |
+| **[Slides](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/deckcraft) · PowerPoint presentations** | **[Vector](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/vectorcraft) · Vector artwork** |
+| [![Slides shows a selected shape on the first slide and its size, position and fill controls.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/deckcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/deckcraft/docs/editor.png) | [![Vector shows an editable badge number and its text controls in an Illustrator file.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/vectorcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/vectorcraft/docs/editor.png) |
+
+[Browse all plugins →](https://github.com/dalphakr/work-system-plugin) · [Install or update a plugin →](https://work-system.dalpha.so/docs/plugins/manage/)
+
+#### Custom file formats and editors
+
+[Build an editor with an agent](https://work-system.dalpha.so/docs/plugins/build/) for a format your team uses. A plugin can open a [folder as a single file](https://work-system.dalpha.so/docs/plugins/custom-files/). Teammates can edit its contents in one view while agents work directly on the files inside. Git tracks each file separately.
+
+![The Campaigns example displays the contents of a campaign folder as an editable budget with spending and revenue by channel.](docs/assets/readme/spring-sale-campaign-en.webp)
+
+[Explore Campaigns](https://work-system.dalpha.so/#/s/campaign) · [Contribute a plugin](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
 
 ### Structured Data
 
@@ -195,26 +224,6 @@ You can [submit a data-only PR](https://work-system.dalpha.so/docs/data/changes/
 *The same query shows the current values on the left and the proposed values on the right.*
 
 Each reader runs the query with their own permissions. Save a calculation as a [metric](https://work-system.dalpha.so/docs/data/metrics/) to use the same definition across reports.
-
-### Custom Apps and plugins
-
-[Find and install an editor by file extension](https://work-system.dalpha.so/docs/plugins/manage/). Track changes in a Word document, adjust an Excel formula or edit shapes in a slide deck or vector drawing, all in project tabs. Select a screenshot to see the full editor.
-
-| [Docs](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/wordcraft) · Word documents | [Sheet](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/gridcraft) · Excel workbooks |
-| --- | --- |
-| [![Editing a passage in a Word handbook with formatting and review tools in Docs.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/wordcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/wordcraft/docs/editor.png) | [![Sheet shows selected remaining balances and the formula that subtracts spending from the budget.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/gridcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/gridcraft/docs/editor.png) |
-| **[Slides](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/deckcraft) · PowerPoint presentations** | **[Vector](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/vectorcraft) · Vector artwork** |
-| [![Slides shows a selected shape on the first slide and its size, position and fill controls.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/deckcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/deckcraft/docs/editor.png) | [![Vector shows an editable badge number and its text controls in an Illustrator file.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/vectorcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/vectorcraft/docs/editor.png) |
-
-[Browse all plugins →](https://github.com/dalphakr/work-system-plugin) · [Install or update a plugin →](https://work-system.dalpha.so/docs/plugins/manage/)
-
-#### Custom file formats and editors
-
-[Build an editor with an agent](https://work-system.dalpha.so/docs/plugins/build/) for a format your team uses. A plugin can open a [folder as a single file](https://work-system.dalpha.so/docs/plugins/custom-files/). Teammates can edit its contents in one view while agents work directly on the files inside. Git tracks each file separately.
-
-![The Campaigns example displays the contents of a campaign folder as an editable budget with spending and revenue by channel.](docs/assets/readme/spring-sale-campaign-en.webp)
-
-[Explore Campaigns](https://work-system.dalpha.so/#/s/campaign) · [Contribute a plugin](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
 
 ### Search and tabs
 

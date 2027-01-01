@@ -37,7 +37,7 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 ## 주요 기능
 
-[스레드](#스레드와-채널) · [프로젝트](#프로젝트와-git) · [AI](#ai-모델과-agent) · [회의 전사](#회의-전사) · [파일](#프로젝트-파일) · [데이터](#structured-data) · [플러그인](#custom-apps와-플러그인) · [검색](#검색과-탭)
+[스레드](#스레드와-채널) · [프로젝트](#프로젝트와-git) · [AI](#ai-모델과-agent) · [회의 전사](#회의-전사) · [파일](#프로젝트-파일) · [플러그인](#custom-apps와-플러그인) · [데이터](#structured-data) · [검색](#검색과-탭)
 
 ### 스레드와 채널
 
@@ -152,25 +152,54 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 ### 프로젝트 파일
 
-**Work System과 평소 쓰던 편집기는 [같은 폴더의 파일](https://work-system.dalpha.so/ko/docs/files/browse/)을 열고 저장합니다.** 내가 직접 수정한 부분과 Agent가 고친 부분을 모두 `git diff`로 확인할 수 있습니다.
+**GitHub에서 내 Mac에 내려받은 파일을 Work System에서 바로 열고 수정할 수 있습니다.** [프로젝트 파일](https://work-system.dalpha.so/ko/docs/files/browse/)에는 연결한 작업 폴더의 내용이 그대로 보입니다. 저장하면 그 폴더의 파일이 바뀌므로 평소 쓰던 편집기로도 작업을 이어갈 수 있습니다.
 
-#### Markdown 블록 편집기
+스레드에서 파일 링크를 공유해도 아직 GitHub에 올리지 않은 수정 사항은 내 Mac에 남습니다. 내가 직접 고친 부분과 Agent가 수정한 부분을 마지막 커밋과 비교한 뒤, 팀과 함께 검토할 파일을 골라 PR을 올릴 수 있습니다.
 
-[Markdown](https://work-system.dalpha.so/ko/docs/files/markdown/) 파일을 **Notion처럼 블록 단위로 편집**합니다. `/`를 입력해 제목이나 체크리스트, 표를 넣고 왼쪽의 점 여섯 개를 끌어 순서를 바꿉니다. 저장한 `.md` 파일은 다른 텍스트 편집기에서도 그대로 열어 수정할 수 있습니다.
+![사이드바에 현재 이슈와 수정한 파일이 보입니다. 같은 Markdown 문서를 왼쪽에서는 블록으로 편집하고 오른쪽에서는 마지막 커밋과 비교합니다.](docs/assets/readme/working-copy-ko.png)
+
+### Custom Apps와 플러그인
+
+**프로젝트 파일에서 열리는 편집기와 뷰어는 플러그인입니다.** 위 화면에서 쓰는 기본 [Markdown 편집기](https://work-system.dalpha.so/ko/docs/files/markdown/)로 문서를 Notion처럼 블록 단위로 편집할 수 있습니다. 저장하면 같은 `.md` 파일에 변경 사항이 반영됩니다.
+
+코드와 텍스트를 편집하는 [Text Editor](plugins/text-editor), [PDF 뷰어](https://work-system.dalpha.so/ko/docs/files/media/), 이미지와 오디오, 동영상을 여는 [Media](https://work-system.dalpha.so/ko/docs/files/media/)도 기본으로 제공합니다.
+
+<details>
+<summary>기본 편집기와 뷰어 화면 보기</summary>
+
+**Markdown** · 블록 메뉴와 체크리스트, 표
 
 ![워크숍 계획서에서 체크리스트와 시간표를 편집하다가 블록 손잡이 옆에서 슬래시 메뉴를 연 모습](docs/assets/readme/markdown-blocks-ko.png)
 
-#### 코드와 텍스트
-
-[Text Editor](plugins/text-editor)는 파일 형식에 맞춰 구문을 강조하고, 찾기와 바꾸기를 지원합니다. 줄 번호와 미니맵은 켜거나 끌 수 있습니다. 코드 한 줄을 선택해 질문을 남기면, 팀원은 구현과 논의를 나란히 볼 수 있습니다. 댓글은 소스 파일에 기록되지 않습니다.
+**Text Editor** · 코드 한 줄과 그 줄에 달린 댓글
 
 ![왼쪽에는 잔여 좌석에 따라 버튼 문구를 정하는 TypeScript 코드가, 오른쪽에는 마감 시 표시할 문구를 논의한 답글이 보입니다.](docs/assets/readme/code-review-ko.png)
 
-#### PDF와 미디어
-
-[PDF](https://work-system.dalpha.so/ko/docs/files/media/)에서 본문을 검색하거나 썸네일로 원하는 페이지를 찾아 확대·축소하고 회전할 수 있습니다. 연속 스크롤과 한 페이지, 두 페이지 보기를 지원합니다. [Media](https://work-system.dalpha.so/ko/docs/files/media/)로는 문서 옆에 이미지를 크게 열거나 오디오와 동영상을 재생할 수 있습니다.
+**PDF와 Media** · 문서와 이미지를 나란히 연 화면
 
 ![같은 프로젝트에서 행사 안내 PDF와 입장권 이미지를 나란히 연 모습](docs/assets/readme/studio-viewing.png)
+
+</details>
+
+#### 워크스페이스에 편집기 추가
+
+[파일 확장자로 플러그인을 찾아](https://work-system.dalpha.so/ko/docs/plugins/manage/) 워크스페이스에 한 번 설치하면 팀원 모두가 **Custom Apps**에서 사용할 수 있습니다. Word 문서, Excel 통합 문서, PowerPoint 슬라이드, 벡터 그래픽도 같은 프로젝트 탭에서 편집할 수 있습니다.
+
+| [Docs](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/wordcraft) · Word 문서 | [Sheet](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/gridcraft) · Excel 통합 문서 |
+| --- | --- |
+| [![Docs에서 Word 안내서의 한 구절을 선택해 글꼴과 서식을 편집하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/wordcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/wordcraft/docs/editor.png) | [![Sheet에서 예산에서 지출을 뺀 수식과 남은 금액을 함께 확인하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/gridcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/gridcraft/docs/editor.png) |
+| **[Slides](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/deckcraft) · PowerPoint 프레젠테이션** | **[Vector](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/vectorcraft) · 벡터 그래픽** |
+| [![Slides에서 표지의 도형을 선택해 크기와 위치, 색상을 조정하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/deckcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/deckcraft/docs/editor.png) | [![Vector에서 Illustrator 파일의 배지 번호를 선택해 글자를 편집하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/vectorcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/vectorcraft/docs/editor.png) |
+
+[전체 플러그인 보기 →](https://github.com/dalphakr/work-system-plugin) · [플러그인 설치와 업데이트 →](https://work-system.dalpha.so/ko/docs/plugins/manage/)
+
+#### 커스텀 파일과 전용 편집기
+
+팀에서 쓰는 파일 형식에 맞춰 [Agent와 함께 전용 편집기를 만들 수 있습니다](https://work-system.dalpha.so/ko/docs/plugins/build/). [폴더를 파일 하나처럼 여는 플러그인](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)을 쓰면 팀원은 여러 파일을 한 화면에서 편집하고 Agent는 폴더 안의 파일을 직접 수정합니다. Git에는 각 파일의 변경 이력이 따로 남습니다.
+
+![캠페인 폴더 하나를 예산 편집기로 열어 채널별 지출과 광고비 대비 매출을 확인합니다.](docs/assets/readme/spring-sale-campaign-ko.webp)
+
+[Campaigns 예시 열기](https://work-system.dalpha.so/ko/#/s/campaign) · [플러그인 기여하기](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
 
 ### Structured Data
 
@@ -195,26 +224,6 @@ GitHub 저장소 없이 [데이터만 PR로 올릴 수도 있습니다](https://
 *왼쪽은 원본을 기준으로 계산한 값이고, 오른쪽은 PR을 반영했을 때의 값입니다.*
 
 자주 쓰는 계산식은 [Metric](https://work-system.dalpha.so/ko/docs/data/metrics/)으로 정의해 여러 보고서에서 같은 기준으로 쓸 수 있습니다. 쿼리 결과는 각자의 데이터베이스 권한에 따라 달라집니다.
-
-### Custom Apps와 플러그인
-
-[파일 확장자로 편집기를 찾아 설치](https://work-system.dalpha.so/ko/docs/plugins/manage/)하세요. 프로젝트 탭 안에서 Word 문서의 변경 사항을 추적하고, Excel 수식을 고치고, 슬라이드와 벡터 도형을 편집할 수 있습니다. 이미지를 누르면 각 편집기가 크게 보입니다.
-
-| [Docs](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/wordcraft) · Word 문서 | [Sheet](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/gridcraft) · Excel 통합 문서 |
-| --- | --- |
-| [![Docs에서 Word 안내서의 한 구절을 선택해 글꼴과 서식을 편집하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/wordcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/wordcraft/docs/editor.png) | [![Sheet에서 예산에서 지출을 뺀 수식과 남은 금액을 함께 확인하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/gridcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/gridcraft/docs/editor.png) |
-| **[Slides](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/deckcraft) · PowerPoint 프레젠테이션** | **[Vector](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/vectorcraft) · 벡터 그래픽** |
-| [![Slides에서 표지의 도형을 선택해 크기와 위치, 색상을 조정하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/deckcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/deckcraft/docs/editor.png) | [![Vector에서 Illustrator 파일의 배지 번호를 선택해 글자를 편집하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/vectorcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/vectorcraft/docs/editor.png) |
-
-[전체 플러그인 보기 →](https://github.com/dalphakr/work-system-plugin) · [플러그인 설치와 업데이트 →](https://work-system.dalpha.so/ko/docs/plugins/manage/)
-
-#### 커스텀 파일과 전용 편집기
-
-팀에서 쓰는 파일 형식에 맞춰 [Agent와 함께 전용 편집기를 만들 수 있습니다](https://work-system.dalpha.so/ko/docs/plugins/build/). [폴더를 파일 하나처럼 여는 플러그인](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)을 쓰면 팀원은 여러 파일을 한 화면에서 편집하고 Agent는 폴더 안의 파일을 직접 수정합니다. Git에는 각 파일의 변경 이력이 따로 남습니다.
-
-![캠페인 폴더 하나를 예산 편집기로 열어 채널별 지출과 광고비 대비 매출을 확인합니다.](docs/assets/readme/spring-sale-campaign-ko.webp)
-
-[Campaigns 예시 열기](https://work-system.dalpha.so/ko/#/s/campaign) · [플러그인 기여하기](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
 
 ### 검색과 탭
 
