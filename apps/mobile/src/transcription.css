@@ -628,7 +628,7 @@
   height: auto;
 }
 
-/* The preview reserves space for two names plus four or five lines of speech. */
+/* The preview grows up to two names and four or five lines of speech. */
 .m-compose[hidden] {
   display: none;
 }
@@ -644,9 +644,16 @@
 .tx-preview {
   display: block;
   position: relative;
+  overflow: visible;
   text-align: left;
   padding-right: 8px;
   width: 100%;
+}
+.tx-preview:not(:has(.tx-speech))::before {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--m-hit);
 }
 .tx-preview svg {
   position: absolute;
@@ -656,15 +663,16 @@
 }
 .tx-recent {
   --lines: 4;
+  --turn-gap: 6px;
   display: block;
   position: relative;
-  height: calc(1.375rem * (var(--lines) + 2) + 6px);
+  max-height: calc(1.375rem * (var(--lines) + 2) + var(--turn-gap));
   overflow: hidden;
   font: var(--t-row);
   word-break: keep-all;
   overflow-wrap: anywhere;
 }
-@media (max-width: 379px) {
+@media (width < 380px) {
   .tx-recent {
     --lines: 5;
   }
@@ -672,7 +680,7 @@
 .tx-probe {
   position: absolute;
   visibility: hidden;
-  inset: 0 0 auto;
+  inset: auto 0 0;
 }
 .tx-speech,
 .tx-speech b {
@@ -686,7 +694,7 @@
   font-weight: 600;
 }
 .tx-speech + .tx-speech {
-  margin-top: 6px;
+  margin-top: var(--turn-gap);
 }
 .tx-tentative {
   color: var(--m-ink-2);
@@ -708,7 +716,22 @@
 }
 .tx-live .tx-live-buttons {
   gap: 6px;
+}
+.tx-live-status,
+.tx-live-actions {
+  display: flex;
+  align-items: center;
+}
+.tx-live-status {
+  min-width: 0;
   flex-wrap: wrap;
+  gap: 2px 4px;
+}
+.tx-live-actions {
+  flex: none;
+  align-self: flex-end;
+  margin-left: auto;
+  gap: 6px;
 }
 .tx-live .tx-finish {
   margin-left: 2px;
@@ -740,9 +763,6 @@
 .tx-round[data-resume] {
   background: var(--m-raised);
   box-shadow: var(--m-shadow);
-}
-.tx-live .tx-round:first-of-type {
-  margin-left: auto;
 }
 .tx-live .tx-error {
   display: block;

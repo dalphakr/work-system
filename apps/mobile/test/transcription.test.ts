@@ -18,6 +18,7 @@ import {
   canTranscribe,
   duration,
   exchange,
+  fitExchange,
   fitSpeech,
   followupBoundary,
   inputLevel,
@@ -88,6 +89,37 @@ test("the preview retains only the last exchange, replacing tentative words with
     exchange([old, prior, initial, final, line("d", 2, " ", 4500)]),
     [prior, final],
   );
+});
+
+test("compact speech fits the latest words within the phone ceiling and gives back unused lines", () => {
+  const previous = `${"a".repeat(60)}ASK`;
+  const latest = `${"b".repeat(60)}HOLD`;
+  const measure = (text: string) => Math.ceil(text.length / 8) * 22;
+  const normal = { maxHeight: 138, lineHeight: 22, gap: 6 };
+  const narrow = { ...normal, maxHeight: 160 };
+  const tail = (text: string, rows: number) => `…${text.slice(1 - rows * 8)}`;
+
+  assert.deepEqual(exchange([]), []);
+  assert.deepEqual(fitExchange("Hi", undefined, normal, measure), ["Hi"]);
+  assert.deepEqual(fitExchange(latest, undefined, normal, measure), [
+    tail(latest, 5),
+  ]);
+  assert.deepEqual(fitExchange(latest, previous, normal, measure), [
+    tail(previous, 1),
+    tail(latest, 3),
+  ]);
+  assert.deepEqual(fitExchange(latest, previous, narrow, measure), [
+    tail(previous, 1),
+    tail(latest, 4),
+  ]);
+  assert.deepEqual(fitExchange("Hold.", previous, narrow, measure), [
+    tail(previous, 4),
+    "Hold.",
+  ]);
+  assert.deepEqual(fitExchange("Hold.", "Send?", normal, measure), [
+    "Send?",
+    "Hold.",
+  ]);
 });
 
 test("the phone preserves the correction, leading ellipsis and unbroken character boundaries with bounded reflows", () => {

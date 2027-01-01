@@ -1479,6 +1479,7 @@ test("Live captions keep recent speech separate from the draft and expose interr
   assert.doesNotMatch(document.body.textContent, /Should we start/);
   assert.match(document.body.textContent, /Do we have a draft/);
   assert.match(document.body.textContent, /still tentative/);
+  assert.equal(document.querySelector("label").textContent, "Private");
   assert.equal(
     document.querySelector('[role="alert"]').textContent,
     "Input interrupted.",
@@ -1489,6 +1490,79 @@ test("Live captions keep recent speech separate from the draft and expose interr
   assert.match(document.body.textContent, /Should we start/);
   await user.click(button("Stop", document));
   assert.deepEqual(actions, ["resume", "write", "expand", "stop"]);
+});
+
+test("Compact captions refit both speakers after growth, resize and corrections", async (t) => {
+  const { h, show, loader } = await setup(t);
+  const { LiveCapture } = await loader.ssrLoadModule(
+    "@work-system/ui/patterns/transcription/live",
+  );
+  // jsdom has no line layout. Give the exchange three lines of ten characters
+  // each, with one line reserved for the older speaker when both are present.
+  const style = document.createElement("style");
+  style.textContent = `
+    [data-words] { width: 100px; line-height: 20px; max-height: 40px }
+    .ws-live-turn:only-child [data-words] { max-height: 60px }
+  `;
+  document.head.append(style);
+  let resize;
+  globalThis.ResizeObserver = class extends ResizeObserver {
+    constructor(callback) {
+      super();
+      this.callback = callback;
+    }
+    observe(node) {
+      if (node.matches(".ws-live-exchange")) resize = this.callback;
+    }
+  };
+  t.mock.getter(Element.prototype, "clientWidth", function () {
+    return Number.parseFloat(this.style.width) || 100;
+  });
+  let probes = 0;
+  t.mock.getter(HTMLElement.prototype, "offsetHeight", function () {
+    if (!this.parentElement?.hasAttribute("data-words")) return 0;
+    probes++;
+    const columns = this.parentElement.clientWidth / 10;
+    return Math.ceil(this.textContent.length / columns) * 20;
+  });
+  const render = (...turns) =>
+    show(
+      h(LiveCapture, {
+        state: { turns, elapsedMs: 5000, isPrivate: false },
+        size: "standard",
+        paused: false,
+      }),
+    );
+  const words = () => [...document.querySelectorAll("[data-words]")];
+  const first = { ...original[0], text: "A".repeat(30) };
+  const last = { ...original[1], text: `${"B".repeat(27)}END`, interim: true };
+  const tail = `… ${last.text.slice(-18)}`;
+  render();
+  assert.match(document.body.textContent, /Listening…/);
+  render({ ...first, text: "Yes" });
+  assert.equal(words()[0].textContent, "Yes");
+  render(first, last);
+  assert.equal(words()[0].textContent, `… ${first.text.slice(-8)}`);
+  assert.equal(words()[1].textContent, tail);
+  assert.ok(document.querySelector(".ws-interim").textContent.endsWith("END"));
+  const measured = probes;
+  resize();
+  assert.equal(probes, measured);
+  for (const row of words()) row.style.width = "200px";
+  resize();
+  await until(() => words()[1].textContent === last.text);
+  assert.equal(words()[0].textContent, `… ${first.text.slice(-18)}`);
+  for (const row of words()) row.style.removeProperty("width");
+  resize();
+  await until(() => words()[1].textContent === tail);
+  render(first, { ...last, text: "Corrected ending" });
+  assert.equal(words()[1].textContent, "Corrected ending");
+  render(first);
+  assert.equal(words()[0].textContent, first.text);
+  assert.equal(words()[0].style.maxHeight, "");
+  render();
+  assert.equal(words().length, 0);
+  assert.match(document.body.textContent, /Listening…/);
 });
 
 test("Speaker attribution does not grant authorship or impersonate a matching member", async (t) => {

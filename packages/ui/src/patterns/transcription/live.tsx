@@ -217,62 +217,50 @@ function Exchange({
   paused: boolean;
 }) {
   const box = useRef<HTMLSpanElement>(null);
-  const cut = useRef({ width: 0, id: "", start: 0 });
   const [ranges, setRanges] = useState({ previous: 0, current: 0 });
   useLayoutEffect(() => {
     const element = box.current;
     if (!element || !current) return;
+    const [last, before] = Array.from(
+      element.querySelectorAll<HTMLElement>("[data-words]"),
+    ).reverse();
+    if (!last) return;
+    let measuredWidth = "";
+    let measuredLimit = 0;
     const measure = () => {
-      const [last, before] = Array.from(
-        element.querySelectorAll<HTMLElement>("[data-words]"),
-      ).reverse();
-      if (!last?.clientWidth) return;
-      // Measure plain text separately so fitting a long line cannot erase
-      // the stable and tentative spans owned by React.
-      function fit(node: HTMLElement, turn: Turn, limit: number, start = 0) {
+      const style = getComputedStyle(last);
+      const limit = Number.parseFloat(style.maxHeight);
+      const line = Number.parseFloat(style.lineHeight);
+      // Fitting changes the height. Only a new width or CSS line budget needs a refit.
+      if (!last.clientWidth || !limit || !line) return;
+      if (style.width === measuredWidth && limit === measuredLimit) return;
+      measuredWidth = style.width;
+      measuredLimit = limit;
+      function fit(node: HTMLElement, turn: Turn, budget: number) {
+        // The probe grows upward, outside the layout and scroll extent of the caption.
         const probe = document.createElement("span");
-        probe.style.position = "absolute";
-        probe.style.visibility = "hidden";
-        probe.style.width = `${node.clientWidth}px`;
         probe.setAttribute("aria-hidden", "true");
+        const interim = node === last && turn.interim && !paused;
+        if (interim) probe.className = "ws-interim";
         node.append(probe);
         const paint = (at: number) => {
           probe.textContent = `${at ? "… " : ""}${turn.text.slice(at)}`;
         };
-        const at = tailStart(turn.text, start, (pos, reserve) => {
+        const at = tailStart(turn.text, 0, (pos, reserve) => {
           paint(pos);
-          const extra =
-            reserve && turn.interim && !paused && limit >= 40 ? 20 : 0;
-          return probe.offsetHeight <= limit - extra + 1;
+          const extra = reserve && interim && budget >= 2 * line ? line : 0;
+          return probe.offsetHeight <= budget - extra + 1;
         });
         paint(at);
         const height = probe.offsetHeight;
         probe.remove();
         return { at, height };
       }
-      const prev = cut.current;
-      const keep =
-        prev.id === current.id &&
-        last.clientWidth === prev.width &&
-        prev.start < current.text.length;
-      const { at: start, height } = fit(
-        last,
-        current,
-        Number.parseFloat(getComputedStyle(last).maxHeight) || 20,
-        keep ? prev.start : 0,
-      );
-      cut.current = { id: current.id, width: last.clientWidth, start };
+      const { at: start, height } = fit(last, current, limit);
       let prior = 0;
       if (before && previous) {
-        const b = before.getBoundingClientRect();
-        const taken =
-          b.top -
-          element.getBoundingClientRect().top +
-          (last.getBoundingClientRect().top - b.bottom) +
-          height;
-        const remaining =
-          Math.max(1, Math.round((element.clientHeight - taken) / 20)) * 20;
-        before.style.maxHeight = `${remaining}px`;
+        // CSS already reserves one line for the prior turn, plus any unused lines.
+        const remaining = line + Math.max(0, limit - height);
         prior = fit(before, previous, remaining).at;
       }
       setRanges((old) =>
@@ -285,6 +273,7 @@ function Exchange({
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);
     observer.observe(element);
+    observer.observe(last);
     return () => observer.disconnect();
   }, [current, previous, paused]);
   return (
@@ -570,7 +559,7 @@ export function LiveCapture(props: {
             locked={busy || props.privacyLocked}
             value={state.isPrivate}
             onChange={props.onPrivate}
-            iconOnly={small}
+            iconOnly={expanded && small}
           />
           <ButtonGroup>
             <Button

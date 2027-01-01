@@ -20,7 +20,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { messageOf } from "./api";
 import {
   exchange,
-  fitSpeech,
+  fitExchange,
   inputLevel,
   liveCapture,
   offset,
@@ -72,36 +72,45 @@ function Words({ turn, text = turn.text }: { turn: LiveTurn; text?: string }) {
 
 function Recent({ state }: { state: TranscriptionState }) {
   const turns = exchange(state.turns);
-  const last = turns.at(-1);
-  const previous = turns.at(-2);
+  const last = turns.at(-1)?.text;
+  const previous = turns.at(-2)?.text;
   const box = useRef<HTMLSpanElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
   const [lines, setLines] = useState<string[]>([]);
   useLayoutEffect(() => {
     const area = box.current;
     const probe = measure.current;
-    if (!area || !probe) return;
-    function resize() {
-      if (!area || !probe || !last || !area.clientWidth) return;
-      const lh = Number.parseFloat(getComputedStyle(area).lineHeight);
-      const total = Math.round(area.clientHeight / lh) - (previous ? 2 : 1);
-      function fit(text: string, rows: number) {
-        if (!probe) return text;
-        return fitSpeech(text, (trial) => {
+    if (!area || !probe || !last) return;
+    const resize = () => {
+      if (!area.clientWidth) return;
+      // Content changes the visible height. Only the CSS ceiling limits speech.
+      const style = getComputedStyle(area);
+      const next = fitExchange(
+        last,
+        previous,
+        {
+          maxHeight: Number.parseFloat(style.maxHeight),
+          lineHeight: Number.parseFloat(style.lineHeight),
+          gap: Number.parseFloat(style.getPropertyValue("--turn-gap")),
+        },
+        (trial) => {
           probe.textContent = trial;
-          return probe.offsetHeight <= lh * rows + 1;
-        });
-      }
-      const newest = fit(last.text, total - (previous ? 1 : 0));
-      probe.textContent = newest;
-      const left = Math.max(1, total - Math.round(probe.offsetHeight / lh));
-      setLines(previous ? [fit(previous.text, left), newest] : [newest]);
-    }
+          return probe.offsetHeight;
+        },
+      );
+      probe.textContent = "";
+      setLines((current) =>
+        current.length === next.length &&
+        current.every((text, index) => text === next[index])
+          ? current
+          : next,
+      );
+    };
     const observer = new ResizeObserver(resize);
     observer.observe(area);
     resize();
     return () => observer.disconnect();
-  }, [last?.text, previous?.text]);
+  }, [last, previous]);
   return (
     <span ref={box} className="tx-recent">
       <span ref={measure} aria-hidden="true" className="tx-probe" />
@@ -469,32 +478,36 @@ export function LivePanel({
           </span>
         )}
         <div className="tx-live-buttons">
-          <Timer state={state} compact />
-          {state.isPrivate && (
-            <span className="tx-badge">
-              <LockIcon size={12} />
-              Private
-            </span>
-          )}
-          {compose}
-          {pause}
-          <button
-            type="button"
-            className="tx-round"
-            aria-label="More options"
-            onClick={stopMenu}
-          >
-            <EllipsisIcon size={20} />
-          </button>
-          <button
-            type="button"
-            className="tx-round tx-finish"
-            aria-label="Stop"
-            disabled={task.pending}
-            onClick={stop}
-          >
-            <SquareIcon size={20} fill="currentColor" />
-          </button>
+          <div className="tx-live-status">
+            <Timer state={state} compact />
+            {state.isPrivate && (
+              <span className="tx-badge">
+                <LockIcon size={12} />
+                Private
+              </span>
+            )}
+          </div>
+          <div className="tx-live-actions">
+            {compose}
+            {pause}
+            <button
+              type="button"
+              className="tx-round"
+              aria-label="More options"
+              onClick={stopMenu}
+            >
+              <EllipsisIcon size={20} />
+            </button>
+            <button
+              type="button"
+              className="tx-round tx-finish"
+              aria-label="Stop"
+              disabled={task.pending}
+              onClick={stop}
+            >
+              <SquareIcon size={20} fill="currentColor" />
+            </button>
+          </div>
         </div>
       </div>
     </div>
