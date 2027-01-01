@@ -333,7 +333,11 @@ private final class Phone {
 
     func thread() {
         discussion()
-        text("Kicking off the mobile pass").tap()
+        // The multiline post also contains an interactive mention. Wait for
+        // the channel transition and use the first line of ordinary text.
+        let post = text("Kicking off the mobile pass")
+        XCTAssertTrue(post.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        post.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.12)).tap()
         text("The table can stay above")
     }
 

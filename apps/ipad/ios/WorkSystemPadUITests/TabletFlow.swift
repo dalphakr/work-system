@@ -172,15 +172,13 @@ import XCTest
         }
     }
 
-    // Use the session established by testWorkspace. Keep this cold start in
-    // its own case so an earlier capture failure cannot skip the alert check.
-    func testWorkspaceNotificationRestore() async throws {
+    // Arm the fixture only after this test has authenticated and persisted
+    // an open thread. XCTest can schedule a separate restore case first.
+    private func verifyNotificationRestore() async throws {
         #if targetEnvironment(simulator)
         let env = ProcessInfo.processInfo.environment
         guard env["PAD_TEST_SUITE"] == "conversations" else { return }
-        continueAfterFailure = false
         let origin = try XCTUnwrap(env["PAD_ORIGIN"])
-        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         func checkpoint(_ step: String) async throws -> Int {
             let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
             guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
@@ -192,7 +190,6 @@ import XCTest
             return try XCTUnwrap(response as? HTTPURLResponse).statusCode
         }
 
-        if app.state != .notRunning { app.terminate() }
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
         let armed = try await checkpoint("arm")
         if armed == 204 { return } // Outside the dedicated CI suite.
@@ -287,12 +284,12 @@ import XCTest
         try await checkpoint("waitResume", at:address)
         try reading("07 Resume", source:source, reply:reply)
         app.terminate()
+        try await verifyNotificationRestore()
         app.launch()
         try wait(channel,"Restored account",45)
         try reading("08 Return", source:source, reply:reply)
 
         // Choose the reply composer in the lower pane, not the channel one.
-        XCUIDevice.shared.orientation = .portrait
         let toggles = web.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "Private"))
         try wait(toggles.firstMatch, "Private control")
         let privacy = try XCTUnwrap(toggles.allElementsBoundByIndex
