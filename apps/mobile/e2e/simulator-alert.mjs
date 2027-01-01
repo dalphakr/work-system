@@ -39,6 +39,7 @@ export function simulatorAlert(server, registry) {
     const original = status.run;
     const checked = Promise.withResolvers();
     const start = Date.now();
+    console.log("Waiting for the cold launch notification check");
     status.run = async (input, context) => {
       const result = await original(input, context);
       if (
@@ -56,7 +57,13 @@ export function simulatorAlert(server, registry) {
         checked.promise,
         delay(75_000, null, { ref: false }),
       ]);
-      if (elapsed === null) return 504;
+      if (elapsed === null) {
+        console.log(
+          "No authenticated notification check after ms",
+          Date.now() - start,
+        );
+        return 504;
+      }
       console.log("Authenticated notification support check in ms", elapsed);
       once("alert", () => {
         const bundle = phone

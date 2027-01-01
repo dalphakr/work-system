@@ -165,7 +165,6 @@ import XCTest
         if suite != "project" {
             capture("03 Home")
             try await verifyConversation(channel, at:address)
-            if suite == "conversations" { try await verifySimulatorAlert(address) }
         }
         if suite != "conversations" {
             try await verifySharedTable(address)
@@ -173,10 +172,15 @@ import XCTest
         }
     }
 
-    // Restore the real session after the conversation checks. No enrollment
-    // or tap is simulated. Only SpringBoard can show this terminated-app alert.
-    private func verifySimulatorAlert(_ origin: String) async throws {
+    // Use the session established by testWorkspace. Keep this cold start in
+    // its own case so an earlier capture failure cannot skip the alert check.
+    func testWorkspaceNotificationRestore() async throws {
         #if targetEnvironment(simulator)
+        let env = ProcessInfo.processInfo.environment
+        guard env["PAD_TEST_SUITE"] == "conversations" else { return }
+        continueAfterFailure = false
+        let origin = try XCTUnwrap(env["PAD_ORIGIN"])
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         func checkpoint(_ step: String) async throws -> Int {
             let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
             guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
@@ -188,7 +192,7 @@ import XCTest
             return try XCTUnwrap(response as? HTTPURLResponse).statusCode
         }
 
-        app.terminate()
+        if app.state != .notRunning { app.terminate() }
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
         let armed = try await checkpoint("arm")
         if armed == 204 { return } // Outside the dedicated CI suite.
@@ -213,6 +217,10 @@ import XCTest
         }
         allow.tap()
         XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
+        // A server request alone cannot prove that the restored web view painted.
+        let reply = try wait(label("The table can stay above"), "Restored thread after notification permission", 45)
+        XCTAssertTrue(reply.frame.intersects(web.frame), "Restored thread content must be visible")
+        capture("Restored workspace after notification permission")
         app.terminate()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
 
