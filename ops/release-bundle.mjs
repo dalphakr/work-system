@@ -154,6 +154,7 @@ export async function preparePrevious({
   publishing,
   publicKey,
   inspectInstaller,
+  carryOnly = false,
   request = fetch,
 }) {
   const latest = await readBundle(
@@ -169,7 +170,7 @@ export async function preparePrevious({
   for (const target of allTargets) {
     const app = installers.find((item) => item.target === target);
     const carry = publishing && !selected.includes(target);
-    if (!carry && !(app && selected.includes(target))) continue;
+    if (!carry && (carryOnly || !(app && selected.includes(target)))) continue;
 
     const entry = latest.targets[target];
     if (!sources.has(entry.tag)) {
@@ -194,9 +195,13 @@ export async function preparePrevious({
     if (app) {
       const feed = await source.download(app.updateFile);
       await verifyFeed(feed, app, publicKey, entry, assets[0]);
-      signatures[target] = await inspectInstaller(path, app, entry);
-      if (!signatures[target])
-        throw Error("Missing previous signature: " + app.title);
+      // The release Mac already inspected the native credential signature.
+      // On Linux the original asset digest and signed feed bind the same DMG.
+      if (!carryOnly) {
+        signatures[target] = await inspectInstaller(path, app, entry);
+        if (!signatures[target])
+          throw Error("Missing previous signature: " + app.title);
+      }
       if (carry) await rename(feed, join(output, app.updateFile));
     } else {
       verifyDockerStamp(path, entry);

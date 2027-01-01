@@ -1,0 +1,48 @@
+name: Publish verified release
+run-name: Publish ${{ inputs.tag }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Protected tag reserved by the release publisher
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: work-system-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      github.repository == 'dalphakr/work-system' &&
+      github.actor == github.triggering_actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.24.0
+      - name: Locate installed Android build tools
+        if: startsWith(inputs.tag, 'android-')
+        run: |
+          set -euo pipefail
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          test -x "$tools/apksigner"
+          test -x "$tools/aapt"
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Verify the draft, restore unchanged files and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: node ops/release-runner.mjs --finish

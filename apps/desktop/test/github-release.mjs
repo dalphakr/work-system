@@ -18,7 +18,6 @@ import {
   downloadUrl,
   installers,
   manifest,
-  publish,
   requirePublisher,
   targetFiles,
   targetsFile,
@@ -33,6 +32,11 @@ import {
   releaseNotes,
   verifyDownloads,
 } from "../../../ops/release-github.mjs";
+import {
+  finish,
+  handoff as publish,
+} from "../../../ops/release-publication.mjs";
+import { workflowActor } from "../../../ops/release-runner.mjs";
 import { releaseVersion } from "../../../ops/release-version.mjs";
 import {
   desktopInstallerUrl,
@@ -332,7 +336,9 @@ function fakeGitHub() {
       events.push(id ? "recheck" : "preflight");
       return current;
     },
-    create() {
+    create(carried) {
+      record.name = "Work System " + record.tag_name.slice(1);
+      record.body = releaseNotes(record.tag_name, carried);
       events.push("create");
       return record.id;
     },
@@ -349,7 +355,18 @@ function fakeGitHub() {
       events.push("verify");
       return record;
     },
-    promote() {
+    reserve(value) {
+      events.push("reserve");
+      record.annotation = value;
+    },
+    reservation() {
+      return record.annotation;
+    },
+    dispatch() {
+      events.push("dispatch");
+    },
+    promote(_id, _test, verify) {
+      verify(record);
       events.push("promote");
       record.draft = false;
       record.immutable = true;
@@ -378,17 +395,17 @@ test("missing a signed update or the target index prevents draft creation", asyn
   }
   assert.deepEqual(events, []);
 });
-test("a complete verified draft is promoted once and checked as Latest", async () => {
+test("a complete verified draft is reserved and handed off without local promotion", async () => {
   const { events, github } = fakeGitHub();
-  assert.equal(await publish(github, candidate, assets), "published");
+  assert.equal(await publish(github, candidate, assets), 4);
   assert.deepEqual(events, [
     "preflight",
     "create",
     ...assets.map((a) => a.name),
     "verify",
     "recheck",
-    "promote",
-    "latest",
+    "reserve",
+    "dispatch",
   ]);
 });
 for (const [scenario, change] of Object.entries({
@@ -442,6 +459,7 @@ for (const [scenario, change] of Object.entries({
     };
     await assert.rejects(publish(github, candidate, assets));
     assert.equal(events.includes("promote"), false);
+    assert.equal(events.includes("reserve"), false);
   });
 }
 test("main changing or a concurrent release during upload blocks publication", async () => {
@@ -454,6 +472,7 @@ test("main changing or a concurrent release during upload blocks publication", a
     github.target = (id) => (id ? { ...current, ...state } : current);
     await assert.rejects(publish(github, candidate, assets));
     assert.equal(events.includes("promote"), false);
+    assert.equal(events.includes("reserve"), false);
   }
 });
 test("a failed upload is not retried or published", async () => {
@@ -538,13 +557,8 @@ test("a changed member, lost membership or disabled immutability prevents promot
   for (const { github, events } of [first, second, third]) {
     await assert.rejects(publish(github, candidate, assets));
     assert.equal(events.includes("promote"), false);
+    assert.equal(events.includes("reserve"), false);
   }
-});
-
-test("verify actual immutability after publication even with ordinary write access", async () => {
-  const { github, record } = fakeGitHub();
-  github.latest = () => ({ ...record, immutable: false });
-  await assert.rejects(publish(github, candidate, assets), /Inspect GitHub/);
 });
 
 test("release selection defaults to a plan for all products and rejects accidental publications", () => {
@@ -932,6 +946,7 @@ test("a different Latest below the planned version still blocks a stale bundle",
     await assert.rejects(publish(github, newer, assets), /Latest changed/);
     assert.equal(events.includes("create"), !changedBeforeDraft);
     assert.equal(events.includes("promote"), false);
+    assert.equal(events.includes("reserve"), false);
   }
 });
 
@@ -965,4 +980,267 @@ test("the final manifest rejects changes to staged unselected files even if the 
     );
     await writeFile(join(output, file), original);
   }
+});
+
+test("only the original publisher on protected main can run publication", () => {
+  const env = {
+    GITHUB_ACTIONS: "true",
+    GITHUB_EVENT_NAME: "workflow_dispatch",
+    GITHUB_REPOSITORY: "dalphakr/work-system",
+    GITHUB_REPOSITORY_OWNER_ID: "112740688",
+    GITHUB_REPOSITORY_ID: "1496471536",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF:
+      "dalphakr/work-system/.github/workflows/release.yml@refs/heads/main",
+    GITHUB_SHA: commit,
+    GITHUB_ACTOR: "publisher",
+    GITHUB_TRIGGERING_ACTOR: "publisher",
+    GITHUB_ACTOR_ID: "42",
+  };
+  assert.deepEqual(workflowActor(env, commit), member);
+  for (const field of Object.keys(env))
+    assert.throws(() => workflowActor({ ...env, [field]: "wrong" }, commit));
+});
+
+async function remoteFixture(t, selected) {
+  const history = historyFixture(t);
+  const base = await history.advance();
+  const next = await history.advance(selected);
+  const plan = {
+    commit: next.target_commitish,
+    tag: next.tag_name,
+    baseTag: base.tag_name,
+  };
+  const fake = fakeGitHub();
+  const { record, github, events } = fake;
+  const state = { latest: base.tag_name, main: plan.commit, existing: false };
+  github.target = () => state;
+  record.tag_name = plan.tag;
+  record.target_commitish = plan.commit;
+  let runner = false;
+  github.upload = async (id, name) => {
+    assert.equal(id, record.id);
+    const original = next.assets.find((a) => a.name === name);
+    const bytes = runner
+      ? await readFile(join(remote.output, name))
+      : next.files.get(name);
+    assert.equal("sha256:" + hash(bytes), original.digest);
+    record.assets.push({
+      ...original,
+      uploader: runner ? { id: 41898282 } : member,
+    });
+    events.push((runner ? "runner/" : "publisher/") + name);
+  };
+  await publish(github, { ...plan, carried: next.carried }, next.assets);
+  assert.equal(record.draft, true);
+  const carried = new Set(
+    Object.values(next.carried).flatMap((row) => row.assets.map((a) => a.name)),
+  );
+  assert.deepEqual(
+    record.assets.map((a) => a.name),
+    next.assets.map((a) => a.name).filter((name) => !carried.has(name)),
+  );
+  // No local identity, filesystem or signing key is available after dispatch.
+  runner = true;
+  const remote = { publicKey: history.publicKey, request: history.request };
+  const api = {
+    ...history.github,
+    ...github,
+    publisher() {
+      assert.fail("local publisher called by runner");
+    },
+    latest: () => (record.draft ? base : record),
+    assertActor(login, id) {
+      assert.deepEqual({ login, id }, member);
+    },
+    async download(id, a) {
+      assert.equal(id, record.id);
+      assert.ok(!carried.has(a.name));
+      await writeFile(join(remote.output, a.name), next.files.get(a.name));
+    },
+  };
+  const run = async (actor = member) => {
+    remote.stage = await temp(t);
+    remote.output = await temp(t);
+    return finish(api, plan, actor, remote);
+  };
+  return { ...fake, api, next, run, state, carried };
+}
+
+test("hosted runner publishes every selection and retrieves only original carried assets", async (t) => {
+  for (let mask = 1; mask < 8; mask++) {
+    const f = await remoteFixture(
+      t,
+      allTargets.filter((_, index) => mask & (1 << index)),
+    );
+    const result = await f.run();
+    assert.equal(result.url, "published");
+    assert.deepEqual(
+      new Set(
+        f.events.filter((e) => e.startsWith("runner/")).map((e) => e.slice(7)),
+      ),
+      f.carried,
+    );
+    assert.equal(f.events.filter((e) => e === "promote").length, 1);
+    assert.equal(f.record.assets.length, 12);
+  }
+});
+test("a failed transfer can resume with verified runner uploads only", async (t) => {
+  const f = await remoteFixture(t, ["docker"]);
+  const upload = f.api.upload;
+  let uploads = 0;
+  f.api.upload = (id, name) => {
+    if (++uploads === 2) throw Error("disconnected");
+    return upload(id, name);
+  };
+  await assert.rejects(f.run(), /disconnected/);
+  assert.equal(f.record.draft, true);
+  const uploaded = f.record.assets.at(-1);
+  uploaded.uploader = member;
+  await assert.rejects(f.run(), /uploader/);
+  uploaded.uploader = { id: 41898282 };
+  await f.run();
+  assert.equal(f.record.draft, false);
+  assert.equal(f.record.assets.length, 12);
+});
+test("runner rejects changed approval, draft, actor, signatures or stale main before publishing", async (t) => {
+  for (const alter of [
+    (f) => {
+      f.record.annotation += "tamper";
+    },
+    (f) => {
+      f.record.author = other;
+    },
+    (f) => {
+      f.record.body += " changed";
+    },
+    (f) => {
+      f.record.assets[0].uploader = other;
+    },
+    (f) => {
+      f.record.assets[0].digest = "sha256:" + "c".repeat(64);
+    },
+    (f) => {
+      f.next.files.set(desktopUpdateFile, Buffer.from("{}"));
+    },
+    (f) => {
+      f.state.latest = "v0.1.1730";
+    },
+    (f) => {
+      f.state.main = "c".repeat(40);
+    },
+    (f) => {
+      f.api.assertActor = () => {
+        throw Error("lost permission");
+      };
+    },
+    (f) => {
+      const upload = f.api.upload;
+      f.api.upload = (...args) => {
+        f.state.latest = "v0.1.1718";
+        return upload(...args);
+      };
+    },
+  ]) {
+    const f = await remoteFixture(t, ["desktop"]);
+    alter(f);
+    await assert.rejects(f.run());
+    assert.ok(!f.events.includes("promote"));
+  }
+  const f = await remoteFixture(t, ["desktop"]);
+  await assert.rejects(f.run(other), /publisher/);
+  assert.ok(!f.events.includes("promote"));
+});
+test("verify actual immutability after publication even with ordinary write access", async (t) => {
+  const f = await remoteFixture(t, allTargets);
+  const readBase = f.api.byTag;
+  f.api.latest = () =>
+    f.record.draft ? readBase("v0.1.1711") : { ...f.record, immutable: false };
+  await assert.rejects(f.run(), /Inspect GitHub/);
+});
+
+test("Android prerelease publication never moves the stable Mac feeds", async (t) => {
+  const { record, github, events } = fakeGitHub();
+  const tag = "android-v0.1.1-test.3";
+  const android = {
+    tag,
+    title: "Android test",
+    body: "An APK for testers.",
+    prerelease: true,
+    files: ["app.apk", "SHA256SUMS"],
+  };
+  const files = android.files.map((name, index) => ({
+    ...assets[index],
+    name,
+  }));
+  const plan = { tag, commit, android };
+  const stable = { tag_name: "v0.1.1700", id: 98, immutable: true, assets };
+  github.create = (_, options) => {
+    assert.equal(options, android);
+    Object.assign(record, {
+      tag_name: tag,
+      name: options.title,
+      body: options.body,
+      prerelease: true,
+    });
+    return record.id;
+  };
+  github.upload = (_id, name) =>
+    record.assets.push({
+      ...files.find((f) => f.name === name),
+      state: "uploaded",
+      uploader: member,
+    });
+  await publish(github, plan, files);
+  assert.ok(record.draft);
+  assert.equal(events.at(-1), "dispatch");
+  const downloads = [];
+  github.download = (_id, a) => downloads.push(a.name);
+  github.latest = () => stable;
+  github.assertActor = (login, id) => assert.deepEqual({ login, id }, member);
+  github.promote = (id, pre, verify) => {
+    verify(record);
+    assert.equal(pre, true);
+    assert.equal(id, record.id);
+    Object.assign(record, { draft: false, immutable: true });
+  };
+  const output = await temp(t);
+  const checkAndroid = async (dir) => {
+    assert.equal(dir, output);
+    return files;
+  };
+  const result = await finish(github, plan, member, { output, checkAndroid });
+  assert.deepEqual(result.files, files);
+  assert.deepEqual(downloads, android.files);
+  assert.equal(record.prerelease, true);
+  assert.equal(github.latest().id, 98);
+});
+
+test("the last read immediately before promotion must still contain all files", async (t) => {
+  const f = await remoteFixture(t, allTargets);
+  let reads = 0;
+  f.api.assertActor = () => {
+    if (++reads === 2) f.record.assets.pop();
+  };
+  await assert.rejects(f.run(), /file count/);
+  assert.equal(f.record.draft, true);
+  assert.equal(f.events.includes("promote"), false);
+});
+test("only empty starter uploads by the Actions bot for a carried file can be replaced", async (t) => {
+  const f = await remoteFixture(t, ["docker"]);
+  const name = [...f.carried][0];
+  const starter = { id: 99, name, state: "starter", size: 0, uploader: member };
+  f.record.assets.push(starter);
+  let removals = 0;
+  f.api.removeStarter = (id, a) => {
+    assert.equal(a, starter);
+    assert.equal(id, f.record.id);
+    removals++;
+  };
+  await assert.rejects(f.run(), /asset mismatch/);
+  assert.equal(removals, 0);
+  starter.uploader = { id: 41898282 };
+  await f.run();
+  assert.equal(f.record.assets.length, 12);
+  assert.equal(removals, 1);
 });

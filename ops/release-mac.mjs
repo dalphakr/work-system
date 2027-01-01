@@ -30,12 +30,12 @@ import {
   dockerContext,
   installers,
   manifest,
-  publish,
   releaseNotices,
   verifyUpdateSource,
 } from "./release-assets.mjs";
 import { preparePrevious, releaseOptions } from "./release-bundle.mjs";
-import { githubRelease, verifyDownloads } from "./release-github.mjs";
+import { githubRelease } from "./release-github.mjs";
+import { handoff } from "./release-publication.mjs";
 import { releaseVersion } from "./release-version.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -221,13 +221,12 @@ if (mode !== "--plan") {
   try {
     const { files, carried } = await build(stage);
     if (publishing) {
-      const url = await publish(
+      await handoff(
         github,
         { ...candidate, baseTag: state.latest, carried },
         files,
       );
-      console.log("Published", url);
-      await verifyDownloads(files, candidate.tag, carried);
+      console.log("Sent to GitHub Actions for publication:", candidate.tag);
     }
   } finally {
     await rm(stage, { recursive: true, force: true });
