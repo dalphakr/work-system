@@ -150,7 +150,9 @@ When you stop recording, a thread appears in the channel. If you selected **Priv
 
 ![On the left, a speaker suggests reserving eight seats for Saturday. On the right, a teammate replies to that remark and asks for a ninth seat for the teacher.](docs/assets/readme/meeting-thread-en.png)
 
-Select the waveform on the meeting post, a topic or a remark to read the **Original transcript** in recording order. Search for a phrase and choose **Go to post** to see the remark and any replies it received.
+On the meeting post, a topic or an individual remark, select the waveform beside the timestamp or **Private** label. **Original transcript** shows what everyone said in the order they spoke.
+
+Search for a phrase and choose **Go to post** to jump to the matching remark. Open the remark to read the replies that followed.
 
 <p align="center">
   <img src="docs/assets/readme/transcript-search-en.png" width="734" alt="Searching for 12:30 finds the reservation request at 00:31 with the speaker’s name and a link to the post.">
