@@ -69,9 +69,9 @@ The original task keeps running. Both threads use the same project folder, so fi
 
 ![Two private conversations compare the cost of offering eight free passes and six free passes.](docs/assets/readme/agent-alternatives-en.png)
 
-#### Publishing an AI thread
+#### Sharing an AI thread
 
-You can [publish your request in the original channel](https://work-system.dalpha.so/docs/threads/private/) and make individual replies public later. Publishing all replies at once also includes side chats.
+Use [**Make public**](https://work-system.dalpha.so/docs/threads/private/) to share just your request in the original channel. You can make individual replies public later. Sharing all replies at once includes side chats.
 
 Turn off **Include work logs** to keep commands, output and filenames in the work log private.
 

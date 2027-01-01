@@ -69,14 +69,14 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 ![초대권을 여덟 장 배정하는 안과 여섯 장 배정하는 안의 계산을 나란히 연 두 개의 비공개 스레드](docs/assets/readme/agent-alternatives-ko.png)
 
-#### AI 스레드 공개
+#### AI 스레드 공유
 
-AI 스레드를 [원래 채널에 공개](https://work-system.dalpha.so/ko/docs/threads/private/)할 때는 내 요청만 먼저 올린 뒤 필요한 답글을 골라 공개할 수 있습니다. 모든 답글을 한꺼번에 공개하면 사이드 채팅도 포함됩니다.
+[**Make public**](https://work-system.dalpha.so/ko/docs/threads/private/)으로 원래 채널에 내 요청만 먼저 공개한 뒤 필요한 답글을 골라 공유할 수 있습니다. 모든 답글을 한꺼번에 공개하면 사이드 채팅도 포함됩니다.
 
 **Include work logs**를 끄면 Agent가 실행한 명령과 출력, 파일 이름이 담긴 작업 기록은 비공개로 남습니다.
 
 <p align="center">
-  <img src="docs/assets/readme/agent-sharing-ko.png" width="556" alt="전체 답글을 공개하되 작업 기록은 제외하도록 선택한 공개 설정 창">
+  <img src="docs/assets/readme/agent-sharing-ko.png" width="556" alt="답글 네 개를 모두 공개하되 작업 기록은 제외하도록 설정한 화면">
 </p>
 
 #### 클라우드 Agent
