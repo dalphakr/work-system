@@ -55,9 +55,9 @@ Each project file has its own [comment channel](https://work-system.dalpha.so/do
 
 #### Local agents
 
-Choose **Write with AI** on a post or reply to start a private AI thread with [Codex or Claude Code](https://work-system.dalpha.so/docs/agents/local/) on your Mac. The agent can use the channel summary, recent messages and the discussion around that post to work on files in your project folder.
+Choose **Write with AI** on a post or reply to start a private AI thread with [Codex or Claude Code](https://work-system.dalpha.so/docs/agents/local/). The agent uses the discussion so far to work on files in the project folder on your Mac.
 
-Open the [work log](https://work-system.dalpha.so/docs/agents/context/) to see which messages the agent received, which commands it ran and which files it edited.
+Open the [work log](https://work-system.dalpha.so/docs/agents/context/) to see which messages the agent received and which files it read or edited.
 
 ![A teammate proposes a budget change on the left. On the right, the agent reads the brief and compares the two budgets in a private reply.](docs/assets/readme/private-agent-en.png)
 
@@ -71,9 +71,12 @@ The original task keeps running. Both threads use the same project folder, so fi
 
 #### Sharing an AI thread
 
-Use [**Make public**](https://work-system.dalpha.so/docs/threads/private/) to share just your request in the original channel. You can make individual replies public later. Sharing all replies at once includes side chats.
+Use [**Make public**](https://work-system.dalpha.so/docs/threads/private/) to choose what your teammates can see in the original channel.
 
-Turn off **Include work logs** to keep commands, output and filenames in the work log private.
+- **Share just your question.** The agent’s answer stays private. You can make individual replies public later.
+- **Share the whole thread.** Teammates can read every reply, including side chats.
+
+Even if you share the whole thread, you can turn off **Include work logs** to keep the agent’s commands, their output and filenames private.
 
 <p align="center">
   <img src="docs/assets/readme/agent-sharing-en.png" width="556" alt="The sharing dialog includes the conversation and all four replies, with Include work logs turned off.">

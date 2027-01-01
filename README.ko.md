@@ -43,11 +43,11 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 **채널에 올린 글, 문서 댓글, 이슈, 풀 리퀘스트(PR)가 모두 스레드입니다.** 각 답글에서 새로운 논의를 시작할 수 있고, 답글의 깊이에는 제한이 없습니다. 어느 답글을 열어도 처음 질문부터 그 답글까지의 대화가 함께 보입니다.
 
-![워크숍 계획서에 달린 두 제안 중 실내 수업을 제안한 답글 아래에서 36명이 들어가는 실습실과 48명이 들어가는 인쇄실을 비교합니다.](docs/assets/readme/file-threads-ko.png)
+![실내로 옮기자는 제안을 오른쪽에 열자 실습실과 인쇄실 중 어느 쪽에 신청자 46명이 다 들어갈 수 있을지 논의한 답글이 보입니다.](docs/assets/readme/file-threads-ko.png)
 
 *왼쪽에는 한 질문에 달린 두 제안이, 오른쪽에는 첫 번째 제안을 두고 나눈 대화가 보입니다.*
 
-공개 글 아래에서도 나만 볼 수 있는 [**비공개 스레드**](https://work-system.dalpha.so/ko/docs/threads/private/)를 시작할 수 있습니다. 직접 공개하기 전까지는 다른 팀원의 답글 목록과 검색 결과에 나타나지 않으며, 답글 수에도 포함되지 않습니다.
+팀원 누구나 읽을 수 있는 글에도 나만 보는 답글을 달 수 있습니다. 이렇게 시작한 [**비공개 스레드**](https://work-system.dalpha.so/ko/docs/threads/private/)는 다른 팀원의 답글 목록이나 검색 결과에 나타나지 않습니다. 다른 팀원에게 보이는 답글 수도 그대로입니다.
 
 프로젝트 파일마다 [댓글 채널](https://work-system.dalpha.so/ko/docs/files/comments/)이 있습니다. 문서 곳곳에 달린 댓글을 한곳에서 보고, 각 댓글을 열어 따로 논의할 수 있습니다. 데이터베이스와 그 안의 스키마, 테이블에도 각각 댓글 채널이 있습니다.
 
@@ -55,25 +55,28 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 #### 로컬 Agent
 
-팀원의 글이나 답글에서 **Write with AI**를 선택하면 [Codex나 Claude Code](https://work-system.dalpha.so/ko/docs/agents/local/)와 대화할 비공개 AI 스레드가 열립니다. Agent는 내가 볼 수 있는 채널 요약과 최근 대화, 선택한 글과 답글을 바탕으로 내 Mac의 프로젝트 폴더에서 작업합니다.
+팀원의 글이나 답글에서 **Write with AI**를 선택하면 비공개 AI 스레드가 열립니다. [Codex나 Claude Code](https://work-system.dalpha.so/ko/docs/agents/local/)가 앞선 논의를 읽고 내 Mac의 프로젝트 폴더에서 작업합니다.
 
-[작업 기록](https://work-system.dalpha.so/ko/docs/agents/context/)을 펼치면 Agent가 참고한 대화, 실행한 명령, 수정한 파일을 확인할 수 있습니다.
+[작업 기록](https://work-system.dalpha.so/ko/docs/agents/context/)을 펼치면 Agent가 어떤 대화를 참고했고 어떤 파일을 읽거나 수정했는지 확인할 수 있습니다.
 
 ![왼쪽의 예산 조정 제안을 바탕으로 오른쪽 비공개 스레드에서 Agent가 기획서를 읽고 변경 전후를 비교합니다.](docs/assets/readme/private-agent-ko.png)
 
 #### 사이드 채팅
 
-[사이드 채팅](https://work-system.dalpha.so/ko/docs/agents/run/)을 열면 지금까지의 대화를 새 비공개 스레드에서 이어갈 수 있습니다. 이전 질문을 고쳐 다시 보내면 그 질문 직전까지의 대화만 이어받습니다.
+[사이드 채팅](https://work-system.dalpha.so/ko/docs/agents/run/)을 열면 지금까지의 대화를 별도의 비공개 스레드에서 이어갈 수 있습니다. 이전 질문을 고쳐 다시 보내면 새 스레드는 그 질문 직전까지의 대화만 이어받습니다.
 
-원래 스레드의 작업은 멈추지 않습니다. 두 스레드가 같은 프로젝트 폴더를 쓰기 때문에 한쪽에서 고친 파일은 다른 쪽에서도 보입니다.
+원래 스레드에서는 Agent가 계속 작업합니다. 두 스레드에서 같은 프로젝트 폴더를 쓰므로 한쪽에서 수정한 파일은 다른 쪽에서도 보입니다.
 
 ![초대권을 여덟 장 배정하는 안과 여섯 장 배정하는 안의 계산을 나란히 연 두 개의 비공개 스레드](docs/assets/readme/agent-alternatives-ko.png)
 
 #### AI 스레드 공유
 
-[**Make public**](https://work-system.dalpha.so/ko/docs/threads/private/)으로 원래 채널에 내 요청만 먼저 공개한 뒤 필요한 답글을 골라 공유할 수 있습니다. 모든 답글을 한꺼번에 공개하면 사이드 채팅도 포함됩니다.
+[**Make public**](https://work-system.dalpha.so/ko/docs/threads/private/)을 누르면 원래 채널에 공유할 내용을 선택할 수 있습니다.
 
-**Include work logs**를 끄면 Agent가 실행한 명령과 출력, 파일 이름이 담긴 작업 기록은 비공개로 남습니다.
+- **내 질문만 공개하면** Agent의 답변은 나만 볼 수 있습니다. 필요한 답글은 나중에 따로 공개할 수 있습니다.
+- **대화 전체를 공개하면** 팀원들도 Agent의 답변과 사이드 채팅을 모두 볼 수 있습니다.
+
+작업 기록에는 Agent가 실행한 명령어와 그 결과, 파일 이름이 남습니다. **Include work logs**를 끄면 이 기록은 나만 볼 수 있습니다.
 
 <p align="center">
   <img src="docs/assets/readme/agent-sharing-ko.png" width="556" alt="답글 네 개를 모두 공개하되 작업 기록은 제외하도록 설정한 화면">
@@ -91,7 +94,7 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 ![왼쪽에 회의 주제 세 가지가 보입니다. 오른쪽에는 여덟 자리를 예약하자는 발언에 인솔 교사까지 아홉 자리를 부탁한다는 답글이 달렸습니다.](docs/assets/readme/meeting-thread-ko.png)
 
-*왼쪽에서 주제를 열면 오른쪽에서 회의 중 발언과 회의 후에 달린 답글을 함께 볼 수 있습니다.*
+*왼쪽에서 주제를 선택하면 오른쪽에 회의 중에 오간 말과 회의가 끝난 뒤 달린 답글이 함께 보입니다.*
 
 회의 도중 다른 이야기를 하다가 앞서 다룬 주제로 돌아와도 관련 발언을 한곳에서 읽을 수 있습니다. 발언 순서가 중요할 때는 **Original transcript**에서 원문을 검색하세요. **Go to post**를 누르면 그 발언에 달린 답글을 읽을 수 있습니다.
 
