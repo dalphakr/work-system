@@ -25,7 +25,7 @@ GitHub Latest always contains both DMGs, both signed feeds and the Docker source
 
 Existing updaters continue to verify their own signed feed and download the DMG from `releases/download/v{signed version}/`. A Docker-only release therefore offers neither Mac app an update. Work System 0.1.1685 and earlier needs a one-time [manual client upgrade](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg). Work System Server 0.1.1675 and earlier needs a one-time [manual integrated upgrade](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Integrated-macOS-arm64.dmg). Workspace compatibility still depends on the running server and its minimum client version. A workspace cannot select an update.
 
-The version index for Pages has `schemaVersion: 1` and a `targets` object keyed by product. Each record has `version`, `tag`, the canonical per-tag release download `url`, lowercase hexadecimal `sha256` without a prefix and the full 40-character `commit`. The index is included in `SHA256SUMS`. The Docker download is [Work-System-Server-Docker.tar.gz](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Server-Docker.tar.gz). Its Dockerfile defaults match the Docker record.
+The publisher uses the release manifest to verify carried products. The manifest has `schemaVersion: 1` and a `targets` object keyed by product. Each record has `version`, `tag`, the canonical per-tag release download `url`, lowercase hexadecimal `sha256` without a prefix and the full 40-character `commit`. The index is included in `SHA256SUMS`. The Docker download is [Work-System-Server-Docker.tar.gz](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Server-Docker.tar.gz). Its Dockerfile defaults match the Docker record.
 
 ## Release Mac and access
 
@@ -54,4 +54,14 @@ Run `pnpm release:products --plan --targets=desktop,integrated,docker,iphone,ipa
 
 Use `--stage` to prepare the selected outputs. With `--publish`, only the selected Mac and Docker products publish to GitHub Releases. Phone and tablet selections collect test inputs in `$WORK_SYSTEM_RELEASE_HOME/internal/<commit>/<target>` in either mode. They never change Latest or submit anything to a store. The collector verifies successful main builds, workflow and artifact identity, the GitHub digest and the expected file. It creates a receipt for each archive and does not trigger a new CI run. Keep the original receipts. Use a fresh output root when restaging.
 
-The Apple device archives require distribution signing before internal testing. For Android the CI debug APK is a smoke-test input. To prepare the non-debuggable test variant with notifications, use the dedicated test signing environment, configure `WORK_SYSTEM_ANDROID_GOOGLE_SERVICES_DEBUG` for the test application ID, build phone assets, then run `:app:assembleInternal` in the Android project. Verify version, application ID and signing continuity before distribution. Use [the metadata workflow](release-metadata.md) for approved public versions.
+The Apple device archives require distribution signing before internal testing. For Android the CI debug APK is a smoke-test input. To prepare the non-debuggable test variant with notifications, use the dedicated test signing environment, configure `WORK_SYSTEM_ANDROID_GOOGLE_SERVICES_DEBUG` for the test application ID, build phone assets, then run `:app:assembleInternal` in the Android project. Verify version, application ID and signing continuity before distribution.
+
+## Direct downloads
+
+Link to `https://github.com/dalphakr/work-system/releases/latest/download/` followed by the exact installer or Docker archive filename. Use these links in both READMEs and on the website. They resolve directly to GitHub assets. A release needs no documentation commit, website build or client-side lookup. Keep the release page as an optional link to notes and checksums.
+
+### Android test distribution
+
+Publish the same verified non-debuggable APK to Firebase App Distribution and a separate GitHub **prerelease**. Keep this build out of the Mac and Docker release. Use the app's native version and build number in the tag, for example `android-v0.1.1-test.3`. Check the APK's signing certificate against the previous Android test build before upload. Attach the APK, SHA256SUMS and distribution notices to a draft targeting the tested commit. Verify the uploaded files and publisher before promoting the draft with `prerelease=true` and `make_latest=false`.
+
+Use the tag-specific link in the Android release notes. Confirm the direct download's checksum, the tag commit and the unchanged stable release ID and signed feeds. Never publish a debug APK or an Apple test archive. Apple test delivery stays in TestFlight.
