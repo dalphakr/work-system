@@ -37,27 +37,51 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 ## 주요 기능
 
-[스레드](#스레드와-채널) · [AI](#ai-모델과-agent) · [회의 전사](#회의-전사) · [프로젝트](#프로젝트와-git) · [파일](#프로젝트-파일) · [데이터](#structured-data) · [플러그인](#custom-apps와-플러그인) · [검색](#검색과-탭)
+[스레드](#스레드와-채널) · [프로젝트](#프로젝트와-git) · [AI](#ai-모델과-agent) · [회의 전사](#회의-전사) · [파일](#프로젝트-파일) · [데이터](#structured-data) · [플러그인](#custom-apps와-플러그인) · [검색](#검색과-탭)
 
 ### 스레드와 채널
 
-**채널에 올린 글, 문서 댓글, 이슈, 풀 리퀘스트(PR)가 모두 스레드입니다.** 각 답글에서 새로운 논의를 시작할 수 있고, 답글의 깊이에는 제한이 없습니다. 어느 답글을 열어도 처음 질문부터 그 답글까지의 대화가 함께 보입니다.
+**채널에 올린 글, 문서 댓글, 이슈, 풀 리퀘스트(PR)가 모두 스레드입니다.** 답글마다 별도의 스레드가 생기고, 답글의 깊이에는 제한이 없습니다. 어느 답글을 열어도 처음 글부터 그 답글까지의 대화가 함께 보입니다.
 
 ![실내로 옮기자는 제안을 오른쪽에 열자 실습실과 인쇄실 중 어느 쪽에 신청자 46명이 다 들어갈 수 있을지 논의한 답글이 보입니다.](docs/assets/readme/file-threads-ko.png)
 
 *왼쪽에는 한 질문에 달린 두 제안이, 오른쪽에는 첫 번째 제안을 두고 나눈 대화가 보입니다.*
 
-팀원 누구나 읽을 수 있는 글에도 나만 보는 답글을 달 수 있습니다. 이렇게 시작한 [**비공개 스레드**](https://work-system.dalpha.so/ko/docs/threads/private/)는 다른 팀원의 답글 목록이나 검색 결과에 나타나지 않습니다. 다른 팀원에게 보이는 답글 수도 그대로입니다.
+공개 글에도 나만 볼 수 있는 답글을 달 수 있습니다. 이렇게 시작한 [**비공개 스레드**](https://work-system.dalpha.so/ko/docs/threads/private/)는 내가 공개하기 전까지 다른 팀원의 답글 목록이나 검색 결과에 나타나지 않습니다. 다른 팀원에게 보이는 답글 수도 그대로입니다.
 
 프로젝트 파일마다 [댓글 채널](https://work-system.dalpha.so/ko/docs/files/comments/)이 있습니다. 문서 곳곳에 달린 댓글을 한곳에서 보고, 각 댓글을 열어 따로 논의할 수 있습니다. 데이터베이스와 그 안의 스키마, 테이블에도 각각 댓글 채널이 있습니다.
+
+### 프로젝트와 Git
+
+**프로젝트 하나에 GitHub 저장소 하나를 연결해 팀원들과 공유합니다.** 프로젝트 채널에서 무엇을 바꿀지 함께 논의하고, 파일은 각자의 Mac에서 수정합니다. 이미 쓰던 [작업 폴더를 연결](https://work-system.dalpha.so/ko/docs/projects/setup/)하거나 Work System에서 저장소를 새로 내려받을 수 있습니다.
+
+프로젝트 채널에서 [글이나 답글을 이슈로 바꾸면](https://work-system.dalpha.so/ko/docs/projects/issues/) 그 글에 이슈 번호가 붙습니다. 담당자와 기한을 정하고 진행 상황을 확인할 수 있습니다. 여러 사람이 일을 나눠 맡을 때는 답글로 하위 이슈를 만들 수 있습니다.
+
+작업할 이슈를 선택하면 Work System이 해당 이슈의 Git 브랜치로 전환합니다. 같은 이슈를 맡은 팀원들은 이 브랜치에 각자 수정한 내용을 올립니다. 이슈를 바꿀 때는 아직 커밋하지 않은 변경을 가져갈지, 기존 브랜치에 남겨 둘지 선택할 수 있습니다.
+
+#### 이슈에 답글로 올리는 PR
+
+이슈의 답글 입력창에서 [수정한 파일을 골라 PR을 보내면](https://work-system.dalpha.so/ko/docs/projects/changes/) Work System이 변경 사항을 커밋하고 GitHub에 푸시한 뒤 PR을 엽니다. **이 PR은 원래 이슈에 답글로 달립니다.**
+
+같은 이슈에서 수정한 데이터베이스 행도 PR에 함께 담을 수 있습니다. 팀원들은 처음 논의한 내용과 실제 변경 내역을 나란히 보면서 파일의 특정 줄이나 표의 셀에 댓글을 달 수 있습니다.
+
+![왼쪽의 예산 조정 이슈와 PR 답글을 오른쪽의 문서 두 줄, 데이터 세 행의 변경 내역과 대조합니다.](docs/assets/readme/issue-and-diff-ko.png)
+
+#### PR Summary
+
+[워크스페이스 모델](https://work-system.dalpha.so/ko/docs/agents/models/)이 수정한 파일을 목적별로 묶고, 열람 권한이 있는 데이터베이스의 변경 내용도 요약합니다. [요약에서 파일을 펼치면](https://work-system.dalpha.so/ko/docs/projects/reviews/) 설명에 해당하는 줄이 바로 보입니다.
+
+![문서에서 옮긴 1,000달러와 광고 세트에서 하루 200달러씩 재배분한 내역이 같은 요약에 표시됩니다.](docs/assets/readme/pr-summary-lines-ko.png)
 
 ### AI 모델과 Agent
 
 #### 로컬 Agent
 
-팀원의 글이나 답글에서 **Write with AI**를 선택하면 비공개 AI 스레드가 열립니다. [Codex나 Claude Code](https://work-system.dalpha.so/ko/docs/agents/local/)가 앞선 논의를 읽고 내 Mac의 프로젝트 폴더에서 작업합니다.
+내 Mac에 설치한 [Codex나 Claude Code](https://work-system.dalpha.so/ko/docs/agents/local/)를 Work System에 연결할 수 있습니다. **Agent는 내가 쓰는 작업 폴더와 현재 이슈의 Git 브랜치를 그대로 사용합니다.** Agent가 수정한 파일을 평소 쓰던 편집기에서 바로 열어 작업을 이어갈 수 있습니다.
 
-[작업 기록](https://work-system.dalpha.so/ko/docs/agents/context/)을 펼치면 Agent가 어떤 대화를 참고했고 어떤 파일을 읽거나 수정했는지 확인할 수 있습니다.
+프로젝트 채널의 글이나 답글에서 **Write with AI**를 선택하면 비공개 AI 스레드가 열립니다. Work System이 앞선 논의를 Agent에게 전달하므로 팀과 합의한 내용을 다시 설명할 필요가 없습니다.
+
+[작업 기록](https://work-system.dalpha.so/ko/docs/agents/context/)을 펼치면 Agent가 어떤 대화를 전달받았고 어떤 파일을 읽거나 수정했는지 확인할 수 있습니다.
 
 ![왼쪽의 예산 조정 제안을 바탕으로 오른쪽 비공개 스레드에서 Agent가 기획서를 읽고 변경 전후를 비교합니다.](docs/assets/readme/private-agent-ko.png)
 
@@ -71,12 +95,12 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 #### AI 스레드 공유
 
-[**Make public**](https://work-system.dalpha.so/ko/docs/threads/private/)을 누르면 원래 채널에 공유할 내용을 선택할 수 있습니다.
+**Agent와 나눈 대화는 비공개로 두고 수정한 파일만 PR로 올릴 수 있습니다.** 대화도 팀과 공유하려면 [**Make public**](https://work-system.dalpha.so/ko/docs/threads/private/)을 눌러 원래 채널에 공개할 내용을 선택하세요.
 
 - **내 질문만 공개하면** Agent의 답변은 나만 볼 수 있습니다. 필요한 답글은 나중에 따로 공개할 수 있습니다.
 - **대화 전체를 공개하면** 팀원들도 Agent의 답변과 사이드 채팅을 모두 볼 수 있습니다.
 
-작업 기록에는 Agent가 실행한 명령어와 그 결과, 파일 이름이 남습니다. **Include work logs**를 끄면 이 기록은 나만 볼 수 있습니다.
+대화 전체를 공유하더라도 작업 기록은 비공개로 둘 수 있습니다. **Include work logs**를 끄면 Agent가 실행한 명령어와 그 결과, 파일 이름은 나만 볼 수 있습니다.
 
 <p align="center">
   <img src="docs/assets/readme/agent-sharing-ko.png" width="556" alt="답글 네 개를 모두 공개하되 작업 기록은 제외하도록 설정한 화면">
@@ -96,7 +120,7 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 *왼쪽에서 주제를 선택하면 오른쪽에 회의 중에 오간 말과 회의가 끝난 뒤 달린 답글이 함께 보입니다.*
 
-회의 도중 다른 이야기를 하다가 앞서 다룬 주제로 돌아와도 관련 발언을 한곳에서 읽을 수 있습니다. 발언 순서가 중요할 때는 **Original transcript**에서 원문을 검색하세요. **Go to post**를 누르면 그 발언에 달린 답글을 읽을 수 있습니다.
+회의 도중 다른 이야기를 하다가 앞서 다룬 주제로 돌아와도 관련 발언을 한곳에서 읽을 수 있습니다. **Original transcript**에서는 발언을 시간순으로 읽거나 원문을 검색할 수 있습니다. 검색한 발언에서 **Go to post**를 누르면 그 발언에 달린 답글까지 볼 수 있습니다.
 
 <p align="center">
   <img src="docs/assets/readme/transcript-search-ko.png" width="734" alt="전사 원문에서 ‘12시 반’을 검색해 발언 시간과 화자, 해당 글로 이동하는 버튼을 확인하는 화면">
@@ -104,31 +128,13 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 녹음한 기기에서 음성을 텍스트로 변환합니다. 오디오는 기기에 남고, 대화를 정리할 때는 변환한 텍스트를 선택한 모델에 보냅니다. [전사 방법과 데이터 처리](docs/transcription-engine.md)
 
-### 프로젝트와 Git
-
-[프로젝트 채널의 글이나 답글을 이슈로 바꾸면](https://work-system.dalpha.so/ko/docs/projects/issues/) 원래 글에 이슈 번호가 생깁니다. 담당자와 기한을 정하고 진행 상태를 관리하세요. 일을 나눠야 한다면 이슈에 답글로 하위 이슈를 만들 수 있습니다.
-
-프로젝트에 [GitHub 저장소와 작업 폴더](https://work-system.dalpha.so/ko/docs/projects/setup/)를 연결하면 Agent도 내가 선택한 이슈의 Git 브랜치에서 작업합니다. 이슈를 바꿀 때는 커밋하지 않은 변경을 가져갈지 원래 브랜치에 남길지 선택합니다.
-
-#### 이슈에 답글로 올리는 PR
-
-**[PR을 열면](https://work-system.dalpha.so/ko/docs/projects/changes/) 이슈 바로 아래에 검토할 파일과 데이터가 함께 올라옵니다.** 왼쪽에서 팀이 합의한 조건을 읽으면서 오른쪽에서 실제로 바뀐 파일과 데이터베이스 행을 확인하세요. 수정이 필요한 줄이나 셀에 바로 댓글을 달 수 있습니다.
-
-![왼쪽의 예산 조정 이슈와 PR 답글을 오른쪽의 문서 두 줄, 데이터 세 행의 변경 내역과 대조합니다.](docs/assets/readme/issue-and-diff-ko.png)
-
-#### PR Summary
-
-[워크스페이스 모델](https://work-system.dalpha.so/ko/docs/agents/models/)이 수정한 파일을 목적별로 묶고, 열람 권한이 있는 데이터베이스의 변경 내용도 요약합니다. [요약에서 파일을 펼치면](https://work-system.dalpha.so/ko/docs/projects/reviews/) 설명에 해당하는 줄이 바로 보입니다.
-
-![문서에서 옮긴 1,000달러와 광고 세트에서 하루 200달러씩 재배분한 내역이 같은 요약에 표시됩니다.](docs/assets/readme/pr-summary-lines-ko.png)
-
 ### 프로젝트 파일
 
-**[평소 쓰던 폴더의 파일](https://work-system.dalpha.so/ko/docs/files/browse/)을 그대로 열고 저장합니다.** Work System에서 고친 내용을 다른 편집기에서 이어서 작업할 수 있고, Agent가 바꾼 내용도 같은 폴더에서 `git diff`로 확인할 수 있습니다.
+**Work System과 평소 쓰던 편집기는 [같은 폴더의 파일](https://work-system.dalpha.so/ko/docs/files/browse/)을 열고 저장합니다.** 내가 직접 수정한 부분과 Agent가 고친 부분을 모두 `git diff`로 확인할 수 있습니다.
 
 #### Markdown 블록 편집기
 
-[Markdown](https://work-system.dalpha.so/ko/docs/files/markdown/) 파일을 **Notion처럼 블록 단위로 편집**합니다. `/`를 입력해 제목이나 체크리스트, 표를 넣고 왼쪽의 점 여섯 개를 끌어 순서를 바꿉니다. 저장한 `.md` 파일은 텍스트 편집기에서도 그대로 읽을 수 있습니다.
+[Markdown](https://work-system.dalpha.so/ko/docs/files/markdown/) 파일을 **Notion처럼 블록 단위로 편집**합니다. `/`를 입력해 제목이나 체크리스트, 표를 넣고 왼쪽의 점 여섯 개를 끌어 순서를 바꿉니다. 저장한 `.md` 파일은 다른 텍스트 편집기에서도 그대로 열어 수정할 수 있습니다.
 
 ![워크숍 계획서에서 체크리스트와 시간표를 편집하다가 블록 손잡이 옆에서 슬래시 메뉴를 연 모습](docs/assets/readme/markdown-blocks-ko.png)
 
@@ -140,7 +146,7 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 #### PDF와 미디어
 
-[PDF](https://work-system.dalpha.so/ko/docs/files/media/)에서 검색이나 썸네일로 원하는 페이지를 찾아 확대하거나 회전하세요. 연속 스크롤과 한 페이지, 두 페이지 보기를 지원합니다. [Media](https://work-system.dalpha.so/ko/docs/files/media/)로는 문서 옆에 이미지를 크게 열거나 오디오와 동영상을 재생할 수 있습니다.
+[PDF](https://work-system.dalpha.so/ko/docs/files/media/)에서 본문을 검색하거나 썸네일로 원하는 페이지를 찾아 확대·축소하고 회전할 수 있습니다. 연속 스크롤과 한 페이지, 두 페이지 보기를 지원합니다. [Media](https://work-system.dalpha.so/ko/docs/files/media/)로는 문서 옆에 이미지를 크게 열거나 오디오와 동영상을 재생할 수 있습니다.
 
 ![같은 프로젝트에서 행사 안내 PDF와 입장권 이미지를 나란히 연 모습](docs/assets/readme/studio-viewing.png)
 
@@ -154,17 +160,17 @@ Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니�
 
 ![광고 테이블에서 추가한 두 행은 초록색, 상태를 바꾼 셀은 주황색으로 표시됩니다.](docs/assets/readme/branch-table-ko.png)
 
-GitHub 저장소 없이 [데이터만 PR로 올릴 수도 있습니다](https://work-system.dalpha.so/ko/docs/data/changes/). 검토자는 행과 셀의 변경 전후를 비교하고, 테이블 구조까지 확인한 뒤 댓글을 달거나 변경안을 승인합니다.
+GitHub 저장소 없이 [데이터만 PR로 올릴 수도 있습니다](https://work-system.dalpha.so/ko/docs/data/changes/). 검토자는 행과 셀의 변경 전후를 비교하고 특정 셀에 댓글을 달 수 있습니다. 승인하기 전에 테이블 구조가 어떻게 달라지는지도 확인할 수 있습니다.
 
 ![광고 상태가 active에서 paused로 바뀐 행 바로 아래에 검토자의 댓글이 보입니다.](docs/assets/readme/row-comments-ko.png)
 
 #### 문서와 스레드의 SQL 차트
 
-[문서나 대화에 SQL 쿼리](https://work-system.dalpha.so/ko/docs/data/queries/)를 넣으면 결과를 표와 차트로 볼 수 있습니다. **같은 쿼리로 일반 스레드에서는 원본을, PR 설명에서는 변경 후의 수치를 볼 수 있습니다.** 승인 전에 실제 수치가 어떻게 달라질지 비교해 보세요.
+[문서, 스레드, PR에 SQL 쿼리](https://work-system.dalpha.so/ko/docs/data/queries/)를 넣으면 결과를 표나 차트로 볼 수 있습니다. **일반 스레드에서 쿼리를 실행하면 원본 데이터를 조회합니다. PR 설명에서 같은 쿼리를 실행하면 제안한 변경 사항까지 반영한 결과가 나옵니다.** 승인 전에 실제 수치가 어떻게 달라질지 비교해 보세요.
 
 ![왼쪽은 원본으로 계산한 하루 예산, 오른쪽은 PR의 데이터 변경을 반영한 하루 예산입니다.](docs/assets/readme/compare-budgets-ko.png)
 
-*왼쪽은 원본 데이터, 오른쪽은 PR의 변경 사항을 반영한 데이터로 같은 쿼리를 실행한 결과입니다.*
+*왼쪽은 원본을 기준으로 계산한 값이고, 오른쪽은 PR을 반영했을 때의 값입니다.*
 
 자주 쓰는 계산식은 [Metric](https://work-system.dalpha.so/ko/docs/data/metrics/)으로 정의해 여러 보고서에서 같은 기준으로 쓸 수 있습니다. 쿼리 결과는 각자의 데이터베이스 권한에 따라 달라집니다.
 
@@ -182,11 +188,11 @@ GitHub 저장소 없이 [데이터만 PR로 올릴 수도 있습니다](https://
 
 #### 커스텀 파일과 전용 편집기
 
-팀에서 쓰는 파일 형식에 맞춰 Agent와 함께 전용 편집기를 만들 수 있습니다. [폴더를 파일 하나처럼 여는 플러그인](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)을 쓰면 팀원은 여러 파일을 한 화면에서 편집하고 Agent는 폴더 안의 파일을 직접 수정합니다. Git에는 각 파일의 변경 이력이 따로 남습니다.
+팀에서 쓰는 파일 형식에 맞춰 [Agent와 함께 전용 편집기를 만들 수 있습니다](https://work-system.dalpha.so/ko/docs/plugins/build/). [폴더를 파일 하나처럼 여는 플러그인](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)을 쓰면 팀원은 여러 파일을 한 화면에서 편집하고 Agent는 폴더 안의 파일을 직접 수정합니다. Git에는 각 파일의 변경 이력이 따로 남습니다.
 
 ![캠페인 폴더 하나를 예산 편집기로 열어 채널별 지출과 광고비 대비 매출을 확인합니다.](docs/assets/readme/spring-sale-campaign-ko.webp)
 
-[Campaigns 예시 열기](https://work-system.dalpha.so/ko/#/s/campaign) · [Agent와 플러그인 만들기](https://work-system.dalpha.so/ko/docs/plugins/build/) · [플러그인 기여하기](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
+[Campaigns 예시 열기](https://work-system.dalpha.so/ko/#/s/campaign) · [플러그인 기여하기](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
 
 ### 검색과 탭
 
