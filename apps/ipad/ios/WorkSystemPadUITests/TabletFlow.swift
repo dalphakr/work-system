@@ -172,30 +172,20 @@ import XCTest
         }
     }
 
-    // Arm the fixture only after this test has authenticated and persisted
-    // an open thread. XCTest can schedule a separate restore case first.
-    private func verifyNotificationRestore() async throws {
-        #if targetEnvironment(simulator)
-        let env = ProcessInfo.processInfo.environment
-        guard env["PAD_TEST_SUITE"] == "conversations" else { return }
-        let origin = try XCTUnwrap(env["PAD_ORIGIN"])
-        func checkpoint(_ step: String) async throws -> Int {
-            let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
-            guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
-            let timeout: TimeInterval = step == "readyForPermission" ? 85 : 20
-            var request = URLRequest(url: url, timeoutInterval: timeout)
-            request.httpMethod = "POST"
-            request.setValue("alert", forHTTPHeaderField: "X-XCTest")
-            let (_, response) = try await URLSession.shared.data(for: request)
-            return try XCTUnwrap(response as? HTTPURLResponse).statusCode
-        }
+    #if targetEnvironment(simulator)
+    private func alertCheckpoint(_ step: String, at origin: String) async throws -> Int {
+        let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
+        guard url.scheme == "http", url.host == "127.0.0.1" else { throw URLError(.badURL) }
+        let timeout: TimeInterval = step == "readyForPermission" ? 85 : 20
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "POST"
+        request.setValue("alert", forHTTPHeaderField: "X-XCTest")
+        let (_, response) = try await URLSession.shared.data(for: request)
+        return try XCTUnwrap(response as? HTTPURLResponse).statusCode
+    }
 
-        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
-        let armed = try await checkpoint("arm")
-        if armed == 204 { return } // Outside the dedicated CI suite.
-        XCTAssertEqual(armed, 200)
-        app.launch()
-        let checked = try await checkpoint("readyForPermission")
+    private func verifyNotificationPermission(at origin: String) async throws {
+        let checked = try await alertCheckpoint("readyForPermission", at: origin)
         guard checked == 200 else {
             capture("Missing authenticated notification support check")
             return XCTFail("The restored app did not check notification support")
@@ -214,15 +204,16 @@ import XCTest
         }
         allow.tap()
         XCTAssertTrue(prompt.waitForNonExistence(timeout: 10))
-        // A server request alone cannot prove that the restored web view painted.
-        let reply = try wait(label("The table can stay above"), "Restored thread after notification permission", 45)
-        XCTAssertTrue(reply.frame.intersects(web.frame), "Restored thread content must be visible")
-        capture("Restored workspace after notification permission")
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+    }
+
+    private func verifyTerminatedAlert(at origin: String) async throws {
         app.terminate()
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
 
-        let sent = try await checkpoint("alert")
+        let sent = try await alertCheckpoint("alert", at: origin)
         XCTAssertEqual(sent, 200)
+        let board = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         let notice = board.descendants(matching: .any).matching(
             NSPredicate(format: "label CONTAINS[c] %@", "You have a new notification")).firstMatch
         if !notice.waitForExistence(timeout: 3) || !notice.isHittable {
@@ -234,8 +225,8 @@ import XCTest
         capture("Terminated app notification")
         XCTAssertTrue(visible, "SpringBoard must display the simulator alert")
         XCTAssertEqual(app.state, .notRunning)
-        #endif
     }
+    #endif
 
     private func checkpoint(_ step: String, at origin: String, timeout: TimeInterval = 15) async throws {
         let url = try XCTUnwrap(URL(string: origin + "/api/commands/simulator." + step))
@@ -284,17 +275,32 @@ import XCTest
         try await checkpoint("waitResume", at:address)
         try reading("07 Resume", source:source, reply:reply)
         app.terminate()
-        try await verifyNotificationRestore()
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 10))
+        // Use the normal cold restore of the authenticated thread. The
+        // permission prompt must clear before checking both restored panes.
+        #if targetEnvironment(simulator)
+        var verifyAlert = false
+        if ProcessInfo.processInfo.environment["PAD_TEST_SUITE"] == "conversations" {
+            let armed = try await alertCheckpoint("arm", at: address)
+            XCTAssertTrue(armed == 200 || armed == 204)
+            verifyAlert = armed == 200
+        }
+        #endif
         app.launch()
+        #if targetEnvironment(simulator)
+        if verifyAlert { try await verifyNotificationPermission(at: address) }
+        #endif
         try wait(channel,"Restored account",45)
         try reading("08 Return", source:source, reply:reply)
 
         // Choose the reply composer in the lower pane, not the channel one.
-        let toggles = web.descendants(matching:.any).matching(NSPredicate(format:"label == %@", "Private"))
+        let toggles = web.switches.matching(NSPredicate(format:"label == %@", "Private"))
         try wait(toggles.firstMatch, "Private control")
+        let bounds = web.frame
         let privacy = try XCTUnwrap(toggles.allElementsBoundByIndex
-            .filter { $0.isHittable && $0.frame.midY > web.frame.midY }
+            .filter { bounds.contains($0.frame) && $0.frame.midY > bounds.midY }
             .max { $0.frame.midY < $1.frame.midY })
+        XCTAssertTrue(privacy.wait(for: \.isHittable, toEqual: true, timeout: 10))
         let input = privacy.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
             .withOffset(CGVector(dx:0, dy:-44))
         privacy.tap()
@@ -327,6 +333,11 @@ import XCTest
         try reading("12 Restored in dark mode", source:source, reply:reply, dark:true)
         try await checkpoint("light", at:address, timeout:50)
         try reading("12 Back to light", source:source, reply:reply, dark:false)
+        // A transient banner or an open Notification Center can intercept
+        // touches. Leave SpringBoard for the final, terminated-app check.
+        #if targetEnvironment(simulator)
+        if verifyAlert { try await verifyTerminatedAlert(at: address) }
+        #endif
     }
 
     private func verifySharedTable(_ address: String) async throws {
