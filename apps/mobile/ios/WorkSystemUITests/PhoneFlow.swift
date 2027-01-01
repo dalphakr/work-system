@@ -721,12 +721,30 @@ final class PhoneFlow: XCTestCase {
         p.close()
         p.more()
         p.native("View context")
-        p.text("Sent as written. No summary yet.")
+        p.wait(p.app.navigationBars["Thread context"].firstMatch, "Thread context")
+
+        // The same status can persist across tabs. Identify the loaded panel
+        // by its own content before checking either sentence in WebKit.
+        func contextText(_ phrase: String) {
+            let match = p.web.descendants(matching: .any).matching(NSPredicate(
+                format: "label CONTAINS %@ OR value CONTAINS %@", phrase, phrase
+            )).firstMatch
+            p.wait(match, "Thread context: " + phrase)
+            XCTAssertTrue(match.frame.intersects(p.web.frame), "Offscreen context: " + phrase)
+        }
+        func asWritten(showing content: String) {
+            contextText(content)
+            // WebKit need not expose the paragraph as one static text label.
+            contextText("Sent as written.")
+            contextText("No summary yet.")
+        }
+
+        asWritten(showing: "No earlier messages")
         p.capture("34-context")
         p.control("Body").tap()
-        p.text("Kicking off the mobile pass")
+        contextText("Kicking off the mobile pass")
         p.control("Replies").tap()
-        p.text("Sent as written. No summary yet.")
+        asWritten(showing: "I’ll check the numbers.")
         p.back()
         p.exact("Add reaction")
         p.wait(p.web.searchFields.firstMatch, "Emoji picker")
