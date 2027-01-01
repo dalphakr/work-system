@@ -19,6 +19,7 @@ import { PostedConversationBody } from "./posted-conversation-body";
 import { PostedThreadActions } from "./posted-thread-actions";
 import { type Selected, ThreadMenu } from "./thread-menu";
 import { threadRowGutter, useThreadRowOpen } from "./thread-row-open";
+import { TranscriptAction } from "./transcription/reader";
 
 function ShareRowTarget({
   thread,
@@ -97,6 +98,9 @@ export function ShareRows({
               author={author}
               location={location}
               {...threadTimestamp(row, size)}
+              afterTimestamp={
+                row.transcription && <TranscriptAction row={row} />
+              }
               openLink={
                 <LocationLink
                   element="thread"

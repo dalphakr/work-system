@@ -73,11 +73,7 @@ import {
 import { useDisplayedThreadReactions } from "./thread-reactions";
 import { threadRowGutter } from "./thread-row-open";
 import { recordingRoot } from "./transcription/native";
-import {
-  hasTranscriptReceipt,
-  RecordingProgress,
-  TranscriptBadge,
-} from "./transcription/posts";
+import { RecordingProgress, transcriptMetadata } from "./transcription/posts";
 import { isRecordingPlaceholder } from "./transcription/posts-title";
 import { MeetingReader } from "./transcription/reader";
 
@@ -385,7 +381,7 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
             }
             withAgent={agentBadge(post)}
             {...threadTimestamp(post, feedSize)}
-            afterTimestamp={hasTranscriptReceipt(post) && <TranscriptBadge />}
+            afterTimestamp={transcriptMetadata(post)}
             saved={!!savedState}
             status={post.isPrivate ? "private" : undefined}
             headerAction={

@@ -87,7 +87,6 @@ export interface RootPostProps {
   attachments?: React.ReactNode;
   reactions?: ThreadReaction[];
   reactionsDisabled?: boolean;
-  transcriptAction?: React.ReactNode;
   sectionCounts: ThreadSectionCounts;
   showIssues?: boolean;
   section?: ThreadSection;
@@ -133,7 +132,6 @@ export function RootPost({
   attachments,
   reactions = [],
   reactionsDisabled = false,
-  transcriptAction,
   sectionCounts,
   showIssues = true,
   section = "replies",
@@ -206,7 +204,6 @@ export function RootPost({
         >
           <SmilePlusIcon />
         </Button>
-        {transcriptAction}
         {status === "private" && onMakePublic ? (
           <Button variant="outline" size="sm" onClick={onMakePublic}>
             Make public

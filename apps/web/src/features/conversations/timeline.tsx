@@ -263,15 +263,14 @@ import {
   topicPost,
 } from "./transcription/native";
 import {
-  hasTranscriptReceipt,
   inProgress,
   PendingRecording,
   RecordingProgress,
-  TranscriptBadge,
+  transcriptMetadata,
   useReceipts,
 } from "./transcription/posts";
 import { isRecordingPlaceholder } from "./transcription/posts-title";
-import { MeetingReader, TranscriptAction } from "./transcription/reader";
+import { MeetingReader } from "./transcription/reader";
 
 import { observeVisibleReplies } from "./visible-replies";
 import "./private-replies.css";
@@ -2548,7 +2547,7 @@ function Pane(p: TimelineProps) {
             }
             location={location}
             {...threadTimestamp(row, threadSize)}
-            afterTimestamp={hasTranscriptReceipt(row) && <TranscriptBadge />}
+            afterTimestamp={transcriptMetadata(row, serverRow(row))}
             withAgent={agentBadge(row)}
             status={
               row.isPrivate && !(detail && post?.isPrivate)
@@ -3754,9 +3753,7 @@ function Pane(p: TimelineProps) {
                     showIssues={!!room.projectId}
                     size={threadSize}
                     author={author(post)}
-                    afterTimestamp={
-                      hasTranscriptReceipt(post) && <TranscriptBadge />
-                    }
+                    afterTimestamp={transcriptMetadata(post, serverRow(post))}
                     editor={editor(post, room.canPost)}
                     notSynced={notSynced.has(post.id)}
                     withAgent={agentBadge(
@@ -3798,10 +3795,6 @@ function Pane(p: TimelineProps) {
                     }))}
                     reactionsDisabled={
                       !serverRow(post) || !room.canPost || !!post.deletedAt
-                    }
-                    transcriptAction={
-                      serverRow(post) &&
-                      post.transcription && <TranscriptAction row={post} />
                     }
                     section={section}
                     sectionCounts={{

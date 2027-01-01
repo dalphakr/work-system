@@ -45,7 +45,7 @@ export function OriginalTranscriptButton({
       data-original-transcript=""
       variant="ghost"
       size="icon-sm"
-      className="relative text-foreground"
+      className="relative -my-0.5 -ms-1 text-muted-foreground focus-visible:text-foreground active:text-foreground"
       aria-label={originalTranscriptLabel}
       aria-haspopup="dialog"
       onClick={(event) => {

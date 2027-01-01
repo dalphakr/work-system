@@ -25,6 +25,7 @@ import { waitingForMacConsent } from "./legacy";
 import { ModelAction, RecordingChoice } from "./models";
 import { recordingRoot } from "./native";
 import { RecordingStatus } from "./posts-status";
+import { TranscriptAction } from "./reader";
 import { type Receipt, recordingDecisions, useDecisions } from "./selection";
 
 type Access = Pick<ScreenProps, "command" | "session">;
@@ -34,6 +35,12 @@ export function inProgress(post?: TranscriptionPost) {
 
 export function hasTranscriptReceipt(row: ConversationThread) {
   return recordingRoot(row) && row.transcription?.status !== "ready";
+}
+
+export function transcriptMetadata(row: ConversationThread, posted = true) {
+  if (!row.transcription) return null;
+  if (hasTranscriptReceipt(row)) return <TranscriptBadge />;
+  return posted ? <TranscriptAction row={row} /> : null;
 }
 
 export function TranscriptBadge() {

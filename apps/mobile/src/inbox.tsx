@@ -89,7 +89,7 @@ import {
   relativeTime,
   threadEntry,
 } from "./navigation";
-import { IssueRow, RowActions } from "./posts";
+import { IssueRow, RowActions, TranscriptMetadata } from "./posts";
 import { useHold } from "./press";
 import { PrivateBadge } from "./private-badge";
 import { readableBranch, visibleTo } from "./private-threads";
@@ -764,7 +764,7 @@ function FeedRow({
           )}
         </HeldRow>,
       ),
-    ".m-row-actions,.reply-draft,.done-btn",
+    ".m-row-actions,.reply-draft,.done-btn,[data-original-transcript]",
   );
   const where = (
     <span className="where">
@@ -947,9 +947,13 @@ function FeedRow({
             <div className="col">
               <span className="nameline">
                 <b>{name}</b>
-                <time>{time}</time>
-                {processingRecording(post) && <TranscriptBadge />}
-                {post.isPrivate && <PrivateBadge />}
+                <TranscriptMetadata
+                  post={feed === "Threads" ? post : undefined}
+                >
+                  <time>{time}</time>
+                  {processingRecording(post) && <TranscriptBadge />}
+                  {post.isPrivate && <PrivateBadge />}
+                </TranscriptMetadata>
               </span>
               {item}
             </div>

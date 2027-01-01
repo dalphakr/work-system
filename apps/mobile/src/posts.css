@@ -488,24 +488,6 @@
 .m-reactions > :where(button:not([data-reaction])) {
   justify-content: flex-start;
 }
-.m-reactions > [data-original-transcript] {
-  width: var(--m-hit);
-  height: var(--m-hit);
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: 0;
-}
-.m-reactions > [data-original-transcript] > svg[aria-hidden] {
-  width: 16px;
-  height: 16px;
-  stroke-width: 2;
-}
-.m-reactions > [data-original-transcript]:active > svg[aria-hidden] {
-  background: var(--muted);
-}
 .m-reactions > button:not([data-reaction]) > span {
   padding-inline: 9px;
   color: var(--m-ink-2);
@@ -1006,6 +988,98 @@
 .dark .m-post .m-markdown .m-attachment-state {
   color: var(--m-ink-2);
 }
+/* Keep the source target clear of the first line and the timestamp menu. */
+.m-post .m-byline:has(.m-source-meta),
+.f-post .nameline:has(.m-source-meta) {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-height: var(--m-hit);
+  --source-inset: 8px;
+  margin-block-start: calc(-1 * var(--source-inset));
+}
+.m-post .m-byline:has(.m-source-meta) .m-author {
+  min-width: 0;
+  max-width: none;
+}
+.m-byline:has(.m-source-meta) .m-author > .f-avatar {
+  top: var(--source-inset);
+}
+.m-byline:has(.m-source-meta) .m-author::before {
+  top: calc(var(--source-inset) - 4px);
+}
+.m-source-meta {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  max-width: calc(100% + 8px);
+  margin-inline-end: -8px;
+}
+.m-source-meta .private-post {
+  margin-inline-start: 6px;
+}
+.m-source-meta [data-original-transcript] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--m-hit);
+  height: var(--m-hit);
+  margin: 0;
+  padding: 0;
+  color: var(--m-ink-2);
+  background: transparent;
+  border: 0;
+}
+.m-source-meta [data-original-transcript] > svg[aria-hidden] {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+.m-source-meta [data-original-transcript]:is(:active, :focus-visible) {
+  color: var(--m-ink);
+}
+.m-source-meta [data-original-transcript]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -4px;
+}
+.m-byline:has(.m-source-meta):has(> .m-icon:focus-visible) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.m-byline:has(> .m-icon:focus-visible) .m-source-meta {
+  margin-inline-end: 0;
+  max-width: 100%;
+}
+.m-byline:has(.m-source-meta) > .m-icon:focus-visible {
+  position: relative;
+  inset: auto;
+  flex: none;
+  margin: 0;
+}
+.m-byline .m-source-meta .m-when {
+  margin: 0;
+  min-width: var(--m-hit);
+}
+.m-thread-stream [data-root] .m-source-meta .m-when {
+  overflow-wrap: normal;
+}
+.m-thread-stream [data-root] .m-source-meta .m-when time {
+  text-wrap: balance;
+}
+@media (max-width: 374px) {
+  .m-thread-stream [data-root] .m-byline:has(.m-source-meta .private-post) {
+    --source-inset: 0px;
+    flex-wrap: wrap;
+    row-gap: 0;
+    .m-author {
+      width: 100%;
+    }
+  }
+}
+
 .m-post .m-markdown[data-large-files] .m-attachment-state {
   padding-inline: 12px;
 }

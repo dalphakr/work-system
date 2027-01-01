@@ -1979,31 +1979,53 @@ for (const mode of ["test", "ipad"]) {
         mode,
         root: { ...rootPost, transcription: { ...meeting, canManage: false } },
       });
-    const { MeetingReader, TranscriptAction } = await feature(
-      "transcription/reader.tsx",
-    );
+    const { MeetingReader } = await feature("transcription/reader.tsx");
+    const { transcriptMetadata } = await feature("transcription/posts.tsx");
     const { PostedThreadActions } = await feature("posted-thread-actions.tsx");
     const { RootPost } = await loader.ssrLoadModule(
       "@work-system/ui/patterns/thread/root-post",
     );
-    const row = (thread) =>
+    const { ThreadRow } = await loader.ssrLoadModule(
+      "@work-system/ui/patterns/thread/thread-row",
+    );
+    const { ParentThread } = await loader.ssrLoadModule(
+      "@work-system/ui/patterns/thread/parent-thread",
+    );
+    const actions = (thread) =>
       h(PostedThreadActions, {
         thread: { replyCount: 0, shareCount: 0, ...thread },
         viewer: session.member,
         reactions: [],
         onAction: () => assert.fail("Unexpected thread action"),
       });
+    const byline = {
+      author: session.member,
+      timestamp: "Today",
+      timestampTitle: "December 31 at noon",
+    };
+    const row = (thread, posted = true) =>
+      h(ThreadRow, {
+        ...byline,
+        status: thread.isPrivate ? "private" : undefined,
+        afterTimestamp: transcriptMetadata(thread, posted),
+        actions: posted && actions(thread),
+        children: thread.body,
+      });
     const label = "View original transcript";
     show(
       h(
         MeetingReader,
         { p },
+        h(
+          ParentThread,
+          { ...byline, actions: actions(rootPost) },
+          rootPost.body,
+        ),
         h(RootPost, {
-          author: session.member,
-          timestamp: "Today",
+          ...byline,
           reactionsDisabled: true,
           sectionCounts: { replies: 2, issues: 0, files: 0, shares: 0 },
-          transcriptAction: h(TranscriptAction, { row: rootPost }),
+          afterTimestamp: transcriptMetadata(rootPost),
         }),
         row({
           ...schedule,
@@ -2015,6 +2037,8 @@ for (const mode of ["test", "ipad"]) {
           },
         }),
         row(turnPost(original[2])),
+        row({ ...rootPost, isPrivate: true }),
+        row(rootPost, false),
         row({ ...rootPost, transcription: undefined }),
         row({
           ...rootPost,
@@ -2026,20 +2050,58 @@ for (const mode of ["test", "ipad"]) {
       ),
     );
     const controls = buttons(label, document);
-    assert.equal(controls.length, 3);
-    assert.equal(controls[0].previousElementSibling.ariaLabel, "Add reaction");
+    assert.equal(controls.length, 4);
+    for (const [index, control] of controls.entries()) {
+      const header = control.parentElement;
+      assert.equal(header.dataset.slot, "thread-header");
+      assert.ok(header.querySelector('[data-slot="thread-author-name"]'));
+      assert.equal(
+        control.previousElementSibling.textContent,
+        index === 3 ? "Private" : "Today",
+      );
+      assert.equal(control.textContent, "");
+      assert.equal(control.closest("button button, a button"), null);
+      assert.equal(
+        control.closest("article").dataset.slot,
+        index ? "thread-row" : "root-post",
+      );
+    }
     assert.equal(
-      controls[1].previousElementSibling.ariaLabel,
-      "Share, 0 shares",
+      document.querySelector(
+        '[data-slot="parent-thread"] [data-original-transcript]',
+      ),
+      null,
     );
-    assert.equal(controls[1].nextElementSibling.ariaLabel, "1 issue");
-    assert.equal(controls[2].nextElementSibling, null);
+    const reactions = document.querySelector(
+      '[data-slot="root-post-reactions"]',
+    );
+    assert.equal(reactions.lastElementChild.ariaLabel, "Add reaction");
+    const linked = controls[1].closest("article");
+    assert.equal(
+      button("Share, 0 shares", linked).nextElementSibling.ariaLabel,
+      "1 issue",
+    );
+    assert.equal(
+      button("Share, 0 shares", controls[2].closest("article"))
+        .nextElementSibling,
+      null,
+    );
+    assert.equal(
+      document.querySelector(
+        '[data-slot="thread-actions"] [data-original-transcript]',
+      ),
+      null,
+    );
     assert.ok(!reads.includes("transcription.get"));
-    for (const [index, selected] of [null, "00:01", "06:10"].entries()) {
+    for (const [index, selected] of [null, "00:01", "06:10", null].entries()) {
       const control = controls[index];
       assert.equal(control.getAttribute("aria-haspopup"), "dialog");
       assert.ok(control.querySelector("svg.lucide-audio-lines"));
-      control.focus();
+      if (index === 1) {
+        control.previousElementSibling.focus();
+        await user.tab();
+        assert.equal(document.activeElement, control);
+      } else control.focus();
       await user.keyboard(index === 1 ? " " : "{Enter}");
       await until(() => button("Select 00:01"));
       if (selected)
@@ -2058,6 +2120,56 @@ for (const mode of ["test", "ipad"]) {
     assert.deepEqual(writes, []);
   });
 }
+
+test("A shared speaker post opens its own original from the byline without opening the thread", async (t) => {
+  const { feature, loader, show, h, user, p, visits } = await readerFixture(t);
+  const { MeetingReader } = await feature("transcription/reader.tsx");
+  const { ShareRows } = await feature("share-rows.tsx");
+  const { FrameNavigation } = await loader.ssrLoadModule(
+    "/src/location-link.tsx",
+  );
+  const access = {
+    ...p,
+    command: (def, ...args) =>
+      def.name === "channel.list"
+        ? Promise.resolve([])
+        : p.command(def, ...args),
+  };
+  show(
+    h(
+      FrameNavigation.Provider,
+      { value: { navigate: p.navigate, drawer: false } },
+      h(
+        MeetingReader,
+        { p: access },
+        h(ShareRows, {
+          p: access,
+          post: rootPost,
+          rows: [
+            {
+              ...turnPost(original[1]),
+              replyCount: 0,
+              shareCount: 0,
+              reactions: [],
+            },
+          ],
+          size: "compact",
+        }),
+      ),
+    ),
+  );
+  const controls = buttons("View original transcript", document);
+  assert.equal(controls.length, 1);
+  const [control] = controls;
+  assert.equal(control.parentElement.dataset.slot, "thread-header");
+  assert.equal(control.nextElementSibling.textContent, "in Conversation");
+  await user.click(control);
+  await until(() => button("Select 00:04"));
+  assert.equal(button("Select 00:04").getAttribute("aria-current"), "true");
+  await user.keyboard("{Escape}");
+  await until(() => !dialog() && document.activeElement === control);
+  assert.deepEqual(visits, []);
+});
 
 test("Root search retains position across Back, corrects only one utterance and supports Undo", async (t) => {
   const { user, item, actions, writes, reads } = await openMenu(t, rootPost);
@@ -2367,12 +2479,15 @@ test("Processing receipt badge follows the native time and topic titles are shar
   const { ThreadRow } = await loader.ssrLoadModule(
     "@work-system/ui/patterns/thread/thread-row",
   );
-  const { TranscriptBadge } = await feature("transcription/posts.tsx");
+  const { transcriptMetadata } = await feature("transcription/posts.tsx");
   show(
     h(ThreadRow, {
       author: { name: "Recorder" },
       timestamp: "10:15 AM",
-      afterTimestamp: h(TranscriptBadge),
+      afterTimestamp: transcriptMetadata({
+        ...rootPost,
+        transcription: { ...meeting, status: "organizing" },
+      }),
     }),
   );
   const header = document.querySelector('[data-slot="thread-header"]');

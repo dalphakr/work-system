@@ -81,7 +81,6 @@ import {
   useDirects,
   usePeople,
   useRead,
-  type WorkspaceUI,
 } from "./workspace";
 import "./posts.css";
 
@@ -311,10 +310,26 @@ function Reaction({
     </button>
   );
 }
-function originalAction(ui: WorkspaceUI, post: Thread) {
-  if (!hasOriginalTranscript(post) || !visibleTo(post, ui.me.member.id))
-    return null;
-  return <OriginalTranscriptButton onOpen={() => showTranscript(ui, post)} />;
+export function TranscriptMetadata({
+  post,
+  children,
+}: {
+  post?: Thread;
+  children: ReactNode;
+}) {
+  const ui = useApp();
+  if (
+    !post ||
+    !hasOriginalTranscript(post) ||
+    !visibleTo(post, ui.me.member.id)
+  )
+    return children;
+  return (
+    <span className="m-source-meta">
+      {children}
+      <OriginalTranscriptButton onOpen={() => showTranscript(ui, post)} />
+    </span>
+  );
 }
 
 function ReactionBar({ post, writable }: { post: Thread; writable: boolean }) {
@@ -348,7 +363,6 @@ function ReactionBar({ post, writable }: { post: Thread; writable: boolean }) {
             </span>
           </button>
         )}
-        {originalAction(ui, post)}
         {writable && post.isPrivate && !post.transcription && (
           <PublicationShortcut post={post} />
         )}
@@ -381,7 +395,6 @@ export function RowActions({
     <div className="m-row-actions">
       <ThreadActions
         showLinks={false}
-        transcriptAction={originalAction(ui, post)}
         reactions={{
           count: post.reactions.reduce((sum, group) => sum + group.count, 0),
           emojis: post.reactions.map(({ emoji }) => emoji),
@@ -974,52 +987,54 @@ function Message({
         {post.authorAgent && ui.route.kind === "thread" && (
           <span className="f-badge m-agent-label">Agent</span>
         )}
-        <button
-          className="m-when"
-          type="button"
-          data-transcript={
-            (!root && post.transcription?.status === "ready") || undefined
-          }
-          data-apple-trigger={root ? undefined : system?.token}
-          onClick={(e) => {
-            if (root) return open();
-            // Otherwise the closing sheet restores the extended touch target
-            // as a keyboard focus ring over the first line of speech.
-            if (
-              post.transcription?.status === "ready" &&
-              document.documentElement.dataset.input === "touch" &&
-              e.detail > 0
-            )
-              e.currentTarget.blur();
-            if (system) {
-              system.present(e.currentTarget);
-              const draft = document.activeElement;
+        <TranscriptMetadata post={post}>
+          <button
+            className="m-when"
+            type="button"
+            data-transcript={
+              (!root && post.transcription?.status === "ready") || undefined
+            }
+            data-apple-trigger={root ? undefined : system?.token}
+            onClick={(e) => {
+              if (root) return open();
+              // Otherwise the closing sheet restores the extended touch target
+              // as a keyboard focus ring over the first line of speech.
               if (
-                draft instanceof HTMLElement &&
-                draft.matches(".m-writing[contenteditable=true]")
+                post.transcription?.status === "ready" &&
+                document.documentElement.dataset.input === "touch" &&
+                e.detail > 0
               )
-                draft.blur();
-            } else menu();
-          }}
-          aria-haspopup={root ? undefined : system ? "menu" : "dialog"}
-          aria-label={
-            root
-              ? `Reply to ${name} at ${displayTime(when)}`
-              : `Message actions for ${name}`
-          }
-          aria-description={displayTime(when)}
-        >
-          <time dateTime={when}>
-            {(root ? threadTime : timeFormat).format(new Date(when))}
-          </time>
-          <span className="m-removing-time" aria-hidden>
-            Deleting…
-          </span>
-          {!editing && !post.isPrivate && post.editedAt && (
-            <small>(edited)</small>
-          )}
-        </button>
-        {post.isPrivate && <PrivateBadge />}
+                e.currentTarget.blur();
+              if (system) {
+                system.present(e.currentTarget);
+                const draft = document.activeElement;
+                if (
+                  draft instanceof HTMLElement &&
+                  draft.matches(".m-writing[contenteditable=true]")
+                )
+                  draft.blur();
+              } else menu();
+            }}
+            aria-haspopup={root ? undefined : system ? "menu" : "dialog"}
+            aria-label={
+              root
+                ? `Reply to ${name} at ${displayTime(when)}`
+                : `Message actions for ${name}`
+            }
+            aria-description={displayTime(when)}
+          >
+            <time dateTime={when}>
+              {(root ? threadTime : timeFormat).format(new Date(when))}
+            </time>
+            <span className="m-removing-time" aria-hidden>
+              Deleting…
+            </span>
+            {!editing && !post.isPrivate && post.editedAt && (
+              <small>(edited)</small>
+            )}
+          </button>
+          {post.isPrivate && <PrivateBadge />}
+        </TranscriptMetadata>
         {processing && <TranscriptBadge />}
         {editing && (
           <span className="m-edit-marker">
@@ -1063,9 +1078,7 @@ function Message({
         )}
         {post.isIssue && <PostIssue post={post} root={root} open={open} />}
         {root ? (
-          (post.reactions.length > 0 ||
-            writable ||
-            hasOriginalTranscript(post)) && (
+          (post.reactions.length > 0 || writable) && (
             <ReactionBar post={post} writable={writable} />
           )
         ) : (

@@ -92,20 +92,12 @@ function useReader(row: ConversationThread) {
   return reader;
 }
 
-export function TranscriptAction({
-  row,
-  showLinks = false,
-}: {
-  row: ConversationThread;
-  showLinks?: boolean;
-}) {
+export function TranscriptAction({ row }: { row: ConversationThread }) {
   const reader = useReader(row);
   if (!reader) return null;
-  const hasLinks =
-    showLinks && row.linkCounts && Object.values(row.linkCounts).some(Boolean);
   return (
     <OriginalTranscriptButton
-      tooltipSide={isIPad() ? undefined : hasLinks ? "bottom" : "right"}
+      tooltipSide={isIPad() ? undefined : "right"}
       onOpen={(trigger) => reader.open(row, "original", trigger)}
     />
   );

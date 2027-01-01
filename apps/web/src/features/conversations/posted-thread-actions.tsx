@@ -12,7 +12,6 @@ import {
   useDisplayedThreadReactions,
   useThreadReaction,
 } from "./thread-reactions";
-import { TranscriptAction } from "./transcription/reader";
 
 export function PostedThreadActions({
   thread,
@@ -41,11 +40,6 @@ export function PostedThreadActions({
       shares={thread.shareCount}
       isPrivate={thread.isPrivate}
       canShare={!thread.dataReviewDiscussion}
-      transcriptAction={
-        thread.transcription && (
-          <TranscriptAction row={thread} showLinks={showLinks ?? true} />
-        )
-      }
       onAction={onAction}
     />
   );

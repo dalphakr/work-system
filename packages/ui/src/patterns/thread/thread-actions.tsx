@@ -11,7 +11,6 @@ import {
   SendIcon,
   SmilePlusIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { DescribedTooltip } from "./described-tooltip";
 import {
@@ -80,7 +79,6 @@ export interface ThreadActionsProps {
   isPrivate?: boolean;
   /** The Tooltip of the share button while it is off, such as `Make this thread public to share it.` (01 T-45). */
   shareHint?: string;
-  transcriptAction?: ReactNode;
   links?: ThreadLinkCounts;
   /**
    * False in DMs and the self chat, which can't hold Issues or pull requests
@@ -116,7 +114,6 @@ export function ThreadActions({
   canShare = true,
   isPrivate = false,
   shareHint,
-  transcriptAction,
   links = noLinks,
   showLinks = true,
   onAction,
@@ -221,7 +218,6 @@ export function ThreadActions({
         </DisabledHint>
       )}
 
-      {!replyOnly && context !== "review" && transcriptAction}
       {replyOnly || context === "review" || !showLinks ? null : (
         <LinkButtons links={links} onAction={onAction} />
       )}
