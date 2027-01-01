@@ -31,6 +31,9 @@ def firebase = [
     debug: firebaseResources('WORK_SYSTEM_ANDROID_GOOGLE_SERVICES_DEBUG', 'app.worksystem.mobile.debug'),
     release: firebaseResources('WORK_SYSTEM_ANDROID_GOOGLE_SERVICES_RELEASE', 'app.worksystem.mobile')
 ]
+// Internal builds update the installed test app and use its Firebase registration.
+// Keep WebView debugging disabled on builds shared with testers.
+if (firebase.debug) firebase.internal = firebase.debug
 
 android {
     namespace = 'app.worksystem.mobile'
@@ -43,13 +46,23 @@ android {
         applicationId = 'app.worksystem.mobile'
         minSdk = 28
         targetSdk = 37
-        versionCode = 2
-        versionName = '0.1.0'
+        versionCode = 3
+        versionName = '0.1.1'
     }
     buildTypes {
         debug {
             applicationIdSuffix = '.debug'
             versionNameSuffix = '-debug'
+        }
+        if (firebase.debug) {
+            internal {
+                initWith release
+                applicationIdSuffix = '.debug'
+                versionNameSuffix = '-test'
+                debuggable = false
+                signingConfig = signingConfigs.debug
+                matchingFallbacks = ['release']
+            }
         }
     }
     firebase.each { variant, options ->

@@ -44,6 +44,8 @@ import {
   TabsList,
   TabsTrigger,
 } from "@work-system/ui/components/ui/tabs";
+import type { createToastManager } from "@work-system/ui/components/ui/toast";
+import { cn } from "@work-system/ui/lib/utils";
 import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
 import {
   EllipsisVerticalIcon,
@@ -54,6 +56,7 @@ import {
   TriangleAlertIcon,
   UserRoundIcon,
 } from "lucide-react";
+import { useEffect, useRef } from "react";
 import type { ProjectVisibility } from "./new-project-dialog";
 
 export type ProjectRole = "owner" | "admin" | "member";
@@ -71,6 +74,30 @@ export type BrowseProject = {
 };
 
 export type BrowseProjectsSection = "active" | "archived";
+
+/** One transient notice per open directory, even when several projects are joining. */
+export function projectJoinWarning(
+  description?: string,
+): Parameters<ReturnType<typeof createToastManager>["add"]>[0] {
+  return {
+    id: "directory-join",
+    type: "warning",
+    title: (
+      <span data-directory-join-warning="">Couldn't join this project.</span>
+    ),
+    description,
+  };
+}
+
+/** Directory visibility alone never grants a destination, even in settings. */
+export function canOpenBrowseProject(
+  project: BrowseProject,
+  archived: boolean,
+) {
+  return (
+    project.role !== null || (!archived && project.visibility === "public")
+  );
+}
 
 export type BrowseProjectsDialogProps = {
   open: boolean;
@@ -128,11 +155,15 @@ export function BrowseProjectsDialog({
 }: BrowseProjectsDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-slot="browse-projects-dialog" className="sm:max-w-xl">
+      <DialogContent
+        data-slot="browse-projects-dialog"
+        // token-check-ignore-next-line: Match the dialog's horizontal viewport inset on short screens.
+        className="max-h-[calc(100dvh-2rem)] sm:max-w-xl"
+      >
         <DialogHeader>
           <DialogTitle>Browse projects</DialogTitle>
         </DialogHeader>
-        <DialogBody>
+        <DialogBody className="min-h-0">
           <InputGroup>
             <InputGroupAddon>
               <SearchIcon />
@@ -163,7 +194,7 @@ export function BrowseProjectsDialog({
           </Tabs>
           <div
             data-slot="browse-projects-list"
-            className="flex h-96 flex-col overflow-y-auto"
+            className="@container flex h-96 min-h-0 flex-col overflow-y-auto"
           >
             {status === "loading" &&
               skeletonRows.map((row) => (
@@ -268,68 +299,108 @@ function BrowseProjectRow({
   unarchiving?: boolean;
   onDelete?: (projectId: string) => void;
 }) {
+  const canOpen = canOpenBrowseProject(project, archived);
+  const name = useRef<HTMLButtonElement>(null);
+  const join = useRef<HTMLButtonElement>(null);
+  const requested = useRef(false);
+  useEffect(() => {
+    if (!requested.current || (joining && !project.role)) return;
+    const frame = requestAnimationFrame(() => {
+      requested.current = false;
+      const target = project.role ? name.current : join.current;
+      const doc = target?.ownerDocument;
+      // Leave focus alone if the user moved to search or another project.
+      if (
+        doc &&
+        (doc.activeElement === doc.body || doc.activeElement === join.current)
+      )
+        target?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [joining, project.role]);
   return (
     <Item
       data-slot="browse-project"
       size="sm"
-      className="relative flex-nowrap hover:bg-muted has-[button[data-slot=browse-project-open]:focus-visible]:ring-3 has-[button[data-slot=browse-project-open]:focus-visible]:ring-ring"
+      className={cn(
+        "relative min-w-0 shrink-0 flex-col items-stretch gap-1",
+        canOpen &&
+          "hover:bg-muted has-[button[data-slot=browse-project-open]:focus-visible]:ring-3 has-[button[data-slot=browse-project-open]:focus-visible]:ring-ring",
+      )}
     >
-      <ItemContent className="min-w-0">
-        <ItemTitle className="flex w-full min-w-0 items-center gap-2">
-          {/* The name's button covers the row, so a click anywhere opens the project. */}
-          <button
-            type="button"
-            data-slot="browse-project-open"
-            className="min-w-0 truncate outline-none after:absolute after:inset-0"
-            onClick={() => onOpen?.(project.id)}
+      <div className="flex w-full min-w-0 items-center gap-2.5 @max-sm:flex-col @max-sm:items-start @max-sm:gap-1">
+        <ItemContent className="w-full min-w-0">
+          <ItemTitle className="flex w-full min-w-0 items-center gap-2">
+            {canOpen ? (
+              <button
+                ref={name}
+                type="button"
+                title={project.name}
+                data-slot="browse-project-open"
+                className="min-w-0 truncate outline-none after:absolute after:inset-0"
+                onClick={() => onOpen?.(project.id)}
+              >
+                {project.name}
+              </button>
+            ) : (
+              <span className="min-w-0 truncate" title={project.name}>
+                {project.name}
+              </span>
+            )}
+            <span className="shrink-0 font-normal text-muted-foreground">
+              {project.identifier}
+            </span>
+            {project.visibility === "private" && (
+              <LockIcon
+                aria-label="Private"
+                className="size-4 shrink-0 text-muted-foreground"
+              />
+            )}
+          </ItemTitle>
+          <ItemDescription
+            title={project.repository}
+            className="block truncate"
           >
-            {project.name}
-          </button>
-          <span className="shrink-0 font-normal text-muted-foreground">
-            {project.identifier}
+            {project.repository}
+          </ItemDescription>
+        </ItemContent>
+        <ItemActions className="relative shrink-0 @max-sm:w-full">
+          <span className="flex items-center gap-1 text-paragraph-small text-muted-foreground @max-sm:mr-auto">
+            <UserRoundIcon aria-hidden className="size-4" />
+            {project.memberCount}
+            <span className="sr-only">members</span>
           </span>
-          {project.visibility === "private" && (
-            <LockIcon
-              aria-label="Private"
-              className="size-4 shrink-0 text-muted-foreground"
+          {archived ? (
+            <ArchivedActions
+              project={project}
+              onUnarchive={onUnarchive}
+              unarchiving={unarchiving}
+              onDelete={onDelete}
             />
+          ) : project.role === null ? (
+            <Button
+              ref={join}
+              variant="outline"
+              size="sm"
+              className="min-w-20 disabled:border-input disabled:text-muted-foreground disabled:opacity-100"
+              aria-label={`${joining ? "Joining" : "Join"} ${project.name}`}
+              aria-busy={joining}
+              disabled={joining}
+              onClick={() => {
+                requested.current = true;
+                onJoin?.(project.id);
+              }}
+            >
+              {joining && <Spinner aria-hidden data-icon="inline-start" />}
+              {joining ? "Joining project…" : "Join"}
+            </Button>
+          ) : (
+            <span className="w-20 text-center text-paragraph-small text-muted-foreground">
+              Joined
+            </span>
           )}
-        </ItemTitle>
-        <ItemDescription className="truncate">
-          {project.repository}
-        </ItemDescription>
-      </ItemContent>
-      <ItemActions className="relative">
-        <span className="flex items-center gap-1 text-paragraph-small text-muted-foreground">
-          <UserRoundIcon aria-hidden className="size-4" />
-          {project.memberCount}
-          <span className="sr-only">members</span>
-        </span>
-        {archived ? (
-          <ArchivedActions
-            project={project}
-            onUnarchive={onUnarchive}
-            unarchiving={unarchiving}
-            onDelete={onDelete}
-          />
-        ) : project.role === null ? (
-          <Button
-            variant="outline"
-            size="sm"
-            className="min-w-20 disabled:border-input disabled:text-muted-foreground disabled:opacity-100"
-            aria-busy={joining}
-            disabled={joining}
-            onClick={() => onJoin?.(project.id)}
-          >
-            {joining && <Spinner aria-hidden data-icon="inline-start" />}
-            {joining ? "Joining project…" : "Join"}
-          </Button>
-        ) : (
-          <span className="w-20 text-center text-paragraph-small text-muted-foreground">
-            Joined
-          </span>
-        )}
-      </ItemActions>
+        </ItemActions>
+      </div>
     </Item>
   );
 }

@@ -1,47 +1,57 @@
-# macOS 앱을 GitHub Releases에 게시하기
+# Release the Mac apps and Docker server
 
-Apple Silicon Mac의 저장소 루트에서 실행한다. 서버에 있는 팀의 데이터나 기존 설치 앱은 건드리지 않는다. 공개 버튼을 누르는 대신 `--publish`를 지정하는 방식이다.
+Use a clean checkout of public `main` on the Apple silicon release Mac. The driver builds in a separate clone. It leaves installed apps, workspaces and server data alone.
 
-| 명령 | 결과 |
+| Command | Result |
 | --- | --- |
-| `pnpm release:mac` | 로컬 커밋, 공개 main, 예상 버전과 Latest를 읽는다. |
-| `pnpm release:mac --build-only` | 두 앱과 DMG의 Developer ID 서명, Apple 공증, 서명 연속성 검사, 서버 빌드 소스와 체크섬 생성을 실행한다. GitHub에는 게시하지 않는다. |
-| `pnpm release:mac --publish` | Build and notarize both apps, sign each update manifest, verify the complete draft, publish it and check all public downloads. |
+| `pnpm release:mac` or `pnpm release:mac --plan` | Show the local commit, proposed tag, selected products, public main, Latest, conflicts and output directory. |
+| `pnpm release:mac --build-only` | Build all three products, sign and notarize the two Mac installers, verify their signing continuity and generate checksums. No release manifest signing or GitHub publication. |
+| `pnpm release:mac --publish --targets=desktop,integrated,docker` | Build all products, sign both update manifests, verify a draft, publish it as Latest and check public downloads. |
+| `pnpm release:mac --publish --targets=integrated` | Release Work System Server for Mac. Keep the Mac client and Docker server at their previous versions. |
+| `pnpm release:mac --publish --targets=desktop,docker` | Release the Mac client and Docker server. Keep Work System Server for Mac at its previous version. |
 
-A push, pull request or development build does not publish a release. Use the same GitHub account throughout. It must be an active member of `dalphakr` with repository write access and permission to create release tags. The publisher checks the numeric organization and user IDs and requires every draft asset to have the same uploader as the draft author.
+All modes accept a comma-separated subset of `desktop`, `integrated` and `docker`. Omitting `--targets` selects all three. Empty, repeated and unknown names fail before any GitHub access. A partial build-only run produces only the selected products, notices and checksums. Its output directory includes the selection. Pushing a commit or opening a pull request never publishes a release.
 
-## Mac update sources
+## Versioning and automatic updates
 
-| Installed app | Signed manifest on GitHub Latest | DMG at the signed version's tag |
+The first public commit corresponds to `0.1.1665`. Each subsequent first-parent commit advances the patch number by one. Every publication needs a newer commit on main and an unused `v{version}` tag. Combine products in one command to ship them from the same commit. A product can skip version numbers while other products advance.
+
+GitHub Latest always contains both DMGs, both signed feeds and the Docker source archive. Each selected product takes the new version and commit. For every unselected product the publisher retrieves the original files from their immutable tag, verifies them and includes them byte for byte in the new release. The signed build remains the first 12 digits of the original commit. The first migration reads the common tag and commit from `v0.1.1711`. Every later bundle requires its own [release-targets.json](https://github.com/dalphakr/work-system/releases/latest/download/release-targets.json).
+
+| Installed app | Signed feed on GitHub Latest | Installer at the signed version's tag |
 | --- | --- | --- |
 | Work System | [desktop-update.json](https://github.com/dalphakr/work-system/releases/latest/download/desktop-update.json) | `Work-System-macOS-arm64.dmg` |
 | Work System Server | [integrated-update.json](https://github.com/dalphakr/work-system/releases/latest/download/integrated-update.json) | `Work-System-Integrated-macOS-arm64.dmg` |
 
-Work System 0.1.1685 and earlier needs a one-time [manual upgrade](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg) to a release containing the desktop feed. Work System Server 0.1.1675 and earlier needs a one-time [manual upgrade](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Integrated-macOS-arm64.dmg) to the GitHub feed. Download the app that matches your current installation.
+Existing updaters continue to verify their own signed feed and download the DMG from `releases/download/v{signed version}/`. A Docker-only release therefore offers neither Mac app an update. Work System 0.1.1685 and earlier needs a one-time [manual client upgrade](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-macOS-arm64.dmg). Work System Server 0.1.1675 and earlier needs a one-time [manual integrated upgrade](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Integrated-macOS-arm64.dmg). Workspace compatibility still depends on the running server and its minimum client version. A workspace cannot select an update.
 
-Both apps verify their own signed metadata before downloading the versioned DMG. A workspace cannot select an update. Its server version and minimum client version still determine compatibility. The optional download link on the browser landing page is for manual installation only.
+The version index for Pages has `schemaVersion: 1` and a `targets` object keyed by product. Each record has `version`, `tag`, the canonical per-tag release download `url`, lowercase hexadecimal `sha256` without a prefix and the full 40-character `commit`. The index is included in `SHA256SUMS`. The Docker download is [Work-System-Server-Docker.tar.gz](https://github.com/dalphakr/work-system/releases/latest/download/Work-System-Server-Docker.tar.gz). Its Dockerfile defaults match the Docker record.
 
-## 서명 Mac 준비
+## Release Mac and access
 
-- macOS 15 이상, Xcode와 명령줄 도구, Apple Silicon용 Rust, Python 3, Node 22.24.0 이상, 저장소에 고정된 pnpm, GitHub CLI가 필요하다. `gh auth status`로 github.com의 로그인 계정을 확인한다. GitHub CLI에 인증된 계정은 조직 소속 조회 권한(`read:org`)과 저장소 쓰기 권한이 필요하다.
-- `WORK_SYSTEM_DEVELOPER_ID`에는 이 제품의 Developer ID Application 인증서 이름 전체를, `WORK_SYSTEM_NOTARY_PROFILE`에는 기존 notarytool 프로필 이름을 지정한다. 개인 키와 Apple 인증 정보는 서명 Mac에 둔다.
-- `WORK_SYSTEM_NODE_PREFIX`는 [기기 런타임 검사](node/check-macos-runtime.sh)를 통과하는 `bin/node`와 `LICENSE`가 있는 폴더다.
-- `WORK_SYSTEM_RELEASE_HOME`은 출력과 Cargo 캐시를 보존할 로컬 폴더다. 기본은 `dist/releases`다. 서명 Mac을 옮길 때는 기존 빌드의 `target/credential-service`와 `target/integrated-credential-service` 캐시를 같은 위치에 유지한다. 이전 공증 앱과 자격 서비스의 코드 서명이 다르면 게시를 중단한다.
-- 게시하는 Mac에는 앱의 `apps/desktop/release/public.pem`과 짝인 기존 갱신 서명 키가 `~/Library/Application Support/Work System Release Signing/ed25519.pem`에 있어야 한다. 키는 소유자만 읽도록 보관한다. 빌드만 할 때는 이 키를 사용하지 않는다.
+- Use macOS 15 or later, Xcode and its command-line tools, Apple silicon Rust, Python 3, Node 22.24.0 or later, the pinned pnpm and GitHub CLI. Keep the same GitHub account throughout. Publishing requires active `dalphakr` membership, permission to read it (`read:org`), repository write access and permission to create release tags. The publisher checks numeric organization and user IDs, the draft author and every uploader.
+- Set `WORK_SYSTEM_DEVELOPER_ID` to the full Developer ID Application certificate name. Even Docker-only publication checks the Developer ID team and credential service signatures in the carried apps. It does not sign or notarize either app.
+- When building a Mac app, set `WORK_SYSTEM_NOTARY_PROFILE` to the existing notarytool profile. Set `WORK_SYSTEM_NODE_PREFIX` to a directory containing `bin/node` and `LICENSE` that passes the [runtime check](node/check-macos-runtime.sh).
+- Keep `WORK_SYSTEM_RELEASE_HOME` on the release Mac for outputs and the Cargo cache. It defaults to `dist/releases`. When moving machines preserve `target/credential-service` and `target/integrated-credential-service`. A changed credential service signature stops the release.
+- To publish a newly built Mac app, the owner-only key at `~/Library/Application Support/Work System Release Signing/ed25519.pem` must match `apps/desktop/release/public.pem`. Keep private keys and Apple credentials on the signing Mac. Build-only and Docker-only runs do not use the update signing key.
 
-## 고지와 소스
+## Publish and verify
 
-[의존성 검사](compliance/README.md)를 통과한 뒤 게시한다. 통합형은 macOS SDK의 iconv를 사용하도록 libxml2를 빌드한다. 두 앱의 Licenses and Notices 메뉴에서 관련 문서를 열 수 있다. Docker의 고지는 `/app/licenses`에 있다. 소스 압축 파일에는 구버전 통합형에 쓰인 GNU libiconv의 원본과 서명, MPL 적용 요소의 소스를 넣는다.
+1. Review [distribution compliance](compliance/README.md) and the intended main commit. Use a full public history and fast-forward with `git pull --ff-only`. Run `pnpm release:mac --plan` with the intended selection. Run a single publisher at a time.
+2. Execute the matching `--publish` command once. The driver checks the previous immutable release, tag commit, GitHub asset digests, checksums and signed feeds. It checks the Mac product, protocol, feed, embedded public key, build, installer size and SHA-256. Newly built apps must also pass the distribution checks and the integrated app's native PostgreSQL checks.
+3. The complete draft contains twelve assets. Alongside the three products, two feeds, version index and checksums it includes `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `sbom.cdx.json` and `Work-System-Third-Party-Sources.tar.gz` for the current commit. The release notes link the original notices, SBOM and sources for carried products. Both apps expose their bundled notices under Licenses and Notices. Docker includes them under `/app/licenses`. Corresponding sources include legacy GNU libiconv and MPL components.
+4. Before promotion the publisher rechecks permissions, all draft files, main, the tag and the original Latest. Administrators also check the repository's immutable release setting before building and before promotion. Every publisher verifies immutability after promotion. The final download check hashes each public Latest asset and all three original per-tag product downloads without authentication.
 
-## 게시 순서
+## Recover from an interruption
 
-1. 전체 Git 이력이 있는 신뢰하는 공개 저장소에서 검토한 main으로 이동해 `git pull --ff-only`를 실행한다. 공개 첫 커밋은 0.1.1665다. 첫 부모 경로에서 이후 커밋마다 패치 번호가 1씩 올라간다. 일부 커밋을 게시하지 않으면 번호가 건너뛸 수 있다.
-2. `pnpm release:mac`로 대상 커밋과 버전을 확인한다. 변경 사항이 없는 체크아웃에서 `pnpm release:mac --publish`를 한 번 실행한다. 설치와 빌드는 별도 복제본에서 진행한다.
-3. Check both app bundles for the correct product, feed and update protocol. Each manifest must match the expected product, DMG filename, version, build, file size and SHA-256. Publish eleven assets together, including both DMGs, both signed manifests, `Work-System-Server-Docker.tar.gz`, `LICENSE`, `NOTICE`, `THIRD-PARTY-NOTICES.txt`, `sbom.cdx.json`, `Work-System-Third-Party-Sources.tar.gz` and `SHA256SUMS`. The Docker source includes the release version and commit as build defaults.
-4. GitHub가 릴리스 잠금 설정 조회를 관리자에게만 허용하므로 관리자 계정으로 실행하면 빌드 전과 공개 직전에 설정까지 확인한다. 일반 구성원은 저장소에서 활성화한 잠금 정책을 적용받는다. 모든 계정은 공개 직후 실제 최신 릴리스가 잠겼는지 확인한다. 잠기지 않았으면 이미 공개된 상태에서 오류로 중단하므로 관리자가 확인하기 전에는 다시 게시하지 않는다.
-5. Verify the draft's commit, filenames, sizes and SHA-256 digests against the release candidate and recheck main. After publication, fetch every asset without authentication using the same `releases/latest/download` URLs as the site.
+If main or Latest changes, stop and re-plan from the new state. A failed draft upload leaves the draft and local output intact. Inspect both, preserve any evidence and remove only the failed draft before retrying. Existing output directories are never reused for a new build.
 
-## 중단된 경우
+If immutability or a public download check fails after promotion, the release may already be live. Compare [Latest](https://github.com/dalphakr/work-system/releases/latest), its checksums, the product index and the original tagged releases before retrying. Have a repository administrator investigate any unlocked release.
 
-- 이미 존재하는 버전, 내려간 버전 번호, 다른 main, 기존 초안과의 충돌은 게시하지 않는다. 초안 업로드가 실패하면 초안과 로컬 결과는 유지된다. 해당 버전의 초안과 로컬 출력 폴더를 확인한 뒤 보존할 파일을 따로 옮기고 실패한 시도의 초안만 정리한다. 새 실행은 기존 결과물을 덮어쓰지 않는다.
-- 공개 후 다운로드 검증이 실패하면 릴리스가 이미 게시됐을 수 있다. 재실행 전에 [Latest](https://github.com/dalphakr/work-system/releases/latest)와 해당 릴리스의 체크섬을 대조한다.
+## Choose products in one checkout
+
+Run `pnpm release:products --plan --targets=desktop,integrated,docker,iphone,ipad,android` on the commit you intend to ship. Any nonempty subset is valid. The plan reads each selected native project’s own version and build number. Change the two matching Xcode configurations or the Gradle application version only for a target that needs a new build.
+
+Use `--stage` to prepare the selected outputs. With `--publish`, only the selected Mac and Docker products publish to GitHub Releases. Phone and tablet selections collect test inputs in `$WORK_SYSTEM_RELEASE_HOME/internal/<commit>/<target>` in either mode. They never change Latest or submit anything to a store. The collector verifies successful main builds, workflow and artifact identity, the GitHub digest and the expected file. It creates a receipt for each archive and does not trigger a new CI run. Keep the original receipts. Use a fresh output root when restaging.
+
+The Apple device archives require distribution signing before internal testing. For Android the CI debug APK is a smoke-test input. To prepare the non-debuggable test variant with notifications, use the dedicated test signing environment, configure `WORK_SYSTEM_ANDROID_GOOGLE_SERVICES_DEBUG` for the test application ID, build phone assets, then run `:app:assembleInternal` in the Android project. Verify version, application ID and signing continuity before distribution. Use [the metadata workflow](release-metadata.md) for approved public versions.

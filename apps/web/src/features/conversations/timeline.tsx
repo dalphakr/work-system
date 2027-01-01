@@ -22,11 +22,7 @@ import {
   type RowAnchor,
 } from "@work-system/protocol/data-channels";
 import { listFileActivity } from "@work-system/protocol/file-activity";
-import {
-  grantCommands,
-  managementCommands,
-  projectCommands,
-} from "@work-system/protocol/projects";
+import { grantCommands, projectCommands } from "@work-system/protocol/projects";
 import { rdbCommands } from "@work-system/protocol/rdb";
 import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
@@ -149,8 +145,12 @@ import {
 } from "../local/thread-projection";
 import { DevAnswerWidgets } from "../plugins";
 import { projectKey, useData } from "../projects/data";
-import { withGitHubConnection } from "../projects/github-gate";
+import {
+  githubConnectionCancelled,
+  withGitHubConnection,
+} from "../projects/github-gate";
 import { IssueRenameContext } from "../projects/issue-rename";
+import { joinActiveProject } from "../projects/join-project";
 import { PrivatePullData } from "../projects/private-pull-data";
 import { IssueDataPullEntry } from "../projects/pull-composer";
 import { ProjectThreadIssue } from "../projects/thread-issue";
@@ -3483,9 +3483,7 @@ function Pane(p: TimelineProps) {
           onClick={() =>
             join.mutate(() =>
               joinProject
-                ? p.command(managementCommands.join, {
-                    projectId: projectInfo.id,
-                  })
+                ? joinActiveProject(p, projectInfo.id)
                 : p.command(c.joinChannel, { channelId: room.id }),
             )
           }
@@ -3493,7 +3491,7 @@ function Pane(p: TimelineProps) {
           {joinProject ? "Join project" : "Join channel"}
         </Button>
       </div>
-      {join.error && (
+      {join.error && !githubConnectionCancelled(join.error) && (
         <p role="alert" className="text-sm text-destructive">
           {failureText(
             joinProject

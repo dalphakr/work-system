@@ -367,7 +367,12 @@ final class WorkspaceSession {
                 generation += 1
             }
             registration = restored
-            return ["platform": "ios", "origin": registration?.origin as Any? ?? NSNull()] as [String: Any]
+            var device: [String: Any] = ["platform": "ios", "origin": registration?.origin as Any? ?? NSNull()]
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+               let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+                device["appVersion"] = "\(version) (\(build))"
+            }
+            return device
         case "bind":
             _ = try WorkspaceAddress.check(origin, localConfirmed: args["localConfirmed"] as? Bool ?? false)
             if origin != registration?.origin {

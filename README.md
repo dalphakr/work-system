@@ -37,7 +37,7 @@ Your team’s decisions show up in documents, code and data. That’s why you ca
 
 ## Features
 
-[Threads](#threads-and-channels) · [Projects](#projects-and-git) · [AI agents](#ai-models-and-agents) · [Transcription](#meeting-transcripts) · [Files](#project-files) · [Plugins](#custom-apps-and-plugins) · [Data](#structured-data) · [Search](#search-and-tabs)
+[Threads](#threads-and-channels) · [Projects](#projects-and-git) · [AI agents](#ai-models-and-agents) · [Transcription](#meeting-transcripts) · [Files](#project-files) · [Plugins](#custom-apps-and-plugins) · [Data](#structured-data) · [Search and tabs](#search-and-tabs)
 
 ### Threads and channels
 
@@ -58,6 +58,12 @@ You can start a [private thread](https://work-system.dalpha.so/docs/threads/priv
 Until you make them public, your private replies stay out of other people’s reply lists, reply counts and search results.
 
 ![A team discussion on the left and a private checklist on the right. Only the author can see the checklist and the note below it.](docs/assets/readme/personal-replies-en.png)
+
+#### Sharing a channel post in a DM
+
+[Share a channel post in a DM](https://work-system.dalpha.so/docs/threads/messages/) to discuss it privately. Replies stay in the DM. The original post opens only for people who already have access. Its **Shares** tab links back to the conversations you can read.
+
+![A link in a DM opens the original channel thread and its issue in split view.](docs/assets/readme/shared-thread-en.png)
 
 #### Comment channels for files and data
 
@@ -231,13 +237,27 @@ Each reader runs the query with their own permissions. Save a calculation as a [
 
 ### Search and tabs
 
-**[Search file comments, issues and DMs together](https://work-system.dalpha.so/docs/navigation/search/)** using a word you remember. Open the discussion beside the results, then keep the issue in a [floating tab](https://work-system.dalpha.so/docs/navigation/tabs/) as you move between files.
+[Search across channels, DMs, file comments, issues and PRs](https://work-system.dalpha.so/docs/navigation/search/) in one place. **If a phrase appears only in a reply, that reply shows up in the results.** Open it beside the results to see the question that started the discussion.
 
-![One search for retargeting finds a document comment, an issue and a direct message. The team discussion is open on the right.](docs/assets/readme/search-and-tabs-en.png)
+#### Main tabs and split tabs
 
-[Share a channel post in a DM](https://work-system.dalpha.so/docs/threads/messages/) to discuss it privately. Replies stay in the DM. The original post opens only for people who already have access. Its **Shares** tab links back to the conversations you can read.
+Keep a channel, a document and an issue open in separate **main tabs**. To work with two views together, open them side by side in a **split tab**. Each pane has its own history, so you can follow a link or go back in one without losing your place in the other. When you return to the tab, both panes are still there.
 
-![A link in a DM opens the original channel thread and its issue in split view.](docs/assets/readme/shared-thread-en.png)
+![The horizontal tab list groups a search and a thread in one tab. Results for “retargeting” appear on the left and the budget discussion on the right.](docs/assets/readme/search-and-tabs-en.png)
+
+Choose where your main tabs appear in **Settings → Appearance → Tab list**. **Horizontal** puts them across the top of the window. **Vertical** lists them in the left sidebar, making titles easier to scan when you have many tabs open.
+
+#### Drawer tabs
+
+By default, pressing and holding a thread or link opens a **Drawer tab** over the right side of your current view. Check a reply or a linked document without losing your place. If you want to keep comparing the two, choose **Open in split view** in the Drawer.
+
+![The vertical tab list is on the left. A Drawer opens over the channel chart to show the team’s proposals and the issue they created.](docs/assets/readme/drawer-tab-en.png)
+
+#### Floating tabs
+
+**You can open a floating tab over any main tab.** Choose **Move to floating tab** from an issue’s tab menu to keep it in a separate list at the bottom of the window. Bring it up while editing a document, minimize it and reopen it over a different file.
+
+![A floating tab shows the budget request over the rollout plan. The main tabs are at the top of the window and the issue is in the list at the bottom.](docs/assets/readme/floating-tab-en.png)
 
 ### Try it with sample data
 
@@ -245,7 +265,7 @@ Each reader runs the query with their own permissions. Save a calculation as a [
 
 Check a proposal with an agent, review the file and data changes in one PR and verify the total with SQL. The guide includes a sample brief and PostgreSQL data.
 
-## Where your work lives
+## Data storage and management
 
 [Your workspace server](https://work-system.dalpha.so/docs/concepts/ownership/) stores conversations, issues, and reviews. Project files live in Git and in working folders on your Mac or iPad. Tables live in PostgreSQL. Local agent conversations sync privately to your account. When you use an external model, it receives the context for that request.
 

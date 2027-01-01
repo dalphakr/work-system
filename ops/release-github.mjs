@@ -4,11 +4,13 @@ import { setTimeout as delay } from "node:timers/promises";
 import {
   checksums,
   dockerArchive,
+  downloadUrl,
   installers,
   organizationId,
   repository,
   requirePublisher,
   sha256,
+  targetsFile,
 } from "./release-assets.mjs";
 
 const membershipPath = "user/memberships/orgs/dalphakr";
@@ -24,6 +26,44 @@ export function checkReleasePolicy(repo, immutable) {
   } else if (repo.permissions.admin !== false) {
     throw Error("Cannot determine repository permissions.");
   }
+}
+
+function productTag(tag, carried, name) {
+  const app = installers.find((item) =>
+    [item.file, item.updateFile].includes(name),
+  );
+  const target = name === dockerArchive ? "docker" : app?.target;
+  return carried[target]?.entry.tag ?? tag;
+}
+
+export function releaseNotes(tag, carried = {}) {
+  const base = `https://github.com/${repository}/releases/download/${tag}`;
+  const link = (title, file) => {
+    const origin = productTag(tag, carried, file);
+    return `[${title} ${origin.slice(1)}](${downloadUrl(origin, file)})`;
+  };
+  const sources = [
+    ...new Set(Object.values(carried).map(({ entry }) => entry.tag)),
+  ];
+  return [
+    "Both Mac apps require Apple silicon and macOS 15 or later.",
+    "",
+    "If you use Work System 0.1.1685 or earlier to join a workspace, install the latest Work System app manually once. Future updates come directly from GitHub Releases.",
+    "",
+    "If you use Work System Server 0.1.1675 or earlier, install the latest Work System Server manually once to enable automatic updates.",
+    "",
+    `- ${link("Work System Server", installers[1].file)} · Host a workspace on this Mac`,
+    `- ${link("Work System", installers[0].file)} · Join an existing workspace`,
+    `- ${link("Linux server source", dockerArchive)} · Build the server with Docker`,
+    `- [Product versions](${base}/${targetsFile}) · [SHA-256 checksums](${base}/${checksums})`,
+    `- [Elastic License 2.0](${base}/LICENSE) · [NOTICE](${base}/NOTICE) · [Third-party notices](${base}/THIRD-PARTY-NOTICES.txt)`,
+    `- [CycloneDX SBOM](${base}/sbom.cdx.json) · [Corresponding sources](${base}/Work-System-Third-Party-Sources.tar.gz)`,
+    ...sources.map(
+      (origin) =>
+        `- [Notices, SBOM and corresponding sources for ${origin}](https://github.com/${repository}/releases/tag/${origin})`,
+    ),
+    `- Signed updates for [Work System](${base}/${installers[0].updateFile}) and [Work System Server](${base}/${installers[1].updateFile})`,
+  ].join("\n");
 }
 
 export function githubRelease({ tag, commit }, output) {
@@ -59,8 +99,6 @@ export function githubRelease({ tag, commit }, output) {
     publisher,
     checkPolicy,
     target(draftId) {
-      const main = api("commits/main").sha;
-      const latestTag = latest().tag_name;
       const refs = api("git/matching-refs/tags/" + tag);
       const releases = api(
         "releases?per_page=100",
@@ -68,31 +106,32 @@ export function githubRelease({ tag, commit }, output) {
         "--slurp",
       ).flat();
       return {
-        main,
-        latest: latestTag,
+        main: api("commits/main").sha,
+        latest: latest().tag_name,
         existing:
           refs.some((ref) => ref.ref === "refs/tags/" + tag) ||
           releases.some((item) => item.tag_name === tag && item.id !== draftId),
       };
     },
-    create() {
+    byTag: (name) => api("releases/tags/" + name),
+    tagCommit(name) {
+      const ref = api(`git/ref/tags/${name}`);
+      if (ref.ref !== `refs/tags/${name}`)
+        throw Error("Unexpected tag reference");
+      let object = ref.object;
+      if (object.type === "tag") {
+        const tag = api(`git/tags/${object.sha}`);
+        if (tag.tag !== name || tag.sha !== object.sha)
+          throw Error("Unexpected annotated tag");
+        object = tag.object;
+      }
+      if (object.type !== "commit") throw Error("Expected a release commit");
+      return object.sha;
+    },
+    create(carried) {
       publisher();
       const version = tag.slice(1);
-      const base = `https://github.com/${repository}/releases/download/${tag}`;
-      const notes = [
-        "Both Mac apps require Apple silicon and macOS 15 or later.",
-        "",
-        "If you use Work System 0.1.1685 or earlier to join a workspace, install the latest Work System app manually once. Future updates come directly from GitHub Releases.",
-        "",
-        "If you use Work System Server 0.1.1675 or earlier, install the latest Work System Server manually once to enable automatic updates.",
-        "",
-        `- [Work System Server](${base}/${installers[1].file}) · Host a workspace on this Mac`,
-        `- [Work System](${base}/${installers[0].file}) · Join an existing workspace`,
-        `- [Source for building the Linux server](${base}/${dockerArchive}) · [SHA-256 checksums](${base}/${checksums})`,
-        `- [Elastic License 2.0](${base}/LICENSE) · [NOTICE](${base}/NOTICE) · [Third-party notices](${base}/THIRD-PARTY-NOTICES.txt)`,
-        `- [CycloneDX SBOM](${base}/sbom.cdx.json) · [Corresponding sources](${base}/Work-System-Third-Party-Sources.tar.gz)`,
-        `- Signed updates for [Work System](${base}/${installers[0].updateFile}) and [Work System Server](${base}/${installers[1].updateFile})`,
-      ].join("\n");
+      const notes = releaseNotes(tag, carried);
       const draft = api(
         "releases",
         "-X",
@@ -149,25 +188,40 @@ export function githubRelease({ tag, commit }, output) {
   };
 }
 
-export async function verifyDownloads(assets) {
+export async function verifyDownloads(
+  assets,
+  tag,
+  carried = {},
+  request = fetch,
+) {
   for (const asset of assets) {
-    const url = `https://github.com/${repository}/releases/latest/download/${asset.name}`;
-    for (let attempt = 0; ; attempt++) {
-      try {
-        const response = await fetch(url, {
-          signal: AbortSignal.timeout(300000),
-        });
-        if (
-          !response.ok ||
-          !response.body ||
-          "sha256:" + (await sha256(response.body)) !== asset.digest
-        )
-          throw Error("Public download mismatch: " + asset.name);
-        console.log("Verified", url);
-        break;
-      } catch (error) {
-        if (attempt === 2) throw error;
-        await delay(5000);
+    const origin = productTag(tag, carried, asset.name);
+    const urls = [
+      `https://github.com/${repository}/releases/latest/download/${asset.name}`,
+    ];
+    if (
+      asset.name === dockerArchive ||
+      installers.some((app) => app.file === asset.name)
+    )
+      urls.push(downloadUrl(origin, asset.name));
+    for (const url of urls) {
+      for (let attempt = 0; ; attempt++) {
+        try {
+          const response = await request(url, {
+            signal: AbortSignal.timeout(300000),
+          });
+          if (
+            !response.ok ||
+            !response.body ||
+            "sha256:" + (await sha256(response.body)) !== asset.digest
+          )
+            throw Error("Public download mismatch: " + asset.name);
+          console.log("Verified", url);
+          break;
+        } catch (error) {
+          if (attempt === 2) throw error;
+          await delay(5000);
+        }
       }
     }
   }

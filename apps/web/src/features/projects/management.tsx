@@ -12,10 +12,16 @@ import {
   projectCommands as projects,
 } from "@work-system/protocol/projects";
 import { AlertDialog } from "@work-system/ui/components/ui/alert-dialog";
+import {
+  createToastManager,
+  Toaster,
+} from "@work-system/ui/components/ui/toast";
 import { AddMembersDialog } from "@work-system/ui/patterns/project/add-members-dialog";
 import {
   BrowseProjectsDialog,
   type BrowseProjectsSection,
+  canOpenBrowseProject,
+  projectJoinWarning,
 } from "@work-system/ui/patterns/project/browse-projects-dialog";
 import {
   ArchiveProjectDialogContent,
@@ -49,7 +55,13 @@ import {
   localCommand,
 } from "../local/client";
 import { isRereading, projectKey, useAction, useData } from "./data";
-import { useGitHubConnected } from "./github-gate";
+import {
+  githubConnectionCancelled,
+  useGitHubConnected,
+  withGitHubConnection,
+} from "./github-gate";
+import { joinActiveProject, projectJoinFailureReason } from "./join-project";
+import { useProjectEvents } from "./live";
 import {
   projectDestination,
   projectSettingsTitle,
@@ -68,15 +80,18 @@ function useProjectAction(p: ScreenProps, operation: "join" | "unarchive") {
   const mutation = useMutation({
     mutationKey,
     mutationFn: (projectId: string) =>
-      operation === "join"
-        ? p.command(manage.join, { projectId })
-        : p.command(manage.archive, { projectId, archived: false }),
+      operation === "unarchive"
+        ? p.command(manage.archive, { projectId, archived: false })
+        : p.location.kind === "projects"
+          ? p.command(manage.join, { projectId })
+          : joinActiveProject(p, projectId),
     onSuccess: () => client.invalidateQueries({ queryKey: projectQueries }),
   });
   return {
     isPending: (projectId: string) => pendingProjects.includes(projectId),
-    error: mutation.error,
+    error: githubConnectionCancelled(mutation.error) ? null : mutation.error,
     projectId: mutation.variables,
+    reset: mutation.reset,
     run: (projectId: string) => {
       const pending = client.isMutating({
         mutationKey,
@@ -88,50 +103,106 @@ function useProjectAction(p: ScreenProps, operation: "join" | "unarchive") {
   };
 }
 
+const ConnectedBrowse = withGitHubConnection(BrowseDialog);
+
 export function Browse(p: ScreenProps) {
+  // Discard warnings, confirmation and pending GitHub prompts together
+  // when workspace ownership changes, even if the same dialog stays open.
+  return (
+    <ConnectedBrowse
+      key={JSON.stringify([...projectKey(p), p.session.member.role])}
+      {...p}
+    />
+  );
+}
+
+function BrowseDialog(p: ScreenProps) {
+  useProjectEvents(p.session);
   const notices = useFrameToastManager();
+  const [warnings] = useState(() => createToastManager());
   const [section, setSection] = useState<BrowseProjectsSection>("active"),
     [query, setQuery] = useState(""),
-    [deleting, setDeleting] = useState<Project | null>(null),
+    [deleting, setDeleting] = useState<Pick<Project, "id" | "name"> | null>(
+      null,
+    ),
     [confirmation, setConfirmation] = useState("");
-  const q = useData(p, projects.browse, { archived: section === "archived" }),
-    action = useAction(p);
+  const owner = p.session.member.role === "owner";
+  const input = { archived: section === "archived" };
+  // Never put directory metadata in the browse cache used for content lookups.
+  // An older server must fail the read rather than offering its legacy Join.
+  const q = useQuery<z.output<typeof projects.directory.output>>({
+    queryKey: [
+      ...projectKey(p),
+      owner ? projects.directory.name : projects.browse.name,
+      input,
+    ],
+    queryFn: ({ signal }) =>
+      owner
+        ? p.command(projects.directory, input, signal)
+        : p.command(projects.browse, input, signal),
+    gcTime: owner ? 0 : undefined,
+    retry: false,
+  });
+  const action = useAction(p);
+  // The mutation observer follows only the latest click. Older requests can
+  // still show progress, but their late failures cannot replace its feedback.
   const join = useProjectAction(p, "join");
   const unarchive = useProjectAction(p, "unarchive");
+  useEffect(() => {
+    if (!join.error) return;
+    const id = warnings.add(
+      projectJoinWarning(projectJoinFailureReason(join.error)),
+    );
+    return () => warnings.close(id);
+  }, [join.error, warnings]);
   useEffect(() => {
     if (action.error)
       notices?.add({ type: "error", title: action.error.message });
   }, [action.error, notices]);
-  const results =
-    q.data?.projects.filter((pr) =>
-      [pr.name, pr.repository, pr.identifier].some((v) =>
-        v.toLowerCase().includes(query.trim().toLowerCase()),
-      ),
-    ) ?? [];
+  const results = q.isSuccess
+    ? q.data.projects.filter((pr) =>
+        [pr.name, pr.repository, pr.identifier].some((v) =>
+          v.toLowerCase().includes(query.trim().toLowerCase()),
+        ),
+      )
+    : [];
   return (
-    <>
+    <Toaster toastManager={warnings}>
       <BrowseProjectsDialog
         open
         onOpenChange={(v) => {
           if (!v && !deleting) p.dismissDialog?.();
         }}
         section={section}
-        onSectionChange={setSection}
+        onSectionChange={(next) => {
+          join.reset();
+          setSection(next);
+        }}
         query={query}
-        onQueryChange={setQuery}
+        onQueryChange={(value) => {
+          join.reset();
+          setQuery(value);
+        }}
         projects={results}
         status={q.isError ? "error" : q.isPending ? "loading" : "ready"}
         actionError={
-          (section === "active" ? join.error : unarchive.error)?.message
+          section === "archived" ? unarchive.error?.message : undefined
         }
         retrying={q.isFetching}
         onRetry={() => void q.refetch({ cancelRefetch: false })}
         onOpenProject={(id) => {
           const project = results.find((pr) => pr.id === id);
-          if (!project) return;
+          if (!project || !canOpenBrowseProject(project, project.archived))
+            return;
+          join.reset();
           p.navigate(projectDestination(project));
         }}
-        onJoin={join.run}
+        onJoin={(id) => {
+          const project = results.find((pr) => pr.id === id);
+          if (!project || project.role || project.archived || input.archived)
+            return;
+          join.run(id);
+        }}
         isJoining={join.isPending}
         onUnarchive={unarchive.run}
         isUnarchiving={unarchive.isPending}
@@ -139,9 +210,10 @@ export function Browse(p: ScreenProps) {
           setDeleting(results.find((pr) => pr.id === id) ?? null);
           setConfirmation("");
         }}
-        onNewProject={() =>
-          p.navigate({ kind: "project-create", title: "New project" })
-        }
+        onNewProject={() => {
+          join.reset();
+          p.navigate({ kind: "project-create", title: "New project" });
+        }}
       />
       {deleting && (
         <AlertDialog
@@ -171,7 +243,7 @@ export function Browse(p: ScreenProps) {
           />
         </AlertDialog>
       )}
-    </>
+    </Toaster>
   );
 }
 

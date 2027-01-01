@@ -8,11 +8,7 @@ import {
   type ConversationChannel,
   conversationCommands as c,
 } from "@work-system/protocol/conversations";
-import {
-  fileCommands,
-  managementCommands,
-  projectCommands,
-} from "@work-system/protocol/projects";
+import { fileCommands, projectCommands } from "@work-system/protocol/projects";
 import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
 import {
@@ -30,6 +26,8 @@ import { CommandError } from "../../api";
 import type { ScreenProps, SidebarProps } from "../../feature";
 import { LoadErrorLine } from "../../load-error";
 import { projectKey } from "../projects/data";
+import { githubConnectionCancelled } from "../projects/github-gate";
+import { joinActiveProject } from "../projects/join-project";
 import { key, useChannels, useConversationEvents } from "./data";
 
 function groupBy<T>(items: T[], select: (item: T) => string) {
@@ -177,10 +175,7 @@ export function BrowseChannels(p: ScreenProps) {
       channelId: string;
       projectId?: string;
     }) => {
-      if (projectId)
-        return p
-          .command(managementCommands.join, { projectId })
-          .then(() => null);
+      if (projectId) return joinActiveProject(p, projectId).then(() => null);
       return p.command(c.joinChannel, { channelId });
     },
     onSuccess: async (joined) => {
@@ -295,7 +290,7 @@ export function BrowseChannels(p: ScreenProps) {
         if (projectId) joinChannel(channelId, projectId);
       }}
       joinError={
-        join.error
+        join.error && !githubConnectionCancelled(join.error)
           ? failureText(`Couldn't join ${joinTarget}.`, join.error)
           : undefined
       }

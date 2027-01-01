@@ -1,5 +1,6 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { conversationCommands } from "@work-system/protocol/conversations";
+import { projectCommands } from "@work-system/protocol/projects";
 import { useEffect } from "react";
 import { z } from "zod";
 import type { Session } from "../../feature";
@@ -111,6 +112,32 @@ export function useProjectEvents(session: Session) {
           const event = envelope.safeParse(input);
           if (!event.success || event.data.sequence <= cursor) return;
           cursor = event.data.sequence;
+          if (event.data.type === "member.updated") {
+            const update = z
+              .object({ id: z.string(), role: z.string() })
+              .safeParse(event.data.payload);
+            if (
+              update.success &&
+              update.data.id === member &&
+              update.data.role !== "owner"
+            ) {
+              // Hide directory-only rows immediately, even while session refresh is pending.
+              void client.resetQueries({
+                queryKey: [
+                  "projects",
+                  workspace,
+                  member,
+                  projectCommands.directory.name,
+                ],
+              });
+            }
+          }
+          if (event.data.type === "projects.memberAdded") {
+            // Home and the open directory refresh below. Files keeps a separate joined list.
+            void client.invalidateQueries({
+              queryKey: ["local-projects", workspace, member],
+            });
+          }
           if (
             event.data.type === "plugin.changed" ||
             event.data.type === "plugin.removed"

@@ -4,7 +4,6 @@ import {
   issueCommands as c,
   type Issue,
   type IssueStatus,
-  managementCommands,
   projectCommands,
 } from "@work-system/protocol/projects";
 import { Button } from "@work-system/ui/components/ui/button";
@@ -42,9 +41,11 @@ import { locationUrl } from "../../location-url";
 import { hasProjectRuntime, localCommand } from "../local/client";
 import { useIssueUpdate } from "./complete-issue";
 import { projectKey, useAction, useData } from "./data";
+import { githubConnectionCancelled } from "./github-gate";
 import { IssueDueDatePopoverContent } from "./issue-due-picker";
 import { useIssueRowMenu } from "./issue-row-menu";
 import { ProjectIssueStatusMenu } from "./issue-status-menu";
+import { joinActiveProject } from "./join-project";
 
 import { useProjectEvents } from "./live";
 import { projectSettingsTitle } from "./management";
@@ -265,7 +266,7 @@ export function Issues(p: ScreenProps) {
       });
   }, [action.error, notices]);
   useEffect(() => {
-    if (joinProject.error)
+    if (joinProject.error && !githubConnectionCancelled(joinProject.error))
       notices?.add({
         type: "error",
         title: "Couldn't join this project",
@@ -389,9 +390,7 @@ export function Issues(p: ScreenProps) {
                 aria-busy={joinProject.isPending}
                 onClick={() =>
                   joinProject.mutate(() =>
-                    p.command(managementCommands.join, {
-                      projectId: visibleProject.id,
-                    }),
+                    joinActiveProject(p, visibleProject.id),
                   )
                 }
               >

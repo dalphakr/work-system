@@ -96,8 +96,10 @@ import { type MenuEntry, useAppleContext } from "./ios";
 import { appleUI, isForeground, observe } from "./native";
 import { firstLine, isDirect, nameOf, relativeTime } from "./navigation";
 import { useHold } from "./press";
+import { canBrowseProjects } from "./project-directory";
 import {
   Avatar,
+  BrowsePage,
   Confirm,
   Filter,
   Group,
@@ -618,6 +620,16 @@ export function Home() {
           <section aria-label="Projects" aria-busy={pending}>
             <div className="f-section">
               <h2>Projects</h2>
+              {canBrowseProjects(ui.me.member) && (
+                <button
+                  type="button"
+                  className="f-iconbtn directory-action"
+                  aria-label="Browse projects"
+                  onClick={() => ui.go({ kind: "projectDirectory" })}
+                >
+                  <ListIcon size={20} strokeWidth={1.75} aria-hidden />
+                </button>
+              )}
             </div>
             {placeholders ? (
               <HomePlaceholders
@@ -820,7 +832,7 @@ function ChannelFailure({
 export function BrowseChannels({ projectId }: { projectId?: string }) {
   const [archived, archive] = useScreenState("archived", false);
   const [filter, set] = useScreenState("channel-filter", "");
-  const { go, api } = useApp();
+  const { go } = useApp();
   const query = useRead(c.listChannels, { archived: true });
   const projects = useProjects();
   const q = filter.trim().toLowerCase();
@@ -867,97 +879,69 @@ export function BrowseChannels({ projectId }: { projectId?: string }) {
   }, [query.data, projects.data, archived, q, projectId]);
   const loading = query.isPending || projects.isPending;
   return (
-    <Page
-      header={
-        <>
-          <Header
-            title="Browse channels"
-            context={
-              projects.data?.projects.find((p) => p.id === projectId)?.name
-            }
-            action={
-              <IconButton
-                label="Create a channel"
-                icon={PlusIcon}
-                onClick={() => go({ kind: "newChannel", projectId })}
-              />
-            }
-          />
-          <div className="page-head tight">
-            <Filter
-              value={filter}
-              placeholder="Find a channel"
-              onChange={set}
-            />
-            <fieldset className="f-seg wide browse-segments" aria-label="Show">
-              {["Active", "Archived"].map((s, i) => (
-                <button
-                  type="button"
-                  key={s}
-                  aria-pressed={archived === !!i}
-                  onClick={() => archive(!!i)}
-                >
-                  {api.platform === "android" && archived === !!i && (
-                    <CheckIcon size={18} aria-hidden />
-                  )}
-                  {s}
-                </button>
-              ))}
-            </fieldset>
-          </div>
-        </>
+    <BrowsePage
+      kind="channel"
+      filter={filter}
+      onFilter={set}
+      archived={archived}
+      onArchive={archive}
+      context={projects.data?.projects.find((p) => p.id === projectId)?.name}
+      action={
+        <IconButton
+          label="Create a channel"
+          icon={PlusIcon}
+          onClick={() => go({ kind: "newChannel", projectId })}
+        />
       }
     >
-      <section aria-label="Channels">
-        {loading ? (
-          <Skeleton label="Loading channels" widths={[130, 90, 160, 110]} />
-        ) : query.isError || projects.isError ? (
-          <LoadError
-            fill
-            title="Couldn’t load channels."
-            error={query.error ?? projects.error}
-            retry={() => {
-              if (query.isError) void query.refetch();
-              if (projects.isError) void projects.refetch();
-            }}
-          />
-        ) : groups.length ? (
-          groups.map((group) => (
-            <section key={group.id ?? "workspace"} aria-label={group.name}>
-              {!projectId &&
-                !(archived && groups.length === 1 && group.id === null) && (
-                  <div className="f-section">
-                    <h2>{group.name}</h2>
-                  </div>
-                )}
-              {group.rows.map((row) => (
-                <BrowseRow key={row.id} channel={row} />
-              ))}
-            </section>
-          ))
-        ) : q ? (
-          <EmptyList
-            fill
-            title={`No channels match “${filter.trim()}”`}
-            icon={SearchIcon}
-          >
-            {archived
-              ? "Archived channels only. Switch to Active to search the rest."
-              : "Try another word from the name or description."}
-          </EmptyList>
-        ) : archived ? (
-          <EmptyList fill icon={ArchiveIcon} title="No archived channels">
-            Channels you archive stay readable here.
-          </EmptyList>
-        ) : onlyArchived(query.data, projectId ? { projectId } : "all") ? (
-          <EmptyList fill icon={ArchiveIcon} title="No active channels">
-            You can still read archived channels.
-          </EmptyList>
-        ) : (
-          <EmptyList fill icon={HashIcon} title="No matching channels." />
-        )}
-      </section>
-    </Page>
+      {loading ? (
+        <Skeleton label="Loading channels" widths={[130, 90, 160, 110]} />
+      ) : query.isError || projects.isError ? (
+        <LoadError
+          fill
+          title="Couldn’t load channels."
+          error={query.error ?? projects.error}
+          retry={() => {
+            if (query.isError) void query.refetch();
+            if (projects.isError) void projects.refetch();
+          }}
+        />
+      ) : groups.length ? (
+        groups.map((group) => (
+          <section key={group.id ?? "workspace"} aria-label={group.name}>
+            {!projectId &&
+              !(archived && groups.length === 1 && group.id === null) && (
+                <div className="f-section">
+                  <h2>{group.name}</h2>
+                </div>
+              )}
+            {group.rows.map((row) => (
+              <BrowseRow key={row.id} channel={row} />
+            ))}
+          </section>
+        ))
+      ) : q ? (
+        <EmptyList
+          fill
+          title={`No channels match “${filter.trim()}”`}
+          icon={SearchIcon}
+        >
+          {archived
+            ? "Archived channels only. Switch to Active to search the rest."
+            : "Try another word from the name or description."}
+        </EmptyList>
+      ) : archived ? (
+        <EmptyList fill icon={ArchiveIcon} title="No archived channels">
+          Channels you archive stay readable here.
+        </EmptyList>
+      ) : onlyArchived(query.data, projectId ? { projectId } : "all") ? (
+        <EmptyList fill icon={ArchiveIcon} title="No active channels">
+          You can still read archived channels.
+        </EmptyList>
+      ) : (
+        <EmptyList fill icon={HashIcon} title="No matching channels." />
+      )}
+    </BrowsePage>
   );
 }
 

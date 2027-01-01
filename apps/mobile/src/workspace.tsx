@@ -50,7 +50,11 @@ export interface WorkspaceUI {
     },
   ) => void;
   close: () => void;
-  toast: (message: string, action?: { label: string; run: () => void }) => void;
+  toast: (
+    message: string,
+    action?: { label: string; run: () => void },
+    variant?: "warning",
+  ) => void;
   signOut: () => Promise<void>;
   appearance: "system" | "light" | "dark";
   setAppearance: (value: "system" | "light" | "dark") => void;

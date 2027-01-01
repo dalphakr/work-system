@@ -285,23 +285,204 @@
   color: var(--m-ink-2);
 }
 
-html[data-text="large"] .browse-row > .f-row2 {
+.directory-item .browse-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-right: var(--m-gutter);
+}
+.directory-item .browse-row > .f-row2 {
+  min-width: 0;
+  flex: 1;
+  padding-right: 0;
+}
+.directory-item .f-row2:not(button):active {
+  background: transparent;
+}
+.directory-item .f-row2 > .text {
+  min-width: 0;
+  container-type: inline-size;
+}
+.directory-item .l2 {
+  align-items: baseline;
+  gap: 6px;
+}
+.directory-item .f-row2 .l2 > .project-key {
+  flex: none;
+  font: var(--t-caption);
+  font-weight: 400;
+}
+.directory-item .repo {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.directory-item .right-group,
+.directory-item .people,
+.directory-item .joined,
+.directory-item .state {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 4px;
+}
+.directory-item .right-group {
+  gap: 10px;
+}
+.directory-item .people {
+  color: var(--m-ink-2);
+  font: var(--t-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.directory-item .joined {
+  font: var(--t-caption);
+  font-weight: 400;
+  color: var(--m-ink-2);
+}
+.directory-item .state {
+  width: max(56px, calc(20px + 3em));
+  justify-content: flex-end;
+  font: var(--t-caption);
+}
+.directory-item .join {
+  min-height: max(var(--m-control-sm), calc(1.25rem + 10px));
+  position: relative;
+  inset: auto;
+  transform: none;
+  min-width: 54px;
+}
+
+:is(html, section)[data-text="large"] .browse-row > .f-row2 {
   padding-right: var(--m-gutter);
   flex-wrap: wrap;
   row-gap: 4px;
 }
-html[data-text="large"] .f-row2 > .trail.joined {
+:is(html, section)[data-text="large"] .f-row2 > .trail.joined {
   position: static;
   transform: none;
   flex-basis: 100%;
   margin-left: calc(var(--m-slot) + var(--m-gap));
 }
-html[data-text="large"] .browse-row > .join {
-  position: static;
+:is(html, section)[data-text="large"] .browse-row > .join {
+  /* Keep the expanded ::after touch target anchored to the wrapped button. */
+  position: relative;
+  inset: auto;
   transform: none;
   display: flex;
   width: max-content;
   margin: 0 0 12px calc(var(--m-gutter) + var(--m-slot) + var(--m-gap));
+}
+.directory-item .browse-row.archived > .f-row2 {
+  padding-right: 0;
+}
+:is(html, section)[data-text="large"] .directory-item .browse-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding-right: 0;
+  padding-bottom: 8px;
+}
+:is(html, section)[data-text="large"] .directory-item .browse-row > .f-row2 {
+  padding-right: var(--m-gutter);
+  padding-bottom: 4px;
+  flex-wrap: nowrap;
+}
+:is(html, section)[data-text="large"] .directory-item .l1 > b {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+:is(html, section)[data-text="large"] .directory-item .l2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+}
+:is(html, section)[data-text="large"] .directory-item .l2 .dot {
+  display: none;
+}
+:is(html, section)[data-text="large"] .directory-item .right-group {
+  min-height: max(var(--m-hit), calc(1.25rem + 10px));
+  justify-content: flex-end;
+  padding-inline: var(--m-gutter);
+  gap: 12px;
+}
+:is(html, section)[data-text="large"] .directory-item .right-group .state {
+  width: calc(20px + 3em);
+}
+:is(html, section)[data-text="large"] .directory-item .join {
+  width: 100%;
+}
+:is(html, section)[data-text="large"]
+  .directory-item
+  .browse-row.archived
+  .right-group {
+  min-height: 0;
+}
+.directory-action {
+  z-index: 1;
+}
+@container (width < 9rem) {
+  .directory-item .f-row2 .l1 > b {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+  .directory-item .f-row2 .l2 {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .directory-item .f-row2 .dot {
+    display: none;
+  }
+}
+
+.f-toast.project-warning {
+  align-items: flex-start;
+  gap: 8px;
+}
+.f-toast.project-warning .warning-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: 1lh;
+  color: var(--badge-amber);
+}
+.f-toast.project-warning svg {
+  width: clamp(16px, 1rem, 24px);
+  height: clamp(16px, 1rem, 24px);
+}
+.dark .f-toast.project-warning .warning-mark {
+  color: color-mix(
+    in srgb,
+    var(--badge-amber-foreground) 50%,
+    var(--primary-foreground)
+  );
+}
+.f-toast.project-warning > :nth-child(2) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+/* The check moves between segments without moving the divider or wrapping Archived. */
+:root[data-platform="android"] .page-head.project-filter {
+  container: project-filter / inline-size;
+}
+@container project-filter (width < 10rem) {
+  :root[data-platform="android"] .project-filter .browse-segments {
+    grid-template-columns: 45fr 55fr;
+  }
+  :root[data-platform="android"] .project-filter .browse-segments > button {
+    gap: 4px;
+    padding-inline: 6px;
+    white-space: nowrap;
+  }
 }
 .f-sticky {
   position: sticky;

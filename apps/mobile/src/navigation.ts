@@ -8,6 +8,7 @@ export type Route =
         | "home"
         | "dm"
         | "notes"
+        | "projectDirectory"
         | "settings"
         | "recordings"
         | "profile"
@@ -133,6 +134,16 @@ export function pop(nav: Navigation): Navigation {
   const stack = nav.stacks[nav.tab];
   if (!stack.length) return nav.tab === "home" ? nav : { ...nav, tab: "home" };
   return { ...nav, stacks: { ...nav.stacks, [nav.tab]: stack.slice(0, -1) } };
+}
+
+// A directory can sit behind a channel or on a background Home tab.
+export function withoutProjectDirectory(nav: Navigation): Navigation {
+  const home = nav.stacks.home.filter(
+    (entry) => entry.route.kind !== "projectDirectory",
+  );
+  return home.length === nav.stacks.home.length
+    ? nav
+    : { ...nav, stacks: { ...nav.stacks, home } };
 }
 
 export function isDirect(channel: Channel) {

@@ -10,6 +10,7 @@ import type { QueryRuntime } from "../structured-data/query.ts";
 import {
   browseProjects,
   listProjects,
+  projectDirectory,
   readProject,
   requireProject,
 } from "./access.ts";
@@ -50,6 +51,9 @@ export function register(
   );
   registry.register(c.list, async (_, ctx) => ({
     projects: await listProjects(ctx, false, true),
+  }));
+  registry.register(c.directory, async ({ archived }, ctx) => ({
+    projects: await projectDirectory(ctx, archived),
   }));
   registry.register(c.browse, async ({ archived }, ctx) => ({
     projects: await browseProjects(ctx, archived),
