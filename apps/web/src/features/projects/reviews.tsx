@@ -1444,6 +1444,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
     pullId,
     currentSummary,
     saved?.dataComments,
+    { replies: replies.data?.threads, reviews: saved?.reviews, person },
   );
   const reviewNotes = new Map<string, ReactNode[]>();
   function addReviewNote(id: string, node: ReactNode) {
@@ -1451,13 +1452,14 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
     if (notes) notes.push(node);
     else reviewNotes.set(id, [node]);
   }
-  for (const [i, { comment: note, targetId }] of savedNotes.entries()) {
+  for (const [i, { comment: note, targetId, byline }] of savedNotes.entries()) {
     if (targetId)
       addReviewNote(
         note.data_anchor.changeId,
         <DataDiffNote
           key={note.threadId ?? note.reviewId + ":" + i}
           comment={note}
+          byline={byline}
         />,
       );
   }

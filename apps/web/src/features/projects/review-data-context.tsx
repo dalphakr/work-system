@@ -1,24 +1,38 @@
 import { MarkdownView } from "@work-system/markdown";
+import type { ConversationThread } from "@work-system/protocol/conversations";
 import type { dataPullSummary } from "@work-system/protocol/data-pulls";
 import type { reviewDetails } from "@work-system/protocol/projects";
 import { sqlCell } from "@work-system/protocol/row-key";
 import { Badge } from "@work-system/ui/components/ui/badge";
 import { HiddenDataComments } from "@work-system/ui/patterns/pr/data-changes";
+import { DiffCommentThread } from "@work-system/ui/patterns/pr/diff";
+import { PersonAvatar } from "@work-system/ui/patterns/pr/person-avatar";
 import {
   DiffValue,
   dataTargetPath,
 } from "@work-system/ui/patterns/structured-data/data-diff";
+import {
+  ThreadAuthorName,
+  type ThreadPerson,
+} from "@work-system/ui/patterns/thread/thread-parts";
 import { ArrowUpRight, KeyRound, MessageCircle, Table2 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import type { z } from "zod";
 import { LocationLink } from "../../location-link";
+import { activityTimestamp } from "../timestamps";
+import { projectAuthor } from "./github-author";
 import "./review-data-context.css";
 
 type Timeline = z.output<typeof reviewDetails.timeline.output>;
 type Saved = NonNullable<Timeline["dataComments"]>[number];
 type Summary = z.output<typeof dataPullSummary>;
 type Value = z.core.util.JSONType;
+type ReviewByline = {
+  author?: ThreadPerson;
+  postedAt: string;
+};
 type Note = {
+  byline?: ReviewByline;
   comment: Saved;
   databaseName: string;
   targetId?: string;
@@ -29,14 +43,44 @@ export function reviewDataNotes(
   pullId: string,
   summary: Summary | undefined,
   comments: Timeline["dataComments"],
+  source?: {
+    replies?: readonly ConversationThread[];
+    reviews?: Timeline["reviews"];
+    person: (id: string) => ThreadPerson;
+  },
 ): Note[] {
-  if (!summary || !comments) return [];
+  if (!summary || !comments?.length) return [];
+  const replies = new Map(source?.replies?.map((reply) => [reply.id, reply]));
+  const reviews = new Map(
+    source?.reviews?.map((review) => [review.threadId, review]),
+  );
   return comments.flatMap((comment) => {
     const { data_anchor: anchor, currentChange } = comment;
     const db = summary.databases.find(
       (db) => db.access === "visible" && db.rdbId === anchor.rdb,
     );
     if (db?.access !== "visible") return [];
+    // A private review can be published long after it was drafted. Prefer its
+    // visible post's publication time and use the timeline for off-page reviews.
+    const reply = replies.get(comment.reviewId);
+    if (
+      reply &&
+      (reply.deletedAt || reply.isPrivate || reply.parentThreadId !== pullId)
+    )
+      return [];
+    const review = reply ?? reviews.get(comment.reviewId);
+    let byline: ReviewByline | undefined;
+    if (review && source) {
+      const author =
+        review.authorId || review.githubAuthor || review.authorCloudAgent
+          ? projectAuthor(review, source.person)
+          : undefined;
+      byline = {
+        author:
+          author?.name && author.name !== review.authorId ? author : undefined,
+        postedAt: reply?.publishedAt ?? review.createdAt,
+      };
+    }
     const targets = db.targets.filter(
       (target) =>
         target.targetKind === "table" &&
@@ -54,6 +98,7 @@ export function reviewDataNotes(
     return [
       {
         comment,
+        byline,
         databaseName: db.displayName,
         targetId,
         previous: targetId ? currentChange?.previousValues : undefined,
@@ -156,7 +201,7 @@ function Discussion({ comment }: { comment: Saved }) {
       className="review-discussion"
     >
       <MessageCircle size={14} aria-hidden />
-      Open thread
+      <span className="review-caption">Open thread</span>
       <span className="sr-only">
         {" "}
         for {subject}
@@ -174,20 +219,96 @@ function Words({ comment }: { comment: Saved }) {
   );
 }
 
-export function DataDiffNote({ comment }: { comment: Saved }) {
+// Measure the actual author, timestamp and column with the full label. A
+// viewport breakpoint alone misses changes in the split and long names.
+function fitDiscussionAction(container: HTMLElement) {
+  const box = container.querySelector<HTMLElement>(
+    '[data-slot="diff-comment-thread"]',
+  );
+  const link = box?.querySelector<HTMLAnchorElement>("a.review-discussion");
+  const header = box?.querySelector("header");
+  if (!box || !link || !header) return;
+  const avatar = box.querySelector('[data-slot="avatar"]');
+  function fit() {
+    if (!box?.clientWidth || !link || !header) return;
+    link.removeAttribute("data-compact");
+    const style = window.getComputedStyle(box);
+    const available =
+      box.clientWidth -
+      parseFloat(style.paddingLeft) -
+      parseFloat(style.paddingRight);
+    header.style.width = "max-content";
+    header.style.flexWrap = "nowrap";
+    const needed =
+      (avatar?.getBoundingClientRect().width ?? 0) +
+      header.getBoundingClientRect().width +
+      link.getBoundingClientRect().width +
+      (avatar ? 2 : 1) * parseFloat(style.columnGap);
+    header.style.removeProperty("width");
+    header.style.removeProperty("flex-wrap");
+    link.toggleAttribute("data-compact", needed > available);
+    if (needed > available) link.title = "Open thread";
+    else link.removeAttribute("title");
+  }
+  fit();
+  if (typeof ResizeObserver === "undefined") return;
+  const observer = new ResizeObserver(fit);
+  observer.observe(box);
+  let mounted = true;
+  void document.fonts?.ready.then(() => {
+    if (mounted) fit();
+  });
+  return () => {
+    mounted = false;
+    observer.disconnect();
+  };
+}
+
+export function DataDiffNote({
+  comment,
+  byline,
+}: Pick<Note, "comment" | "byline">) {
+  const container = useRef<HTMLElement>(null);
+  const { column } = comment.data_anchor;
+  const author = byline?.author;
+  const postedAt = byline?.postedAt;
+  const time = postedAt ? activityTimestamp(postedAt) : undefined;
+  useLayoutEffect(() => {
+    if (container.current && comment.threadId)
+      return fitDiscussionAction(container.current);
+  }, [comment.threadId, column, author?.name, time?.timestamp]);
   return (
-    <div
+    <article
+      ref={container}
+      aria-label={
+        column ? `Review comment on ${column}` : "Review comment on this row"
+      }
       data-review-note={comment.threadId ?? comment.data_anchor.changeId}
-      className="flex flex-wrap items-center gap-2 py-2 pr-4 pl-8 whitespace-normal"
+      className="review-diff-note"
     >
-      {comment.data_anchor.column && (
-        <span className="text-xs wrap-anywhere text-muted-foreground">
-          {comment.data_anchor.column}
-        </span>
-      )}
-      <Words comment={comment} />
-      <Discussion comment={comment} />
-    </div>
+      <DiffCommentThread className="m-0 divide-y-0">
+        {author && <PersonAvatar person={author} size="sm" aria-hidden />}
+        {(author || time || column) && (
+          <header className="review-byline">
+            {author && (
+              <strong>
+                <ThreadAuthorName person={author} />
+              </strong>
+            )}
+            {time && (
+              <time dateTime={postedAt} title={time.timestampTitle}>
+                {time.timestamp}
+              </time>
+            )}
+            {column && <span className="review-column">{column}</span>}
+          </header>
+        )}
+        <Discussion comment={comment} />
+        <div className="review-message">
+          <Words comment={comment} />
+        </div>
+      </DiffCommentThread>
+    </article>
   );
 }
 

@@ -258,8 +258,105 @@ test("adjacent notes retain order and individual discussions, even when text mat
   assert.equal(view.querySelector("ins").textContent, "paused");
   assert.match(view.textContent, /Outdated/);
   const diff = render(h(DataDiffNote, { comment: cell }));
-  assert.match(diff.textContent, /status.*Prospecting.*Open thread/);
+  assert.equal(
+    diff.querySelector("header .review-column").textContent,
+    "status",
+  );
+  assert.equal(
+    diff.querySelector(".review-message strong").textContent,
+    "Prospecting",
+  );
+  assert.equal(diff.querySelector("a").dataset.threadLink, "note-b");
   assert.equal(diff.querySelector("dl, .review-table"), null);
+});
+
+test("Diff attaches each note to its published reviewer, including separate reviews on the same row", () => {
+  const publishedAt = "2027-01-02T10:00:00.000Z";
+  const writers = {
+    mina: { name: "Mina", avatarSrc: "/mina.png" },
+    anna: { name: "Anna", avatarSrc: "/anna.png" },
+  };
+  const post = {
+    id: "review",
+    parentThreadId: "pull",
+    createdAt,
+    publishedAt,
+    authorId: "mina",
+  };
+  const source = {
+    replies: [{ ...post, id: "unrelated", authorId: "anna" }, post],
+    reviews: [{ threadId: "other", authorId: "anna", createdAt }],
+    person: (id) => writers[id],
+  };
+  const [row, other] = reviewDataNotes(
+    "pull",
+    summary,
+    [comment, { ...cell, reviewId: "other" }],
+    source,
+  );
+  assert.deepEqual(row.byline, { author: writers.mina, postedAt: publishedAt });
+  assert.deepEqual(other.byline, { author: writers.anna, postedAt: createdAt });
+  const view = render(h(DataDiffNote, other));
+  const card = view.querySelector('article[data-review-note="note-b"]');
+  assert.equal(card.getAttribute("aria-label"), "Review comment on status");
+  assert.equal(card.querySelector('[data-slot="avatar"]').dataset.size, "sm");
+  assert.equal(card.querySelector("header strong").textContent, "Anna");
+  assert.equal(card.querySelector("time").dateTime, createdAt);
+  assert.equal(card.querySelector(".review-column").textContent, "status");
+  assert.equal(
+    card.querySelector("a").textContent,
+    "Open thread for youtube-prospecting status",
+  );
+  assert.equal(
+    card.querySelector("a").nextElementSibling.className,
+    "review-message",
+  );
+  const [dataOnly] = reviewDataNotes(
+    "pull",
+    summary,
+    [{ ...comment, threadId: undefined }],
+    {
+      replies: [post],
+      person: source.person,
+    },
+  );
+  const noLink = render(h(DataDiffNote, dataOnly));
+  assert.equal(noLink.querySelector("header strong").textContent, "Mina");
+  assert.equal(noLink.querySelector("time").dateTime, publishedAt);
+  assert.equal(noLink.querySelector("a, .review-column"), null);
+  assert.equal(
+    noLink.querySelector("[data-review-note]").dataset.reviewNote,
+    anchor.changeId,
+  );
+});
+
+test("hidden or deleted parents cannot contribute metadata or a note through a stale review", () => {
+  const source = {
+    person: () => ({ name: "Unrelated" }),
+    reviews: [{ threadId: "review", authorId: "reviewer", createdAt }],
+  };
+  for (const denied of [
+    { deletedAt: createdAt },
+    { isPrivate: true },
+    { parentThreadId: "other" },
+  ]) {
+    const replies = [{ id: "review", parentThreadId: "pull", ...denied }];
+    assert.deepEqual(
+      reviewDataNotes("pull", summary, [cell], { ...source, replies }),
+      [],
+    );
+  }
+  const [unknown] = reviewDataNotes("pull", summary, [cell], {
+    ...source,
+    reviews: [],
+  });
+  const view = render(h(DataDiffNote, unknown));
+  assert.equal(
+    view.querySelector('[data-slot="avatar"], time, header strong'),
+    null,
+  );
+  assert.equal(view.querySelector(".review-column").textContent, "status");
+  assert.equal(view.querySelector("a").dataset.threadLink, "note-b");
 });
 
 test("visibility, target identity and version guard links, prior values and hidden content", () => {
@@ -325,7 +422,7 @@ test("key columns appear once and SQL null, empty text and deletion stay distinc
   assert.match(deleted.textContent, /Deleted/);
 });
 
-test("the table selects its real diff target and each thread link uses its own saved ID", async () => {
+async function withCardDOM(run) {
   const { createRoot } = await import("react-dom/client");
   const { flushSync } = await import("react-dom");
   const host = dom.window.document.querySelector("main");
@@ -341,28 +438,38 @@ test("the table selects its real diff target and each thread link uses its own s
   ];
   for (const key of globalKeys) globalThis[key] = dom.window[key];
   const root = createRoot(host);
-  const targets = [],
-    locations = [];
-  const paint = (access) =>
-    flushSync(() =>
-      root.render(
-        frame(
-          h(
-            ReviewDataContent,
-            {
-              reviewId: "review",
-              data: {
-                notes: reviewDataNotes("pull", access, [comment, cell]),
-                select: (id, note) => targets.push([id, note]),
-              },
-            },
-            "Parent",
-          ),
-          (location) => locations.push(location),
-        ),
-      ),
-    );
   try {
+    await run({ root, host, flushSync });
+  } finally {
+    root.unmount();
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const key of globalKeys) delete globalThis[key];
+  }
+}
+
+test("the table selects its real diff target and each thread link uses its own saved ID", async () => {
+  await withCardDOM(({ root, host, flushSync }) => {
+    const targets = [],
+      locations = [];
+    const paint = (access) =>
+      flushSync(() =>
+        root.render(
+          frame(
+            h(
+              ReviewDataContent,
+              {
+                reviewId: "review",
+                data: {
+                  notes: reviewDataNotes("pull", access, [comment, cell]),
+                  select: (id, note) => targets.push([id, note]),
+                },
+              },
+              "Parent",
+            ),
+            (location) => locations.push(location),
+          ),
+        ),
+      );
     paint(summary);
     host.querySelector("button.review-table").click();
     assert.deepEqual(targets, [["target", "note-a"]]);
@@ -379,11 +486,73 @@ test("the table selects its real diff target and each thread link uses its own s
     paint(summary);
     paint({ dataVersion: 1, databases: [{ access: "restricted" }] });
     assert.equal(host.textContent, "Parent");
-  } finally {
-    root.unmount();
-    await new Promise((resolve) => setImmediate(resolve));
-    for (const key of globalKeys) delete globalThis[key];
-  }
+  });
+});
+
+test("the Diff header measures its actual text and keeps the cell-specific link on resize", async () => {
+  await withCardDOM(({ root, host, flushSync }) => {
+    let resize;
+    globalThis.ResizeObserver = class {
+      constructor(callback) {
+        this.callback = callback;
+      }
+      observe(node) {
+        if (node.matches('[data-slot="diff-comment-thread"]'))
+          resize = this.callback;
+      }
+      disconnect() {}
+    };
+    try {
+      const locations = [];
+      const paint = (item) =>
+        flushSync(() =>
+          root.render(
+            frame(
+              h(DataDiffNote, {
+                comment: item,
+                byline: { author: { name: "Mina" }, postedAt: createdAt },
+              }),
+              (location) => locations.push(location),
+            ),
+          ),
+        );
+      paint(comment);
+      const box = host.querySelector('[data-slot="diff-comment-thread"]');
+      let width = 262;
+      Object.defineProperty(box, "clientWidth", { get: () => width });
+      box.style.padding = "12px";
+      box.style.columnGap = "8px";
+      const header = box.querySelector("header");
+      const avatar = box.querySelector('[data-slot="avatar"]');
+      const link = box.querySelector("a");
+      avatar.getBoundingClientRect = () => ({ width: 24 });
+      link.getBoundingClientRect = () => ({
+        width: link.hasAttribute("data-compact") ? 28 : 90,
+      });
+      header.getBoundingClientRect = () => ({
+        width: header.querySelector(".review-column") ? 139 : 91,
+      });
+      resize();
+      assert.equal(link.hasAttribute("data-compact"), false);
+      paint(cell);
+      assert.ok(link.hasAttribute("data-compact"));
+      assert.equal(link.title, "Open thread");
+      assert.equal(
+        link.textContent,
+        "Open thread for youtube-prospecting status",
+      );
+      assert.equal(link.tabIndex, 0);
+      link.click();
+      assert.deepEqual(locations, [{ kind: "thread", id: "note-b" }]);
+      width = 332;
+      resize();
+      assert.equal(link.hasAttribute("data-compact"), false);
+      assert.equal(link.title, "");
+      assert.equal(header.style.width, "");
+    } finally {
+      delete globalThis.ResizeObserver;
+    }
+  });
 });
 
 test("a delayed file diff moves the row and note together until the user scrolls or the jump expires", async (t) => {

@@ -516,12 +516,20 @@ export function DataPullThread({
     replies.fetchStatus === "idle"
       ? savedComments.data
       : undefined;
-  const savedNotes = reviewDataNotes(pullId, summary.data, saved?.dataComments);
-  for (const { comment: note, targetId } of savedNotes)
+  const savedNotes = reviewDataNotes(
+    pullId,
+    summary.data,
+    saved?.dataComments,
+    {
+      replies: replies.data?.threads,
+      person,
+    },
+  );
+  for (const { comment: note, targetId, byline } of savedNotes)
     if (targetId)
       addReviewNote(
         note.data_anchor.changeId,
-        <DataDiffNote key={note.threadId} comment={note} />,
+        <DataDiffNote key={note.threadId} comment={note} byline={byline} />,
       );
   for (const note of visibleNotes)
     if (note.version === dataVersion && !submit.isPending)
