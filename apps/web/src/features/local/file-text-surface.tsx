@@ -69,6 +69,13 @@ function CommentChoice({
   );
 }
 
+function highlightStyle(
+  layer: string,
+  fill = "color-mix(in srgb, var(--badge-amber) 15%, var(--tint-layer))",
+) {
+  return `::highlight(${layer}){background-color:${fill};text-decoration:none}::highlight(${layer}private){background-color:${fill};text-decoration:underline dotted}::highlight(${layer}focus){background-color:var(--secondary);text-decoration:underline}`;
+}
+
 export function FileTextSurface({
   file,
   workingCopy,
@@ -118,7 +125,6 @@ export function FileTextSurface({
   const anchors = comments.error ? undefined : comments.data?.anchors;
   const canComment =
     canWrite && !comments.error && comments.data?.canPost === true;
-  const highlightStyle = `::highlight(${layer}){background-color:color-mix(in srgb, var(--badge-amber) 15%, var(--tint-layer));text-decoration:none}::highlight(${layer}private){background-color:color-mix(in srgb, var(--badge-amber) 15%, var(--tint-layer));text-decoration:underline dotted}::highlight(${layer}focus){background-color:var(--secondary);text-decoration:underline}`;
   const choices =
     hits?.scope === key
       ? anchors?.filter((a) => hits.ids.has(a.threadId))
@@ -159,7 +165,11 @@ export function FileTextSurface({
       "index" | "range" | "selection"
     >;
     const shadowStyle = document.createElement("style");
-    shadowStyle.textContent = highlightStyle;
+    // FileTabBody always paints Pierre Light on white, so use the light badge mix.
+    shadowStyle.textContent = highlightStyle(
+      layer,
+      "color-mix(in srgb, #d97706 15%, white)",
+    );
     const changes = { subtree: true, childList: true, characterData: true };
     const watch = new MutationObserver(refresh);
     watch.observe(el, changes);
@@ -299,10 +309,10 @@ export function FileTextSurface({
         CSS.highlights.delete(`${layer}focus`);
       }
     };
-  }, [source, key, anchors, canComment, jump, layer, highlightStyle, navigate]);
+  }, [source, key, anchors, canComment, jump, layer, navigate]);
   return (
     <>
-      <style>{highlightStyle}</style>
+      <style>{highlightStyle(layer)}</style>
       <div ref={root} className="flex min-h-0 flex-1 flex-col">
         {children}
       </div>
