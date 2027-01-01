@@ -7,7 +7,7 @@
   <key>NSMicrophoneUsageDescription</key>
   <string>Use the selected microphone when you start a voice message or meeting transcript.</string>
   <key>NSAudioCaptureUsageDescription</key>
-  <string>Record audio from the meeting app you choose as a separate track for transcription.</string>
+  <string>Work System transcribes audio from the meeting app you choose. It records all system audio only if you select that option.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>

@@ -1,8 +1,13 @@
-import type { CaptureDevices } from "./transcription-client.ts";
+import type {
+  CaptureDevices,
+  TranscriptionOptions,
+} from "./transcription-client.ts";
 
 export type Track = "mic" | "app";
 export type Chunk = { track: Track; startMs: number; pcm: Int16Array };
 export const sampleRate = 16_000;
+export const systemAudioId = "system-audio";
+export const microphoneOffId = "off";
 type SpeechNative = {
   prepareSpeech(language: string): Promise<boolean>;
   recognize(input: {
@@ -37,13 +42,30 @@ export interface Recorder {
   resume(): Promise<void>;
   stop(): Promise<void>;
 }
-export async function discover(): Promise<CaptureDevices> {
+export async function discover(
+  platform?: TranscriptionOptions["platform"],
+): Promise<CaptureDevices> {
   const native = nativeRecorder();
-  if (native) return native.devices();
+  if (native) {
+    // A caller may automatically choose the only app or first microphone.
+    // Neither reserved option can ever be a device in those lists.
+    const { apps, microphones, systemAudio, ...devices } =
+      await native.devices();
+    return {
+      ...devices,
+      apps: apps.filter(({ id }) => id !== systemAudioId),
+      microphones: microphones.filter(({ id }) => id !== microphoneOffId),
+      ...((platform === undefined || platform === "mac") &&
+        typeof systemAudio === "boolean" && { systemAudio }),
+    };
+  }
   const media = navigator.mediaDevices;
   const list = (await media?.enumerateDevices().catch(() => [])) ?? [];
   const microphones = list
-    .filter((d) => d.kind === "audioinput" && d.deviceId)
+    .filter(
+      (d) =>
+        d.kind === "audioinput" && d.deviceId && d.deviceId !== microphoneOffId,
+    )
     .map((d, i) => ({
       id: d.deviceId,
       name: d.label || `Microphone ${i + 1}`,
@@ -75,13 +97,32 @@ type DeviceInput = {
 };
 type Sink = (chunk: Chunk) => void;
 type Interrupted = (message: string, ended: boolean) => void;
+export async function systemAudioHost() {
+  const native = nativeRecorder();
+  if (!native || (await native.devices()).systemAudio !== true)
+    throw new Error("System audio recording is unavailable on this Mac.");
+  return native;
+}
 export async function capture(
   input: DeviceInput,
   write: Sink,
   interrupted: Interrupted,
   purpose: "transcription" | "attachment" = "transcription",
+  systemHost?: NativeRecorder,
 ): Promise<Recorder> {
   const native = nativeRecorder();
+  const system = input.appId === systemAudioId;
+  const microphoneOff = input.microphoneId === microphoneOffId;
+  if (microphoneOff && !system)
+    throw new Error("Choose a microphone for this recording.");
+  if (
+    system &&
+    (!native ||
+      native !== systemHost ||
+      input.source !== "call" ||
+      purpose !== "transcription")
+  )
+    throw new Error("Choose system audio on the recording Mac.");
   if (!native) return webCapture(input, write, interrupted, purpose);
   const id = crypto.randomUUID();
   let ended = false;
@@ -91,7 +132,7 @@ export async function capture(
     if (d.type === "audio") {
       try {
         if (
-          (d.track !== "mic" &&
+          (!(d.track === "mic" && !microphoneOff) &&
             !(d.track === "app" && input.source === "call")) ||
           !Number.isSafeInteger(d.startMs) ||
           d.startMs < 0 ||

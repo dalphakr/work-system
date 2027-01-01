@@ -27,6 +27,9 @@
   function gesture(event) {
     if (!event.isTrusted) return;
     disarm();
+    // A click during capture cannot authorize a later recording or resume.
+    if (current && (!current.paused || current.starting || current.finishing))
+      return;
     if (
       !document.hidden &&
       (event.type === "click" || event.key === "Enter" || event.key === " ")
@@ -137,6 +140,8 @@
   }
   async function finish(id, action) {
     const session = active(id);
+    // Stop can also be clicked while paused, when gestures can arm Resume.
+    disarm();
     if (session.starting && action === "pause")
       throw Error("Wait for recording to start.");
     if (session.finishing) {
@@ -215,7 +220,7 @@
       stop: (id) => finish(id, "stop"),
       async settings() {
         requireAction();
-        await request("settings");
+        await request("settings", undefined, { target: "microphone" });
       },
     }),
   });

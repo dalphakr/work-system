@@ -29,6 +29,7 @@ import {
 } from "@work-system/ui/components/ui/tooltip";
 import { cn } from "@work-system/ui/lib/utils";
 import {
+  AudioLinesIcon,
   BotIcon,
   CircleCheckIcon,
   DiffIcon,
@@ -42,6 +43,7 @@ import {
   PlusIcon,
 } from "lucide-react";
 import type * as React from "react";
+import "./composer.css";
 import {
   ComposerIssueFields,
   type ComposerIssueFieldsProps,
@@ -203,6 +205,89 @@ const writingModeOptions: ReadonlyArray<TabOption<ComposerWritingModeValue>> = [
   { value: "write-with-ai", label: "Write with AI", icon: BotIcon },
 ];
 
+/** A temporary channel mode. The underlying writer keeps its own draft and delivery. */
+type TranscriptionMode =
+  | { active?: false; onSelect: () => void }
+  | { active: true; busy: boolean; draft: boolean; help: React.ReactNode };
+
+function focusTranscribe(tab: HTMLButtonElement | null) {
+  tab?.focus({ preventScroll: true });
+}
+
+function ChannelWritingTabs({
+  value,
+  onValueChange,
+  transcription,
+  tablet,
+}: {
+  value: ComposerWritingModeValue;
+  onValueChange?: ComposerWritingModeProps["onValueChange"];
+  transcription: TranscriptionMode;
+  tablet?: boolean;
+}) {
+  const modes = [
+    ...writingModeOptions,
+    { value: "transcribe" as const, label: "Transcribe", icon: AudioLinesIcon },
+  ];
+  return (
+    <Tabs
+      className="shrink-0"
+      value={transcription.active ? "transcribe" : value}
+      onValueChange={(next) => {
+        if (transcription.active && transcription.busy) return;
+        if (next === "transcribe" && !transcription.active)
+          transcription.onSelect();
+        else if (next === "write" || (next === "write-with-ai" && !tablet))
+          onValueChange?.(next);
+      }}
+    >
+      <TabsList aria-label="Writing mode" activateOnFocus={false}>
+        {modes.map(({ value: mode, label, icon: Icon }) => {
+          if (tablet && mode === "write-with-ai") return null;
+          const draft =
+            mode === "write" && transcription.active && transcription.draft;
+          return (
+            <TabsTrigger
+              key={mode}
+              value={mode}
+              data-mode={mode}
+              ref={
+                mode === "transcribe" && transcription.active
+                  ? focusTranscribe
+                  : undefined
+              }
+              className={tablet ? "min-w-max flex-none" : undefined}
+              disabled={transcription.active && transcription.busy}
+              aria-label={label}
+              aria-description={draft ? "Return to your draft" : undefined}
+              title={
+                draft
+                  ? "Return to your draft"
+                  : mode === "transcribe"
+                    ? "Turn a conversation into threads"
+                    : label
+              }
+            >
+              {draft ? (
+                <span className="relative inline-flex shrink-0">
+                  <Icon />
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute -top-px left-3 size-1.5 rounded-full bg-foreground ring-2 ring-muted"
+                  />
+                </span>
+              ) : (
+                <Icon />
+              )}
+              <span data-slot="composer-mode-label">{label}</span>
+            </TabsTrigger>
+          );
+        })}
+      </TabsList>
+    </Tabs>
+  );
+}
+
 const prStatusOptions: ReadonlyArray<TabOption<ComposerPRStatusValue>> = [
   { value: "draft", label: "Draft", icon: GitPullRequestDraftIcon },
   {
@@ -231,6 +316,8 @@ const reviewActionOptions: ReadonlyArray<TabOption<ComposerReviewActionValue>> =
 
 export interface ComposerWritingModeProps
   extends Omit<React.ComponentProps<"div">, "children"> {
+  transcription?: TranscriptionMode;
+  tablet?: boolean;
   value?: ComposerWritingModeValue;
   onValueChange?: (value: ComposerWritingModeValue) => void;
   /** Shown next to the tabs in Write with AI. Setup can replace it when registration is available. */
@@ -317,27 +404,42 @@ function AIModelStepMenu({
 export function ComposerWritingMode({
   value = "write",
   onValueChange,
+  transcription,
+  tablet,
   aiModel,
   promptModel,
   onSetUpAgent,
   className,
   ...props
 }: ComposerWritingModeProps) {
-  const writesWithAI = value === "write-with-ai";
+  const writesWithAI = !transcription?.active && value === "write-with-ai";
   const model = promptModel ?? (writesWithAI ? aiModel : undefined);
 
   return (
     <div
       data-slot="composer-writing-mode"
-      className={cn("flex min-w-0 items-center gap-2", className)}
+      className={cn(
+        "flex min-w-0 items-center gap-2",
+        transcription && "gap-2.5",
+        className,
+      )}
       {...props}
     >
-      <SegmentedTabs
-        value={value}
-        onValueChange={onValueChange}
-        options={writingModeOptions}
-        label="Writing mode"
-      />
+      {transcription ? (
+        <ChannelWritingTabs
+          value={value}
+          onValueChange={onValueChange}
+          transcription={transcription}
+          tablet={tablet}
+        />
+      ) : (
+        <SegmentedTabs
+          value={value}
+          onValueChange={onValueChange}
+          options={writingModeOptions}
+          label="Writing mode"
+        />
+      )}
       {model && (
         <Breadcrumb aria-label="AI model" className="min-w-0">
           <BreadcrumbList className="flex-nowrap gap-0.5">
@@ -452,7 +554,7 @@ export interface ComposerCurrentIssue {
 export interface ComposerContextProps
   extends Omit<React.ComponentProps<"div">, "children"> {
   context: ComposerContextValue;
-  /** The tablet keeps named message types and has no local writing mode. */
+  /** The tablet keeps named message types and has no local Agent. */
   tablet?: boolean;
   size?: ComposerContextSize;
   /** Ignored when `context` is "pull-request", which always writes a review. */
@@ -489,6 +591,10 @@ export function ComposerContext({
   const isPullRequest = context === "pull-request";
   const isDataChannel = context === "data-channel";
   const activeCompose = isPullRequest || isDataChannel ? "thread" : compose;
+  const transcription =
+    context === "channel" && activeCompose === "thread"
+      ? writingMode?.transcription
+      : undefined;
   const availableComposeOptions = isDataChannel
     ? dataChannelComposeOptions
     : composeOptions
@@ -497,7 +603,10 @@ export function ComposerContext({
           option.value === "issue"
             ? {
                 ...option,
-                disabled: Boolean(issueDisabled),
+                disabled: Boolean(
+                  issueDisabled ||
+                    (transcription?.active && transcription.busy),
+                ),
                 disabledReason:
                   typeof issueDisabled === "string" ? issueDisabled : undefined,
               }
@@ -512,9 +621,17 @@ export function ComposerContext({
     <div
       data-slot="composer-context"
       data-size={size}
+      data-channel-modes={
+        transcription
+          ? transcription.active
+            ? "transcribe"
+            : (writingMode?.value ?? "write")
+          : undefined
+      }
       className={cn(
         "flex items-start gap-2.5 py-1",
         size === "default" ? "px-6" : "px-4",
+        transcription && "shrink-0",
         className,
       )}
       {...props}
@@ -524,7 +641,7 @@ export function ComposerContext({
         className={cn(
           // One row at every width (P-176). The writing mode takes the room left, so the model steps truncate.
           "@container/composer-context flex min-w-0 flex-1 items-center",
-          size === "default" ? "gap-2.5" : "gap-2",
+          size === "default" || transcription ? "gap-2.5" : "gap-2",
         )}
       >
         {isPullRequest ? (
@@ -538,16 +655,25 @@ export function ComposerContext({
             label="Message type"
           />
         )}
-        {activeCompose === "thread" && !tablet && (
+        {activeCompose === "thread" && (!tablet || transcription) && (
           <div
-            data-slot="composer-writing-controls"
+            data-slot={
+              transcription
+                ? "composer-channel-writing-controls"
+                : "composer-writing-controls"
+            }
             className={cn(
               "flex min-w-0 flex-1 items-center",
-              size === "default" ? "gap-2.5" : "gap-2",
+              size === "default" || transcription ? "gap-2.5" : "gap-2",
             )}
           >
             <Separator orientation="vertical" />
-            <ComposerWritingMode {...writingMode} />
+            <ComposerWritingMode
+              {...writingMode}
+              tablet={tablet}
+              transcription={transcription}
+            />
+            {transcription?.active && transcription.help}
           </div>
         )}
         {activeCompose === "issue" && <ComposerIssueFields {...issueFields} />}

@@ -3,7 +3,6 @@ import type {
   TranscriptionState,
 } from "@work-system/protocol/transcription-client";
 import {
-  CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   EllipsisIcon,
@@ -169,7 +168,7 @@ function useRecordingActions(state: TranscriptionState) {
   return { task, request, stop, consent };
 }
 
-function StopOptions({ channel, project }: Destination) {
+function StopOptions({ channel }: Destination) {
   const client = useClient();
   const state = useCapture();
   const ui = useApp();
@@ -178,37 +177,31 @@ function StopOptions({ channel, project }: Destination) {
   useLayoutEffect(() => {
     if (!liveCapture(state) || state.channelId !== channel.id) ui.close();
   }, [channel.id, state, ui]);
-  const locked = state.isPrivate;
+  const locked = privacyLocked(state);
+  const AudienceIcon = locked || !state.isPrivate ? LockIcon : LockOpenIcon;
+  const audienceLabel = locked
+    ? "Private"
+    : state.isPrivate
+      ? "Make public"
+      : "Make private";
   return (
     <div className="tx-stop tx-sheet">
       <button type="button" disabled={discarding} onClick={stop}>
-        <SquareIcon fill="currentColor" />
-        <span>
-          Stop and post thread
-          <small>
-            {locked
-              ? `Private thread in # ${channel.name}. Only you can read it.`
-              : `To # ${channel.name}${project ? ` in ${project}` : ""}. Everyone with access can read it.`}
-          </small>
-        </span>
+        <SquareIcon fill="currentColor" aria-hidden />
+        <span>Stop and post thread</span>
       </button>
       <hr />
       <button
         type="button"
-        aria-pressed={locked}
-        disabled={task.pending || privacyLocked(state)}
-        onClick={() => request(locked ? "public" : "private")}
+        data-fixed={locked || undefined}
+        disabled={task.pending || locked}
+        aria-description={
+          locked ? "Privacy cannot be changed for this recording." : undefined
+        }
+        onClick={() => request(state.isPrivate ? "public" : "private")}
       >
-        {locked ? <LockIcon /> : <LockOpenIcon />}
-        <span>
-          Post as private
-          <small>
-            {locked
-              ? "On. Only you can read the thread."
-              : "Only you can read it"}
-          </small>
-        </span>
-        {locked && <CheckIcon size={20} />}
+        <AudienceIcon aria-hidden />
+        <span>{audienceLabel}</span>
       </button>
       <hr />
       <button
@@ -234,7 +227,7 @@ function StopOptions({ channel, project }: Destination) {
           })
         }
       >
-        <Trash2Icon />
+        <Trash2Icon aria-hidden />
         <span>
           Discard transcript
           <small>
@@ -348,7 +341,7 @@ export function LivePanel({
   const client = useClient();
   const state = useCapture();
   const { task, stop, consent } = useRecordingActions(state);
-  const { channel, project, hasDraft, write } = props;
+  const { channel, hasDraft, write } = props;
   const paused = state.phase === "paused";
   const eligible = state.channelId === channel.id && liveCapture(state);
   useLayoutEffect(() => {
@@ -427,16 +420,12 @@ export function LivePanel({
               {error}
             </span>
           )}
-          <small>
-            {state.isPrivate ? (
-              <>
-                <LockIcon size={14} /> Posts a private thread in #{" "}
-                {channel.name} when you stop
-              </>
-            ) : (
-              `Posts to ${project ? `${project} > ` : ""}# ${channel.name} when you stop`
-            )}
-          </small>
+          {state.isPrivate && (
+            <small className="tx-private">
+              <LockIcon size={14} aria-hidden />
+              Private
+            </small>
+          )}
           <div className="tx-live-buttons">
             {pause}
             {compose}

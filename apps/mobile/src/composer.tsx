@@ -102,6 +102,7 @@ import { canTranscribe } from "./transcription";
 import { CaptureStrip, LivePanel } from "./transcription-live";
 import { useCapturePhase, useClient } from "./transcription-session";
 import { Setup, VoiceClip } from "./transcription-setup";
+import { setupTap } from "./transcription-setup-state";
 import { Avatar, IconButton, Row, State } from "./ui";
 import { useApp, useProjects, useRead } from "./workspace";
 import "./composer.css";
@@ -556,6 +557,7 @@ function WritingArea({
   >(undefined);
   const input = useRef<HTMLDivElement>(null),
     chooser = useRef<HTMLInputElement>(null);
+  const transcriptionButton = useRef<HTMLButtonElement>(null);
   const live = useRef(true);
   const queryEnd = useRef(0);
   const [query, suggest] = useState<string>();
@@ -604,6 +606,8 @@ function WritingArea({
     }
   }, [condensed, recording]);
   const hasIssue = !!current.issue;
+  const offerTranscription =
+    meeting && !underPullRequest && !hasIssue && available;
   const canIssue =
     !!channel?.projectId &&
     channel.type === "project" &&
@@ -1029,32 +1033,37 @@ function WritingArea({
         ui.show("Record audio", <VoiceClip recording={recording} />);
       },
     },
-    ...(meeting && channel
-      ? [
-          {
-            title: "Transcribe conversation",
-            subtitle: "Live transcript that posts as a thread",
-            image: "waveform",
-            icon: AudioLinesIcon,
-            disabled: !available,
-            run: () => {
-              if (!active() || !available) return;
-              input.current?.blur();
-              client.resetError();
-              ui.show(
-                "Transcribe conversation",
-                <Setup
-                  channel={channel}
-                  project={project?.name}
-                  privateDraft={!!shadow.current.isPrivate}
-                />,
-              );
-            },
-          },
-        ]
-      : []),
   ];
   const menu = useAppleContext("Attach", [choices, [projectLink], audio]);
+  function openTranscription(event: React.MouseEvent<HTMLButtonElement>) {
+    const editor = input.current;
+    if (!editor || !channel || !offerTranscription || !active()) return;
+    const editing = writing || editor === document.activeElement;
+    snapshot();
+    // Let the WebView finish any marked text in the existing editing host.
+    // Neither the draft nor the uploads are rebuilt when the sheet closes.
+    editor.blur();
+    function restore() {
+      if (
+        !active() ||
+        !editor?.isConnected ||
+        document.querySelector("dialog[open]")
+      )
+        return;
+      if (editing) resume();
+      else transcriptionButton.current?.focus({ preventScroll: true });
+    }
+    client.resetError();
+    ui.show(
+      "Transcribe conversation",
+      <Setup
+        channel={channel}
+        privateDraft={!!shadow.current.isPrivate}
+        openingTap={setupTap(event.nativeEvent)}
+        onDismiss={restore}
+      />,
+    );
+  }
   function toggleIssue() {
     // The checkbox belongs to this reply. Issue mode suspends the choice
     // until the author switches back or submits a new, independent attempt.
@@ -1298,6 +1307,7 @@ function WritingArea({
       data-edit={edit?.id}
       data-expanded={expanded || undefined}
       data-issue={hasIssue || undefined}
+      data-transcribe={offerTranscription || undefined}
       onPointerDownCapture={(e) => {
         if (!(e.target instanceof Element) || !e.isPrimary || e.button !== 0)
           return;
@@ -1463,9 +1473,11 @@ function WritingArea({
             data-short-placeholder={
               firstComment
                 ? "Comment"
-                : !edit && !parent && !discussion && project
-                  ? `Message ${destination}`
-                  : undefined
+                : offerTranscription && !expanded
+                  ? "Message"
+                  : !edit && !parent && !discussion && project
+                    ? `Message ${destination}`
+                    : undefined
             }
             onFocus={(e) => {
               if (document.documentElement.dataset.input === "keyboard") {
@@ -1516,6 +1528,7 @@ function WritingArea({
                 if (e.key === "Enter") e.preventDefault();
                 return;
               }
+              if (offerTranscription && e.key === "Tab") snapshot();
               if (
                 trigger &&
                 !e.altKey &&
@@ -1593,6 +1606,25 @@ function WritingArea({
                 );
             }}
           />
+          {offerTranscription && (
+            <button
+              type="button"
+              className="m-transcribe"
+              ref={transcriptionButton}
+              aria-label="Transcribe"
+              aria-haspopup="dialog"
+              onKeyDown={(event) => {
+                if (event.repeat || event.nativeEvent.isComposing)
+                  event.preventDefault();
+              }}
+              onClick={(event) => {
+                if (event.detail <= 1) openTranscription(event);
+              }}
+            >
+              <AudioLinesIcon size={20} strokeWidth={1.8} aria-hidden />
+              {!expanded && <span>Transcribe</span>}
+            </button>
+          )}
           {!expanded && locked && (
             <span className="fixed-scope">
               <LockKeyholeIcon size={14} aria-hidden />

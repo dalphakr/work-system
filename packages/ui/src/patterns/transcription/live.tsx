@@ -41,6 +41,7 @@ type Turn = {
 type Live = {
   elapsedMs: number;
   turns: Turn[];
+  systemAudio?: boolean;
   isPrivate: boolean;
   incomplete?: boolean;
   level?: number;
@@ -317,12 +318,10 @@ function Exchange({
 
 function Expanded({
   state,
-  destination,
   paused,
   avatar,
 }: {
   state: Live;
-  destination: string;
   paused: boolean;
   avatar: (id: string) => string | undefined;
 }) {
@@ -336,10 +335,6 @@ function Expanded({
     <>
       <div className="flex items-center gap-3 border-b px-6 py-3">
         <span className="shrink-0 font-medium">Live transcript</span>
-        <span className="ml-auto truncate text-muted-foreground">
-          {state.isPrivate ? "Posts a private thread in" : "Posts to"}{" "}
-          {destination} when you stop
-        </span>
       </div>
       <div
         className="min-h-0 flex-1 overflow-y-auto"
@@ -427,7 +422,6 @@ export function LiveCapture(props: {
   expanded: boolean;
   tablet: boolean;
   size: ThreadSize;
-  destination: string;
   scope: string;
   source: string;
   draft: boolean;
@@ -484,17 +478,31 @@ export function LiveCapture(props: {
       <div
         className={cn(
           "flex shrink-0 flex-wrap items-end justify-between gap-2 pb-4",
+          state.systemAudio && "items-center",
           threadPaddingX[size],
           expanded && "border-t pt-3",
         )}
       >
-        <div className="flex min-w-0 items-center gap-2">
+        <div
+          className={cn(
+            "flex min-w-0 items-center gap-2",
+            state.systemAudio &&
+              "@max-[637px]:basis-full @max-[368px]:flex-wrap @max-[368px]:gap-y-1",
+          )}
+        >
           <LiveTimer paused={paused} ms={state.elapsedMs} />
-          {expanded && size === "standard" && (
-            <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground @max-[760px]:hidden">
-              <LevelMeter level={state.level} paused={paused} />
-              <span className="truncate">{props.source}</span>
+          {state.systemAudio ? (
+            <span className="text-muted-foreground whitespace-nowrap">
+              {props.source}
             </span>
+          ) : (
+            expanded &&
+            size === "standard" && (
+              <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground @max-[760px]:hidden">
+                <LevelMeter level={state.level} paused={paused} />
+                <span className="truncate">{props.source}</span>
+              </span>
+            )
           )}
         </div>
         <div className="ml-auto flex items-center gap-2 @max-[440px]:gap-1">
@@ -529,7 +537,14 @@ export function LiveCapture(props: {
                 <>
                   <Play />
                   {!small && (
-                    <span className="@max-[580px]:hidden">Resume</span>
+                    <span
+                      className={cn(
+                        "@max-[580px]:hidden",
+                        state.systemAudio && "@min-[637px]:@max-[704px]:hidden",
+                      )}
+                    >
+                      Resume
+                    </span>
                   )}
                 </>
               ) : (

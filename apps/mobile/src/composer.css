@@ -1444,3 +1444,62 @@ html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus {
   outline: none;
   box-shadow: none;
 }
+
+.m-compose[data-transcribe]:not([data-expanded])
+  .m-compose-card
+  > .m-compose-main {
+  padding-right: 0;
+  gap: 12px;
+}
+.m-transcribe {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: var(--m-hit);
+  min-height: var(--m-hit);
+  padding-right: 15px;
+  color: var(--m-ink-nav);
+  font: var(--t-label);
+  border-radius: 22px;
+}
+.m-transcribe:active {
+  color: var(--m-ink);
+}
+.m-compose[data-transcribe][data-expanded] .m-compose-card > .m-compose-main {
+  position: relative;
+  align-items: center;
+  min-height: var(--m-hit);
+  padding: 12px var(--m-hit) 4px 16px;
+}
+.m-compose[data-expanded] .m-transcribe {
+  position: absolute;
+  top: 0;
+  right: 0;
+  padding: 0;
+}
+/* Keep the waveform and Send on the same center line on narrow phones. */
+.m-compose[data-transcribe][data-expanded] .m-compose-tools .m-tool-line {
+  display: flex;
+  flex-wrap: nowrap;
+  padding-left: 4px;
+}
+.m-compose[data-transcribe] .m-tool-line .private-toggle {
+  width: auto;
+}
+.m-compose[data-transcribe] .m-tool-line .private-toggle > span {
+  flex-direction: row;
+}
+@container (width < 340px) {
+  .m-compose[data-transcribe] .m-tool-line:has(.m-type) .private-toggle > span {
+    padding: 0;
+    gap: 0;
+    font-size: 0;
+  }
+}
+@media (max-width: 350px) {
+  .m-compose[data-transcribe][data-expanded] .m-compose-tools .m-tool-line {
+    padding: 0;
+  }
+}

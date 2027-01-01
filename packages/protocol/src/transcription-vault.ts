@@ -18,6 +18,9 @@ export type LocalMeeting = {
   channelId: string;
   language: string;
   source: TranscriptionSource;
+  // Local recording facts only. Never use them to select inputs for a new start.
+  systemAudio?: boolean;
+  microphoneOff?: boolean;
   isPrivate: boolean;
   // A queued choice is explicit but still subject to server approval.
   queuedModel?: Readonly<TranscriptionModel>;
@@ -259,10 +262,17 @@ export async function savedMeetings(scope: string): Promise<LocalMeeting[]> {
   }
   return saved.sort((a, b) => a.expires - b.expires);
 }
+// The Mac vault has a fixed metadata allowlist. It already seals each
+// chunk with its track. Do not persist device choices as new vault keys.
+function nativeMetadata(row: LocalMeeting) {
+  const { systemAudio, microphoneOff, ...metadata } = row;
+  return JSON.stringify(metadata);
+}
+
 export async function saveMeeting(row: LocalMeeting) {
   const send = vault(row.scope);
   if (send) {
-    await send({ op: "save", id: row.id, meta: JSON.stringify(row) });
+    await send({ op: "save", id: row.id, meta: nativeMetadata(row) });
     return;
   }
   const sealed = await sealMetadata(row);
@@ -273,7 +283,14 @@ export async function saveMeeting(row: LocalMeeting) {
 export async function openMeeting(
   input: Pick<
     LocalMeeting,
-    "id" | "scope" | "channelId" | "language" | "source" | "isPrivate"
+    | "id"
+    | "scope"
+    | "channelId"
+    | "language"
+    | "source"
+    | "isPrivate"
+    | "systemAudio"
+    | "microphoneOff"
   >,
 ): Promise<LocalMeeting> {
   const { id, scope, channelId, language, source, isPrivate } = input;
@@ -283,6 +300,8 @@ export async function openMeeting(
     channelId,
     language,
     source,
+    ...(input.systemAudio && { systemAudio: true }),
+    ...(input.microphoneOff && { microphoneOff: true }),
     isPrivate,
     modelSelectionVersion: 1 as const,
     durationMs: 0,
@@ -323,6 +342,8 @@ export async function appendPart(
   row: LocalMeeting,
   { track, pcm, startMs }: Chunk,
 ) {
+  if (row.microphoneOff && track === "mic")
+    throw new Error("This recording does not include microphone audio.");
   const durationMs = Math.max(
     row.durationMs,
     Math.ceil(startMs + pcm.length / 16),
@@ -335,7 +356,7 @@ export async function appendPart(
       track,
       startMs,
       pcm: bytesOf(pcm),
-      meta: JSON.stringify({ ...row, durationMs }),
+      meta: nativeMetadata({ ...row, durationMs }),
     });
   else {
     if (!row.key)
@@ -368,10 +389,14 @@ export async function readClip(
 ) {
   const send = vault(row.scope);
   const lower = Math.max(0, from - 4000);
-  const pcm = new Int16Array((to - from) * 16);
+  // Older or interrupted calls may have only one actual track. Pad gaps
+  // within a clip, but never create audio for an absent call input.
+  const length = (to - from) * 16;
+  let pcm: Int16Array | undefined;
   function add(startMs: number, raw: Int16Array) {
     const offset = (startMs - from) * 16;
-    if (offset + raw.length <= 0) return;
+    if (offset + raw.length <= 0 || offset >= length || !raw.length) return;
+    pcm ??= new Int16Array(length);
     pcm.set(
       raw.subarray(
         Math.max(0, -offset),
@@ -416,7 +441,12 @@ export async function readClip(
       );
     }
   }
-  return pcm;
+  return (
+    pcm ??
+    (row.source === "call" || row.source === "mac"
+      ? undefined
+      : new Int16Array(length))
+  );
 }
 export function endRecording(row: LocalMeeting) {
   if (row.model)

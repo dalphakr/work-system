@@ -378,6 +378,22 @@ test("a lost personal completion retries delivery once and cannot reuse a result
   assert.equal(f.calls.length, 1);
   assert.equal(f.sent(commands.complete).length, 1);
   const saved = JSON.parse(f.rows.get(f.row.id));
+  // Prior clients already have a billable reply bound to these exact bytes.
+  const originalBinding = JSON.stringify([
+    saved.scope,
+    saved.channelId,
+    saved.id,
+    saved.isPrivate,
+    saved.model,
+    saved.stopPermit,
+    saved.expires,
+    saved.durationMs,
+    saved.source,
+    saved.language,
+    saved.recordedAt,
+    saved.incomplete,
+  ]);
+  assert.equal(f.publisher.waiting.get(saved.id).binding, originalBinding);
   await assert.rejects(
     f.publisher.publish({ ...saved, model: workspace }),
     /recording changed/,

@@ -5,8 +5,13 @@ import type {
   StartTranscription,
   TranscriptionClient,
 } from "@work-system/protocol/transcription-client";
+import {
+  microphoneOffId,
+  systemAudioId,
+} from "@work-system/protocol/transcription-media";
 import type { TranscriptionSource } from "@work-system/protocol/transcriptions";
 import { Button } from "@work-system/ui/components/ui/button";
+import { Checkbox } from "@work-system/ui/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -14,47 +19,58 @@ import {
   DialogTitle,
 } from "@work-system/ui/components/ui/dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@work-system/ui/components/ui/dropdown-menu";
+import {
   Popover,
   PopoverContent,
   PopoverTrigger,
 } from "@work-system/ui/components/ui/popover";
 import {
-  RadioGroup,
-  RadioGroupItem,
-} from "@work-system/ui/components/ui/radio-group";
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@work-system/ui/components/ui/toggle-group";
 import { cn } from "@work-system/ui/lib/utils";
 import {
   type ThreadSize,
   threadPaddingX,
 } from "@work-system/ui/patterns/thread/thread-parts";
-import { duration } from "@work-system/ui/patterns/transcription/format";
 import { CapturePrivacy } from "@work-system/ui/patterns/transcription/live";
 import {
-  AudioLines,
-  Check,
   ChevronDown,
   CircleAlert,
-  CircleDashed,
   FileAudio,
-  Hash,
   Info,
   Laptop,
   LoaderCircle,
+  Lock,
   Mic,
+  MicOff,
+  RotateCw,
   Upload,
   Video,
+  Volume2,
   X,
 } from "lucide-react";
 import {
+  type MouseEvent,
+  type ReactNode,
   type RefObject,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { captureError, capturePlatform } from "./client";
+import { capturePlatform } from "./client";
 import { recordingModels } from "./selection";
+import { setupAction, setupInputs, useSetupDevices } from "./setup-action";
 import { protectStopGesture } from "./stop-gesture";
 
 type Source = TranscriptionSource;
@@ -68,6 +84,7 @@ type SetupProps = {
   busy: boolean;
   error?: string;
   size: ThreadSize;
+  renderModes?: (help: ReactNode) => ReactNode;
   onDismiss: () => void;
   onStart: (input: StartTranscription, appName?: string) => void;
 };
@@ -81,15 +98,16 @@ export function audience(channel: Channel) {
 }
 
 function AudioPrivacy({
-  column,
+  request,
   isPrivate,
   source,
+  inputs,
 }: {
-  column: RefObject<HTMLDivElement | null>;
+  request?: CaptureRequest;
   isPrivate: boolean;
   source: Source;
+  inputs: ReturnType<typeof setupInputs>;
 }) {
-  const trigger = useRef<HTMLButtonElement>(null);
   const platform = capturePlatform();
   const device =
     source === "mac"
@@ -99,61 +117,81 @@ function AudioPrivacy({
         : platform === "ipad"
           ? "this iPad"
           : "this device";
+  const audio = inputs.systemAudio
+    ? inputs.microphoneOff
+      ? "All audio playing on this Mac. The microphone is off."
+      : "All audio playing on this Mac and your microphone."
+    : request
+      ? inputs.appId
+        ? "Only your microphone and the selected app are recorded."
+        : "Choose the audio to include on this Mac."
+      : undefined;
   return (
     <Popover>
       <PopoverTrigger
-        ref={trigger}
         render={
           <Button
+            type="button"
+            aria-label="Audio and privacy"
+            title="Audio and privacy"
             variant="ghost"
-            className="h-7 gap-1.5 rounded-md border-0 px-2 font-normal text-muted-foreground hover:bg-accent hover:text-accent-foreground aria-expanded:bg-accent aria-expanded:text-accent-foreground"
+            size={request ? "icon-sm" : platform === "ipad" ? "lg" : "default"}
+            className={cn(
+              "text-muted-foreground hover:text-foreground aria-expanded:text-foreground",
+              !request && "mr-auto",
+            )}
           />
         }
       >
-        <Info className="size-3.5" />
-        Audio and privacy
+        <Info aria-hidden />
+        {!request && (
+          <span className="@max-[470px]/setup:hidden">Audio and privacy</span>
+        )}
       </PopoverTrigger>
       <PopoverContent
         aria-label="Audio and privacy"
         data-transcription="audio-details"
-        side="top"
-        sideOffset={6}
-        align="end"
-        alignOffset={() => {
-          if (!column.current || !trigger.current) return 0;
-          return (
-            trigger.current.getBoundingClientRect().right -
-            column.current.getBoundingClientRect().right
-          );
-        }}
-        collisionAvoidance={{ align: "shift" }}
-        className="max-h-(--available-height) w-85 max-w-[calc(100vw-1rem)] overflow-y-auto p-3 wrap-anywhere"
+        side={request ? "bottom" : "top"}
+        sideOffset={request ? 6 : platform === "ipad" ? 8 : 16}
+        align={request ? "end" : "start"}
+        className={cn(
+          "w-85 overflow-y-auto p-3 wrap-anywhere",
+          request
+            ? "max-h-(--available-height) max-w-[calc(100vw-2rem)]"
+            : "max-h-[min(48dvh,var(--available-height))] max-w-[calc(100vw-2.5rem)]",
+        )}
       >
         <dl className="flex flex-col gap-2.5">
           <div>
             <dt className="font-medium">Audio</dt>
             <dd className="text-muted-foreground">
-              Stays on {device}. Only the text is sent.
+              {audio
+                ? `${audio} Audio stays on this Mac. Only text is sent.`
+                : `Stays on ${device}. Only text is sent.`}
             </dd>
           </div>
           <div>
             <dt className="font-medium">Model</dt>
             <dd className="text-muted-foreground">
               {source === "mac"
-                ? "After you stop, choose a model on your Mac. It gets the text only when you choose Organize there."
+                ? "Choose a model on your Mac. It gets the text only when you choose Organize there."
                 : source === "file"
-                  ? "After Transcribe and post, choose a model. It gets the text only when you choose Organize."
-                  : "After you stop, choose a model. It gets the text only when you choose Organize."}
+                  ? "Choose a model after posting. It gets the text only when you choose Organize."
+                  : "Choose a model after you stop. It gets the text only when you choose Organize."}
             </dd>
           </div>
           <div>
-            <dt className="font-medium">Threads</dt>
+            <dt className="font-medium">
+              {request ? "Who can read it" : "Threads"}
+            </dt>
             <dd className="text-muted-foreground">
-              Each topic gets its own thread when you choose Organize.{" "}
-              {isPrivate
-                ? "Only you can read them"
-                : "Everyone with channel access can read them"}
-              , including the original transcript.
+              {request
+                ? request.isPrivate
+                  ? "This request is private. Only you can read the transcript and its threads."
+                  : isPrivate
+                    ? "Private is on. Only you can read the transcript and its threads."
+                    : "Private is off. Everyone with access to this channel can read the transcript and its threads."
+                : `Each topic gets its own thread. ${isPrivate ? "Only you" : "Everyone with channel access"} can read the threads and the original transcript.`}
             </dd>
           </div>
           <div>
@@ -168,54 +206,172 @@ function AudioPrivacy({
   );
 }
 
+const allAudio = { id: systemAudioId, name: "All system audio" };
+const micOff = { id: microphoneOffId, name: "Off" };
+
 function DeviceSelect({
   name,
   items,
+  extra,
   value,
+  labeled,
+  loading,
+  disabled,
+  describedBy,
   onChange,
 }: {
-  name: string;
+  name: "Meeting app" | "Call audio" | "Microphone";
   items: CaptureDevices["apps"];
-  value: string;
+  extra?: CaptureDevices["apps"][number];
+  value?: string;
+  labeled: boolean;
+  loading: boolean;
+  disabled: boolean;
+  describedBy?: string;
   onChange: (value: string) => void;
 }) {
-  const app = name === "Meeting app";
-  const Icon = app ? Video : Mic;
+  const app = name !== "Microphone";
+  const DeviceIcon = app ? Video : Mic;
+  const ExtraIcon = app ? Volume2 : MicOff;
+  const special = !!extra && value === extra.id;
+  const Icon = special ? ExtraIcon : DeviceIcon;
+  const label = (item: CaptureDevices["apps"][number]) =>
+    app && item.id === "tab" && !labeled ? "Meeting tab" : item.name;
+  const current = special ? extra : items.find((item) => item.id === value);
+  const placeholder = loading
+    ? "Loading…"
+    : name === "Call audio"
+      ? "Choose audio"
+      : !items.length && !extra
+        ? app || labeled
+          ? "Unavailable"
+          : "Default microphone"
+        : app
+          ? "Choose app"
+          : "Choose microphone";
+  const display =
+    special && !app && !labeled
+      ? "Mic off"
+      : current
+        ? label(current)
+        : placeholder;
+  const unavailable = disabled || (!items.length && !extra);
+  const selected = current?.id ?? "";
+  if (!labeled) {
+    const fixed =
+      special ||
+      (app && current?.id === "tab") ||
+      (name === "Call audio" && !selected);
+    return (
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          disabled={unavailable}
+          render={
+            <Button
+              type="button"
+              variant="outline"
+              data-picker={name}
+              data-value={selected}
+              aria-label={`${name}, ${display}`}
+              aria-describedby={describedBy}
+              title={display}
+              className={cn(
+                "font-normal",
+                fixed
+                  ? "min-w-max flex-none"
+                  : "min-w-0 max-w-80 flex-initial shrink",
+                !fixed && name === "Call audio" && "min-w-[min(9.25rem,50%)]",
+              )}
+            />
+          }
+        >
+          <Icon aria-hidden />
+          <span className="truncate">{display}</span>
+          <ChevronDown aria-hidden className="text-muted-foreground" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="top"
+          align="start"
+          sideOffset={6}
+          className="w-max min-w-[min(14rem,100vw-2rem)] max-w-[min(20rem,100vw-2rem)] wrap-anywhere"
+        >
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>{name}</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={selected} onValueChange={onChange}>
+              {items.map((item) => (
+                <DropdownMenuRadioItem
+                  closeOnClick
+                  key={item.id}
+                  value={item.id}
+                  className={extra ? "gap-2" : undefined}
+                >
+                  {extra && (
+                    <DeviceIcon aria-hidden className="text-muted-foreground" />
+                  )}
+                  <span className="min-w-0 whitespace-normal wrap-anywhere">
+                    {label(item)}
+                  </span>
+                </DropdownMenuRadioItem>
+              ))}
+              {extra && (
+                <>
+                  {items.length > 0 && <DropdownMenuSeparator />}
+                  <DropdownMenuRadioItem
+                    closeOnClick
+                    value={extra.id}
+                    className="gap-2"
+                  >
+                    <ExtraIcon aria-hidden className="text-muted-foreground" />
+                    {extra.name}
+                  </DropdownMenuRadioItem>
+                </>
+              )}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+  }
+  const options = items.map((item) => (
+    <option key={item.id} value={item.id}>
+      {item.name}
+    </option>
+  ));
   return (
-    <label className="flex min-w-0 flex-col gap-2">
-      <span className="font-medium">{name}</span>
-      <span className="flex min-w-0 items-center gap-2">
-        <span className="relative flex min-w-0 flex-1 items-center">
-          <Icon className="pointer-events-none absolute left-2.5 size-4" />
-          <select
-            aria-label={name}
-            className="h-8 w-full min-w-0 appearance-none truncate rounded-[10px] border border-input bg-background pr-8 pl-8 shadow-xs"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-          >
-            {(!items.length || !value) && (
-              <option value="">
-                {app
-                  ? items.length
-                    ? "Choose a meeting app"
-                    : "No meeting app available"
-                  : "Default microphone"}
-              </option>
-            )}
-            {items.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-2 size-4 text-muted-foreground" />
-        </span>
-        {!app && (
-          <AudioLines
-            aria-hidden
-            className="size-4 shrink-0 text-muted-foreground"
-          />
-        )}
+    <label className="flex max-w-full min-w-[min(12.25rem,100%)] flex-1 flex-col gap-1.5 font-medium">
+      {name}
+      <span className="relative flex min-w-0 items-center rounded-lg font-normal shadow-xs has-disabled:text-muted-foreground">
+        <Icon
+          aria-hidden
+          className="pointer-events-none absolute left-2.5 size-4"
+        />
+        <select
+          aria-label={name}
+          aria-describedby={describedBy}
+          title={display}
+          disabled={unavailable}
+          className="h-8 w-full min-w-0 cursor-pointer appearance-none truncate rounded-lg border border-input bg-background px-8 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:cursor-default"
+          value={selected}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          {!current && (
+            <option value="" disabled>
+              {placeholder}
+            </option>
+          )}
+          {extra && items.length > 0 ? (
+            <optgroup label={app ? "Meeting apps" : "Microphones"}>
+              {options}
+            </optgroup>
+          ) : (
+            options
+          )}
+          {extra && <option value={extra.id}>{extra.name}</option>}
+        </select>
+        <ChevronDown
+          aria-hidden
+          className="pointer-events-none absolute right-2 size-4 text-muted-foreground"
+        />
       </span>
     </label>
   );
@@ -223,59 +379,70 @@ function DeviceSelect({
 
 function FileField({
   file,
+  input,
+  busy,
   onChange,
 }: {
   file?: File;
+  input: RefObject<HTMLInputElement | null>;
+  busy: boolean;
   onChange: (file?: File) => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
-  const [length, setLength] = useState<number>();
-  useEffect(() => {
-    setLength(undefined);
-    if (!file) return;
-    const audio = document.createElement("audio");
-    const url = URL.createObjectURL(file);
-    audio.preload = "metadata";
-    audio.onloadedmetadata = () => {
-      if (Number.isFinite(audio.duration)) setLength(audio.duration * 1000);
-    };
-    audio.src = url;
-    return () => {
-      audio.onloadedmetadata = null;
-      audio.removeAttribute("src");
-      URL.revokeObjectURL(url);
-    };
-  }, [file]);
+  const [expanded, setExpanded] = useState(false);
+  const tablet = capturePlatform() === "ipad";
+  const name = file?.name ?? "";
+  const dot = name.lastIndexOf(".");
+  const extension = dot > 0 ? name.slice(dot) : "";
   return (
-    <div className="flex min-w-0 flex-col items-start gap-2">
-      <span className="font-medium">Audio file</span>
+    <div className="min-w-0">
       <input
         hidden
         type="file"
         accept="audio/*,video/*,.wav,.m4a,.mp3,.aac,.ogg,.webm,.mp4,.mov"
+        disabled={busy}
         ref={input}
         onChange={(event) => {
-          onChange(event.target.files?.[0]);
-          event.target.value = "";
+          const next = event.currentTarget.files?.[0];
+          event.currentTarget.value = "";
+          if (!next) return;
+          setExpanded(false);
+          onChange(next);
         }}
       />
       {file ? (
-        <div className="flex w-full items-center gap-2.5 rounded-[10px] border py-2 pr-2 pl-3">
-          <FileAudio className="size-4 shrink-0 text-muted-foreground" />
-          <div className="min-w-0 flex-1">
-            <div className="truncate font-medium" title={file.name}>
-              {file.name}
-            </div>
-            <div className="text-muted-foreground">
-              {length !== undefined && `${duration(length)} · `}
-              {file.size < 1e6
-                ? `${Math.ceil(file.size / 1000)} KB`
-                : `${(file.size / 1e6).toFixed(1)} MB`}
-            </div>
-          </div>
+        <div className="flex min-h-8 min-w-0 items-center gap-2 pl-2.5">
+          <FileAudio className="size-4 shrink-0" />
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={name}
+            aria-expanded={expanded}
+            title={name}
+            onClick={() => setExpanded(!expanded)}
+            className="flex min-w-0 items-center text-left font-medium wrap-anywhere hover:underline"
+          >
+            {expanded ? (
+              name
+            ) : (
+              <>
+                <span className="truncate">
+                  {name.slice(0, name.length - extension.length)}
+                </span>
+                <span className="max-w-1/2 shrink-0 truncate">{extension}</span>
+              </>
+            )}
+          </button>
+          <span className="shrink-0 text-[13px] text-muted-foreground">
+            {file.size < 1e6
+              ? `${Math.ceil(file.size / 1000)} KB`
+              : `${(file.size / 1e6).toFixed(1)} MB`}
+          </span>
           <Button
+            type="button"
             variant="ghost"
             size="icon-sm"
+            className={tablet ? "size-11" : undefined}
+            disabled={busy}
             aria-label="Remove file"
             onClick={() => onChange()}
           >
@@ -283,52 +450,71 @@ function FileField({
           </Button>
         </div>
       ) : (
-        <Button variant="outline" onClick={() => input.current?.click()}>
+        <Button
+          type="button"
+          variant="outline"
+          size={tablet ? "lg" : "default"}
+          disabled={busy}
+          onClick={() => input.current?.click()}
+        >
           <Upload />
-          Choose audio file…
+          Choose file…
         </Button>
       )}
-      <p className="text-muted-foreground">
-        Nothing is posted until you choose Transcribe and post.
-      </p>
     </div>
   );
 }
 
-function choices(
-  mac: boolean,
-  tablet: boolean,
-  macName?: string,
-): [Source, string, string][] {
-  return [
-    !tablet
-      ? [
-          "room",
-          "In the room",
-          mac
-            ? "This Mac’s microphone picks up everyone nearby."
-            : "This device's microphone picks up everyone nearby.",
-        ]
-      : [
-          "room",
-          "This iPad's microphone",
-          "People in the room, or a call on speaker.",
-        ],
-    !tablet
-      ? [
-          "call",
-          "On a call",
-          mac
-            ? "Your microphone and the sound of one meeting app. Nothing else this Mac plays is captured."
-            : "Your microphone and the sound of one meeting tab. Choose a tab and enable tab audio.",
-        ]
-      : [
-          "mac",
-          "Meeting on my Mac",
-          `${macName ?? "Your Mac"} captures the meeting. You confirm there first.`,
-        ],
-    ["file", "An audio file", "A recorded call or meeting. No live view."],
-  ];
+function Waiting({
+  name,
+  isPrivate,
+  busy,
+  error,
+  onDismiss,
+  size,
+}: Pick<SetupProps, "busy" | "error" | "onDismiss" | "size"> & {
+  name?: string;
+  isPrivate: boolean;
+}) {
+  return (
+    <div
+      data-transcription="setup"
+      className={cn(
+        "flex min-w-0 items-center justify-between gap-4 border-t bg-background py-4 text-sm",
+        threadPaddingX[size],
+      )}
+    >
+      <div
+        className="flex min-w-0 items-start gap-3 wrap-anywhere"
+        role="status"
+      >
+        <LoaderCircle className="size-5 shrink-0 animate-spin" />
+        <div className="min-w-0 flex-1">
+          <p className="font-medium">Waiting for your Mac</p>
+          <p className="mt-1 text-pretty text-muted-foreground">
+            Confirm the meeting app and microphone on {name || "your Mac"}.
+            Nothing is captured until then.
+          </p>
+          {isPrivate && (
+            <p className="mt-1.5 text-xs">Private · Only you can read it.</p>
+          )}
+          {error && (
+            <p role="alert" className="text-destructive">
+              {error}
+            </p>
+          )}
+        </div>
+      </div>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={busy}
+        onClick={onDismiss}
+      >
+        Cancel request
+      </Button>
+    </div>
+  );
 }
 
 export function Setup({
@@ -336,318 +522,205 @@ export function Setup({
   channel,
   initialPrivate,
   request,
-  waiting,
+  waiting = false,
   busy,
   error,
   size,
+  renderModes,
   onDismiss,
   onStart,
 }: SetupProps) {
-  const sourceId = useId();
-  const [devices, setDevices] = useState<CaptureDevices>();
-  const [problem, setProblem] = useState("");
+  const id = useId();
+  const title = useRef<HTMLHeadingElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   const [source, setSource] = useState<Source>(
     request ? "call" : waiting ? "mac" : "room",
   );
   const [mic, setMic] = useState("");
   const [app, setApp] = useState("");
+  const [system, setSystem] = useState<"mixed" | "off">();
   const [file, setFile] = useState<File>();
+  const [invalidFile, setInvalidFile] = useState<File>();
   const [selectedPrivate, setPrivate] = useState(initialPrivate);
   const isPrivate = request?.isPrivate || selectedPrivate;
-  const requestTitle = useRef<HTMLHeadingElement>(null);
+  const platform = capturePlatform();
+  const tablet = platform === "ipad";
+  const lookup = useSetupDevices(
+    client,
+    source,
+    waiting,
+    error,
+    system === "off",
+  );
+  const { devices, failed, checking } = lookup;
+  const inputs = setupInputs(platform, source, devices, app, mic, system);
+  const {
+    microphones,
+    apps,
+    microphoneId,
+    appId,
+    appName,
+    disconnected,
+    capable,
+    systemAudio,
+  } = inputs;
+  // Dropping host support invalidates the local choice, even if it returns.
+  useEffect(() => {
+    if (!capable || waiting) setSystem(undefined);
+  }, [capable, waiting]);
+  const unreadable =
+    !!file &&
+    (file === invalidFile || !file.size || file.size > 512 * 1024 ** 2);
   const cache = useQueryClient();
   useEffect(() => {
-    if (file && source === "file")
-      void cache.prefetchQuery(recordingModels(client, channel.id));
-  }, [cache, client, channel.id, source, file]);
-  const [attempt, reload] = useState(0);
-  const details = useRef<HTMLDivElement>(null);
-  const column = useRef<HTMLDivElement>(null);
-  const scroller = useRef<HTMLDivElement>(null);
-  const mac = capturePlatform() === "mac";
-  const tablet = capturePlatform() === "ipad";
-  useEffect(() => {
-    if (waiting || source === "file") return;
-    let active = true;
-    let sequence = 0;
-    const read = () => {
-      const seq = ++sequence;
-      void client
-        .devices()
-        .then((list) => {
-          if (!active || seq !== sequence) return;
-          setDevices(list);
-          setProblem("");
-        })
-        .catch((reason: unknown) => {
-          if (active && seq === sequence) {
-            setDevices(undefined);
-            setProblem(captureError(reason));
-          }
-        });
-    };
-    read();
-    window.addEventListener("focus", read);
-    navigator.mediaDevices?.addEventListener?.("devicechange", read);
+    if (!file || source !== "file" || unreadable) return;
+    void cache.prefetchQuery(recordingModels(client, channel.id));
+    const audio = document.createElement("audio");
+    const url = URL.createObjectURL(file);
+    audio.preload = "metadata";
+    audio.onerror = () => setInvalidFile(file);
+    audio.src = url;
     return () => {
-      active = false;
-      window.removeEventListener("focus", read);
-      navigator.mediaDevices?.removeEventListener?.("devicechange", read);
+      audio.onerror = null;
+      audio.removeAttribute("src");
+      URL.revokeObjectURL(url);
     };
-  }, [client, waiting, source, attempt]);
-  const microphones = devices?.microphones ?? [];
-  const apps = devices?.apps ?? [];
-  const permission = devices?.permission ?? "unknown";
-  const disabled = permission === "denied";
-  const microphoneId = mic || microphones[0]?.id;
-  const appId = app || (apps.length === 1 ? apps[0]?.id : undefined);
-  const selected = apps.find((item) => item.id === appId);
+  }, [cache, client, channel.id, source, file, unreadable]);
+  const lastPress = useRef(-Infinity);
+  if (waiting)
+    return (
+      <Waiting
+        name={devices?.macName ?? client.snapshot().macName}
+        isPrivate={isPrivate}
+        busy={busy}
+        error={error}
+        onDismiss={onDismiss}
+        size={size}
+      />
+    );
+
+  const action = setupAction(
+    source,
+    platform,
+    devices,
+    failed,
+    unreadable,
+    inputs,
+  );
+  const recovery = action.kind !== "start";
+  const live = source === "room" || source === "call";
   const unavailable =
     source === "file"
-      ? !file?.size
+      ? !file
       : !devices ||
-        (source === "mac"
-          ? !devices.macName
-          : disabled ||
-            !!(mic && !microphones.some((item) => item.id === mic)) ||
-            (source === "call" && !selected));
-  const pad = threadPaddingX[size];
-  useLayoutEffect(() => {
-    const area = scroller.current;
-    const fields = details.current;
-    if (!area || !fields) return;
-    const reveal = () => {
-      const rect = fields.getBoundingClientRect();
-      const outer = area.getBoundingClientRect();
-      if (rect.bottom > outer.bottom)
-        area.scrollTop += Math.min(
-          rect.top - outer.top - 8,
-          rect.bottom - outer.bottom + 16,
-        );
-    };
-    reveal();
-    const observer = new ResizeObserver(reveal);
-    observer.observe(fields);
-    return () => observer.disconnect();
-  }, [source, waiting, request]);
-  const target = (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5 font-medium wrap-anywhere">
-      Posts to <Hash className={cn("size-4", request && "-mr-0.5")} />
-      {channel.name}
-      {channel.project && (
-        <span className="font-normal text-muted-foreground">
-          in {channel.project}
-        </span>
-      )}
-    </div>
+        (live && (disconnected || (!!request && !microphoneId))) ||
+        (source === "call" && !appId);
+  const disabled = busy || checking || (!recovery && unavailable);
+  const failure =
+    !busy && !checking && !recovery
+      ? live && disconnected
+        ? "Microphone disconnected. Choose another."
+        : lookup.failure
+      : undefined;
+  const hint =
+    (action.kind === "settings" && lookup.settingsError) ||
+    failure ||
+    action.hint;
+  const hintId = `${id}-hint`;
+  const help = (
+    <AudioPrivacy
+      request={request}
+      source={source}
+      isPrivate={isPrivate}
+      inputs={inputs}
+    />
   );
-  const destinationControls = (
-    <div className="flex min-w-0 flex-[1_1_240px] flex-wrap items-center gap-x-2 gap-y-1">
-      {target}
-      <AudioPrivacy
-        isPrivate={isPrivate}
-        source={source}
-        column={request ? details : column}
-      />
-    </div>
-  );
-  const fields = (
-    <div className="flex min-w-0 flex-col gap-4" ref={details}>
-      {source === "file" ? (
-        <FileField file={file} onChange={setFile} />
-      ) : source === "mac" ? (
-        <div className="space-y-2">
-          <p className="font-medium">Mac</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Laptop className="size-4" />
-            <span className="font-medium">{devices?.macName ?? "Mac"}</span>
-            <span className="text-muted-foreground">
-              {devices?.macName ? "Online · same account" : "No Mac connected"}
-            </span>
-          </div>
-          <p className="text-muted-foreground">
-            You confirm the meeting app and microphone on your Mac. Nothing is
-            captured until then.
-          </p>
-          {!devices?.macName && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => reload((n) => n + 1)}
-            >
-              Refresh
-            </Button>
-          )}
-        </div>
-      ) : (
-        <>
-          {source === "call" && (
-            <DeviceSelect
-              name="Meeting app"
-              items={apps}
-              value={selected?.id ?? ""}
-              onChange={setApp}
-            />
-          )}
-          {!tablet && (
-            <DeviceSelect
-              name="Microphone"
-              items={microphones}
-              value={microphoneId ?? ""}
-              onChange={setMic}
-            />
-          )}
-          <div className="flex flex-col gap-2">
-            <p className="font-medium">Permissions</p>
-            <div className="flex min-h-7 flex-wrap items-center gap-2">
-              {disabled ? (
-                <CircleAlert className="size-4 text-destructive" />
-              ) : permission === "granted" ? (
-                <Check className="size-4 text-success-foreground" />
-              ) : (
-                <CircleDashed className="size-4 text-muted-foreground" />
-              )}
-              <span className="font-medium">Microphone</span>
-              <span
-                className={
-                  disabled ? "text-destructive" : "text-muted-foreground"
-                }
-              >
-                {disabled
-                  ? "Off for Work System"
-                  : permission === "granted"
-                    ? "Allowed"
-                    : `${mac ? "macOS" : tablet ? "iPadOS" : "Your browser"} asks when you start.`}
-              </span>
-              {disabled && (mac || tablet) && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="ml-auto"
-                  onClick={() =>
-                    void client
-                      .settings()
-                      .catch((reason: unknown) =>
-                        setProblem(captureError(reason)),
-                      )
-                  }
-                >
-                  {mac ? "Open System Settings" : "Open Settings"}
-                </Button>
-              )}
-            </div>
-            {disabled && (
-              <p className="text-destructive">
-                Couldn't start transcribing. Microphone access is off for Work
-                System.
-              </p>
-            )}
-            {source === "call" && (
-              <div
-                className={cn(
-                  "flex min-h-7 flex-wrap items-center gap-2",
-                  request && "gap-y-0",
-                )}
-              >
-                <CircleDashed className="size-4 text-muted-foreground" />
-                <span className="font-medium">Meeting app audio</span>
-                <span className="text-muted-foreground">
-                  {!mac
-                    ? selected
-                      ? "Choose only the meeting tab and enable tab audio when you start."
-                      : "Tab audio isn’t available in this browser."
-                    : selected
-                      ? `macOS asks when you start. Only ${selected.name}’s sound is captured.`
-                      : "Open a meeting app and choose it here."}
-                </span>
-                {!selected && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      setApp("");
-                      reload((n) => n + 1);
-                    }}
-                  >
-                    Refresh
-                  </Button>
-                )}
-              </div>
-            )}
-          </div>
-        </>
-      )}
-      {problem && source !== "file" && (
-        <p role="alert" className="text-destructive">
-          {problem}{" "}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => reload((n) => n + 1)}
-          >
-            Try again
-          </Button>
-        </p>
-      )}
-    </div>
-  );
-  function start() {
-    if (busy || unavailable) return;
+
+  function activate(event: MouseEvent<HTMLButtonElement>) {
+    const now = performance.now();
+    if (
+      disabled ||
+      event.detail > 1 ||
+      ((event.clientX || event.clientY) && now - lastPress.current < 350)
+    )
+      return;
+    if (event.detail) lastPress.current = now;
+    switch (action.kind) {
+      case "check":
+      case "refresh":
+        lookup.refresh();
+        return;
+      case "settings":
+        lookup.openSettings();
+        return;
+      case "replace":
+        input.current?.click();
+        return;
+    }
+    if (source === "file") protectStopGesture(event);
     onStart(
       {
         channelId: channel.id,
         isPrivate,
         source,
         ...(source === "call" && { appId }),
-        ...((source === "call" || source === "room") && { microphoneId }),
+        ...(live && { microphoneId }),
         ...(source === "file" && { file }),
       },
-      selected?.name,
+      appName,
     );
   }
-  const controls = (
-    <div
-      className={cn(
-        "ml-auto flex flex-wrap items-center justify-end gap-2",
-        request &&
-          "[&>label]:gap-1.5 [&>label]:px-1 [&>label]:font-medium [&>label:has(:disabled)>span]:opacity-50",
-      )}
-    >
-      <CapturePrivacy
-        value={isPrivate}
-        onChange={setPrivate}
-        locked={busy || request?.isPrivate}
-        iconOnly={size === "floating"}
-      />
-      <Button
-        variant={request ? "outline" : "ghost"}
-        disabled={busy}
-        onClick={onDismiss}
-      >
-        {request ? "Decline" : "Cancel"}
-      </Button>
-      <Button
-        disabled={busy || unavailable}
-        onClick={(event) => {
-          if (source === "file") protectStopGesture(event);
-          start();
-        }}
-      >
-        {busy && <LoaderCircle className="animate-spin" />}
-        {source === "file"
-          ? "Transcribe and post"
-          : source === "mac"
-            ? "Send request to Mac"
-            : "Start transcribing"}
-      </Button>
-    </div>
+  const appField = (
+    <DeviceSelect
+      name={capable ? "Call audio" : "Meeting app"}
+      extra={capable ? allAudio : undefined}
+      labeled={!!request}
+      items={apps}
+      value={appId}
+      loading={!devices && !failed}
+      disabled={busy}
+      describedBy={
+        recovery && (failed || (!apps.length && !capable)) ? hintId : undefined
+      }
+      onChange={(value) => {
+        if (busy) return;
+        lookup.clearFailure();
+        if (value === systemAudioId && capable) {
+          setSystem((previous) => previous ?? "mixed");
+        } else if (apps.some((item) => item.id === value)) {
+          setSystem(undefined);
+          setApp(value);
+        }
+      }}
+    />
   );
-  const failure = error && (
-    <p role="alert" className="text-destructive">
-      {error}
-    </p>
+  const micField = (
+    <DeviceSelect
+      name="Microphone"
+      extra={systemAudio ? micOff : undefined}
+      labeled={!!request}
+      items={microphones}
+      value={microphoneId}
+      loading={!devices && !failed}
+      disabled={busy}
+      describedBy={action.alert || disconnected ? hintId : undefined}
+      onChange={(value) => {
+        if (busy) return;
+        lookup.clearFailure();
+        if (value === microphoneOffId && systemAudio) {
+          setSystem("off");
+        } else if (microphones.some((item) => item.id === value)) {
+          if (systemAudio) setSystem("mixed");
+          setMic(value);
+        }
+      }}
+    />
   );
-  if (request)
+  if (request) {
+    const settings = action.kind === "settings";
+    const stack = [...apps, ...microphones].some(
+      (item) => item.name.length > 23,
+    );
     return (
       <Dialog
         open
@@ -656,147 +729,319 @@ export function Setup({
         }}
       >
         <DialogContent
-          className="max-h-[calc(100dvh-2rem)] overflow-auto shadow-none sm:max-w-120"
-          initialFocus={requestTitle}
+          className="@container/request max-h-[calc(100dvh-2rem)] max-w-[min(30rem,100vw-2rem)] gap-0 overflow-hidden p-0 shadow-none sm:max-w-120"
+          initialFocus={title}
           showCloseButton={false}
         >
-          <div>
-            <DialogTitle
-              ref={requestTitle}
-              tabIndex={-1}
-              className="leading-5 outline-none"
+          <div className="flex min-h-0 flex-col gap-4 overflow-y-auto p-4 [&>*]:min-w-0 [&>*]:shrink-0">
+            <header>
+              <div className="-my-1 flex items-center gap-0.5">
+                <DialogTitle
+                  ref={title}
+                  tabIndex={-1}
+                  className="leading-5 outline-none"
+                >
+                  Transcribe this meeting?
+                </DialogTitle>
+                {help}
+              </div>
+              <DialogDescription className="mt-1 text-pretty">
+                Another device on your account requested a transcript in{" "}
+                <bdi className="font-medium text-foreground wrap-anywhere">
+                  #{request.channelName}
+                </bdi>
+                . This Mac won’t record until you start.
+              </DialogDescription>
+            </header>
+            <section aria-label="Audio sources">
+              <div
+                className={cn(
+                  "flex flex-wrap gap-3",
+                  stack && "[&>label]:basis-full",
+                )}
+              >
+                {appField}
+                {micField}
+              </div>
+              {(recovery || disconnected) && (
+                <div
+                  className={cn(
+                    "mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 wrap-anywhere",
+                    settings &&
+                      "@max-[25rem]/request:mt-2.5 @max-[25rem]/request:flex-col @max-[25rem]/request:items-start @max-[25rem]/request:gap-0",
+                  )}
+                >
+                  <span
+                    role="alert"
+                    id={hintId}
+                    className="flex items-start gap-1.5"
+                  >
+                    {(action.alert || disconnected) && (
+                      <CircleAlert
+                        aria-hidden
+                        className="mt-0.5 size-4 shrink-0 text-destructive"
+                      />
+                    )}
+                    {hint}
+                  </span>
+                  {settings ? (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-8 shrink-0 cursor-pointer items-center font-medium whitespace-nowrap underline decoration-1 underline-offset-3 hover:decoration-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring @max-[25rem]/request:ml-5.5"
+                      aria-describedby={hintId}
+                      disabled={disabled}
+                      onClick={activate}
+                    >
+                      {action.label}
+                    </button>
+                  ) : (
+                    recovery && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={disabled}
+                        onClick={activate}
+                      >
+                        {action.label}
+                      </Button>
+                    )
+                  )}
+                </div>
+              )}
+            </section>
+            <section
+              aria-label="Transcript visibility"
+              className="grid justify-items-start font-medium"
             >
-              Transcribe this meeting?
-            </DialogTitle>
-            <DialogDescription className="mt-0.5 text-pretty">
-              Another device on your account asked to transcribe a meeting on
-              this Mac. Nothing is captured until you start.
-            </DialogDescription>
+              {request.isPrivate ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Lock aria-hidden className="size-4" />
+                  Private
+                </span>
+              ) : (
+                <label
+                  htmlFor={id}
+                  className="inline-flex cursor-pointer items-center gap-1.5"
+                >
+                  <Checkbox
+                    id={id}
+                    aria-label="Private"
+                    disabled={busy}
+                    checked={isPrivate}
+                    onCheckedChange={setPrivate}
+                  />
+                  Private
+                </label>
+              )}
+            </section>
+            {failure && !disconnected && (
+              <p role="alert" className="text-destructive wrap-anywhere">
+                {failure}
+              </p>
+            )}
           </div>
-          {fields}
-          {failure}
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-3">
-            {destinationControls}
-            {controls}
-          </div>
+          <footer className="flex shrink-0 items-center justify-end gap-2 border-t px-4 py-3 @max-[25rem]/request:grid @max-[25rem]/request:grid-cols-[minmax(min-content,2fr)_minmax(min-content,3fr)] @max-[16.5rem]/request:grid-cols-1">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              onClick={onDismiss}
+            >
+              Decline
+            </Button>
+            <Button
+              type="button"
+              className="min-w-34"
+              disabled={disabled || recovery}
+              onClick={activate}
+            >
+              {busy ? (
+                <>
+                  <LoaderCircle className="animate-spin" />
+                  Starting…
+                </>
+              ) : (
+                "Start transcribing"
+              )}
+            </Button>
+          </footer>
         </DialogContent>
       </Dialog>
     );
+  }
+  const choices: [Source, string, typeof Mic][] = [
+    ["room", tablet ? "iPad microphone" : "In person", Mic],
+    tablet ? ["mac", "Meeting on my Mac", Laptop] : ["call", "Call", Video],
+    ["file", "Audio file", FileAudio],
+  ];
+  const alert = action.alert || !!failure;
+  const note = hint && (
+    <p
+      id={hintId}
+      role={alert ? "alert" : undefined}
+      className={cn(
+        "-mt-1.5 flex min-w-0 items-start gap-1.5 pl-2.5 wrap-anywhere",
+        !alert && "text-muted-foreground",
+      )}
+    >
+      {alert && (
+        <CircleAlert
+          aria-hidden
+          className="mt-0.5 size-4 shrink-0 text-destructive"
+        />
+      )}
+      {hint}
+    </p>
+  );
+  const options = (
+    <ToggleGroup
+      aria-label="Audio source"
+      disabled={busy}
+      spacing={1}
+      size={tablet ? "lg" : "default"}
+      className="flex-none gap-0.5"
+      value={[source]}
+      onValueChange={([value]) => {
+        const choice = choices.find(([key]) => key === value);
+        if (!choice || busy) return;
+        lookup.clearFailure();
+        lastPress.current = -Infinity;
+        if (choice[0] !== source) setSystem(undefined);
+        setSource(choice[0]);
+      }}
+    >
+      {choices.map(([key, label, Icon]) => (
+        <ToggleGroupItem
+          key={key}
+          value={key}
+          aria-label={label}
+          className={cn(
+            "text-muted-foreground hover:text-foreground aria-pressed:text-foreground",
+            tablet && "@max-[402px]/setup:px-1.5",
+          )}
+        >
+          {tablet && <Icon aria-hidden className="@max-[540px]/setup:hidden" />}
+          <span>{label}</span>
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
+  );
+  const fields =
+    source === "file" ? (
+      <FileField
+        input={input}
+        file={file}
+        busy={busy}
+        onChange={(next) => {
+          lookup.clearFailure();
+          lastPress.current = -Infinity;
+          setInvalidFile(undefined);
+          setFile(next);
+        }}
+      />
+    ) : source === "mac" ? (
+      devices?.macName && (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 wrap-anywhere @max-[800px]/setup:pl-2.5">
+          <span title={devices.macName} className="min-w-0 font-medium">
+            {devices.macName}
+          </span>
+          <span className="text-muted-foreground">Online · same account</span>
+        </div>
+      )
+    ) : !tablet && !failed ? (
+      <div
+        className={cn(
+          "flex min-w-0 items-center gap-2",
+          source === "call" &&
+            "@max-[456px]/setup:[&_button>svg:first-child]:hidden",
+        )}
+      >
+        {source === "call" && (capable || apps.length > 0) && appField}
+        {micField}
+      </div>
+    ) : null;
+  const stackInputs = source === "call" || (source === "file" && !!file);
   return (
     <div
       data-transcription="setup"
       className={cn(
-        "@container flex min-h-0 flex-col overflow-y-auto border-t bg-background text-sm",
-        size !== "floating" && "max-h-[min(78dvh,720px)]",
+        "@container/setup flex min-h-0 min-w-0 flex-col border-t bg-background text-sm",
+        tablet ? "border-input" : "shadow-[0_-1px_2px_rgb(0_0_0/5%)]",
       )}
     >
-      <div
-        ref={scroller}
-        className={cn("flex min-h-24 flex-col gap-4 overflow-y-auto py-4", pad)}
-      >
-        <div className="flex items-start gap-3">
-          <AudioLines className="mt-0.5 size-4 shrink-0" />
-          <p className="min-w-0 flex-1 font-medium">Transcribe conversation</p>
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            aria-label="Close"
-            className="-mt-1 -mr-1"
-            disabled={busy && !waiting}
-            onClick={onDismiss}
-          >
-            <X />
-          </Button>
-        </div>
-        {waiting ? (
-          <div className="flex max-w-140 items-start gap-3 rounded-[10px] border p-4">
-            <LoaderCircle className="size-6 animate-spin text-muted-foreground" />
-            <div>
-              <p className="font-medium">Waiting for your Mac</p>
-              <p>Confirm the meeting app and microphone on your Mac.</p>
-              <p className="text-muted-foreground">
-                {devices?.macName && `${devices.macName} · `}Nothing is captured
-                until you confirm there.
-              </p>
-            </div>
-          </div>
-        ) : (
-          <div className="grid max-w-240 grid-cols-2 gap-x-10 gap-y-4 @max-[680px]:grid-cols-1">
-            <div className="flex min-w-0 flex-col gap-2" ref={column}>
-              <span className="font-medium">Audio source</span>
-              <RadioGroup
-                aria-label="Audio source"
-                disabled={busy}
-                value={source}
-                onValueChange={(value) => {
-                  if (
-                    value === "room" ||
-                    value === "call" ||
-                    value === "mac" ||
-                    value === "file"
-                  )
-                    setSource(value);
-                }}
-              >
-                {choices(mac, tablet, devices?.macName).map(
-                  ([id, label, description]) => (
-                    <label
-                      htmlFor={`${sourceId}-${id}`}
-                      key={id}
-                      className={cn(
-                        "flex cursor-pointer items-start gap-2.5 rounded-[10px] border px-3 py-2.5 hover:bg-accent",
-                        id === source && "border-ring bg-accent",
-                      )}
-                    >
-                      <RadioGroupItem
-                        id={`${sourceId}-${id}`}
-                        value={id}
-                        className="mt-0.5"
-                      />
-                      <span>
-                        <span className="font-medium">{label}</span>
-                        <br />
-                        <span className="text-muted-foreground">
-                          {description}
-                        </span>
-                      </span>
-                    </label>
-                  ),
-                )}
-              </RadioGroup>
-              {tablet && (
-                <p className="text-muted-foreground">
-                  iPadOS doesn't let apps capture another app's call audio. For
-                  a call on this iPad, use the speaker or your Mac.
-                </p>
-              )}
-            </div>
-            {fields}
-          </div>
-        )}
-      </div>
-      {failure && <div className={cn("pb-2", pad)}>{failure}</div>}
+      {renderModes?.(null)}
       <div
         className={cn(
-          "flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 pb-4",
-          !waiting && "border-t pt-3",
-          pad,
+          "flex max-h-[calc(78dvh-3.5rem)] min-w-0 flex-col gap-3 overflow-y-auto pb-4 [&>*]:shrink-0",
+          tablet
+            ? "pt-3 [&_button]:relative [&_button]:after:absolute [&_button]:after:inset-x-0 [&_button]:after:inset-y-[calc(50%-22px)]"
+            : "border-t pt-3.5 @max-[540px]/setup:pt-3",
+          threadPaddingX[size],
         )}
       >
-        {waiting ? (
-          <p className="min-w-0 flex-[1_1_240px] text-muted-foreground">
-            Posts to {destination(channel)} when you stop.
-          </p>
-        ) : (
-          destinationControls
-        )}
-        {waiting ? (
-          <Button variant="ghost" onClick={onDismiss}>
-            Cancel request
+        <div
+          className={cn(
+            "flex min-h-8 min-w-0 items-center gap-2.5",
+            tablet
+              ? "@max-[800px]/setup:flex-col @max-[800px]/setup:items-start @max-[800px]/setup:gap-2"
+              : stackInputs
+                ? "@max-[640px]/setup:flex-col @max-[640px]/setup:items-start @max-[640px]/setup:gap-2"
+                : "@max-[456px]/setup:flex-col @max-[456px]/setup:items-start @max-[456px]/setup:gap-2",
+          )}
+        >
+          {options}
+          {fields && (
+            <div
+              className={cn(
+                "flex max-w-full min-w-0 items-center gap-2.5 before:h-5 before:w-px before:shrink-0 before:bg-input",
+                tablet
+                  ? "@max-[800px]/setup:before:hidden"
+                  : stackInputs
+                    ? "@max-[640px]/setup:before:hidden"
+                    : "@max-[456px]/setup:before:hidden",
+              )}
+            >
+              {fields}
+            </div>
+          )}
+        </div>
+        {note}
+        <div
+          className={cn(
+            "flex min-w-0 items-center justify-end gap-3",
+            tablet && "[&>label]:min-h-11",
+          )}
+        >
+          {help}
+          <CapturePrivacy
+            value={isPrivate}
+            onChange={(value) => {
+              lastPress.current = -Infinity;
+              setPrivate(value);
+            }}
+            locked={busy}
+          />
+          <Button
+            key={action.kind}
+            type="button"
+            size={tablet ? "lg" : "default"}
+            aria-describedby={hint ? hintId : undefined}
+            disabled={disabled}
+            onKeyDown={(event) => {
+              if (event.repeat && (event.key === "Enter" || event.key === " "))
+                event.preventDefault();
+            }}
+            onClick={activate}
+          >
+            {busy ? (
+              <LoaderCircle className="animate-spin" />
+            ) : (
+              action.kind === "refresh" && <RotateCw />
+            )}
+            {busy ? "Starting…" : action.label}
           </Button>
-        ) : (
-          controls
-        )}
+        </div>
       </div>
     </div>
   );

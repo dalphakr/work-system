@@ -23,6 +23,8 @@ export type LiveTurn = {
 export type CaptureDevices = {
   microphones: { id: string; name: string }[];
   apps: { id: string; name: string }[];
+  // A capability on the recording Mac, never a default app or a remote choice.
+  systemAudio?: boolean;
   permission: "unknown" | "granted" | "denied";
   macName?: string;
 };
@@ -45,6 +47,9 @@ export type TranscriptionState = {
   rootId?: string;
   channelId?: string;
   source: TranscriptionSource;
+  // Local to this recording. Never included in the paired control channel.
+  readonly systemAudio?: boolean;
+  readonly microphoneOff?: boolean;
   model?: TranscriptionModel;
   isPrivate: boolean;
   elapsedMs: number;
@@ -142,8 +147,11 @@ import {
   capture,
   discover,
   importAudio,
+  microphoneOffId,
   nativeRecorder,
   type Recorder,
+  systemAudioHost,
+  systemAudioId,
   voiceFile,
 } from "./transcription-media.ts";
 import {
@@ -175,6 +183,8 @@ import { transcriptionCommands as commands } from "./transcriptions.ts";
 const idle = (): TranscriptionState => ({
   phase: "idle",
   source: "room",
+  systemAudio: undefined,
+  microphoneOff: undefined,
   model: undefined,
   isPrivate: false,
   elapsedMs: 0,
@@ -277,10 +287,12 @@ function detach(row: LocalMeeting) {
 }
 const lostPair =
   "The Mac connection ended. Choose Stop to post a private copy, or discard the recording.";
-function safeDeviceError(e: unknown) {
+function safeDeviceError(e: unknown, microphoneOff = false) {
   if (e instanceof DOMException) {
     if (e.name === "NotAllowedError")
-      return "Allow microphone access in Settings to start recording.";
+      return microphoneOff
+        ? "Allow system audio recording on this Mac."
+        : "Allow microphone access in Settings to start recording.";
     if (e.name === "QuotaExceededError")
       return "Free up space on this device and try again.";
   }
@@ -343,6 +355,8 @@ class Controller implements TranscriptionClient {
             model: row.model,
             elapsedMs: row.durationMs,
             source: row.source,
+            systemAudio: row.systemAudio,
+            microphoneOff: row.microphoneOff,
             error: error.message,
           });
         }
@@ -463,7 +477,7 @@ class Controller implements TranscriptionClient {
       row.state = "recording";
       row.isPrivate = true;
       await this.persist(s, () => saveMeeting(row)).catch((error) => {
-        storageError = safeDeviceError(error);
+        storageError = safeDeviceError(error, row.microphoneOff);
       });
       if (s.closed || this.disposed) return;
     }
@@ -472,6 +486,8 @@ class Controller implements TranscriptionClient {
       rootId: row.privateRootId ?? row.id,
       channelId: row.channelId,
       source: row.privateRootId ? "call" : row.source,
+      systemAudio: row.systemAudio,
+      microphoneOff: row.microphoneOff,
       isPrivate: row.isPrivate,
       model: row.model,
       elapsedMs: row.durationMs,
@@ -574,7 +590,7 @@ class Controller implements TranscriptionClient {
     else this.set({ error: undefined });
   }
   async devices() {
-    const local = await discover();
+    const local = await discover(this.options.platform);
     if (["mac", "web"].includes(this.options.platform)) return local;
     try {
       const remote = await this.options.command(
@@ -608,6 +624,26 @@ class Controller implements TranscriptionClient {
   }
   private begin(input: StartTranscription, hostId?: string) {
     this.available();
+    const systemAudio = input.appId === systemAudioId;
+    const microphoneOff = input.microphoneId === microphoneOffId;
+    if (microphoneOff && !systemAudio)
+      throw new Error("Choose a microphone for this recording.");
+    // Only accept() can supply a host ID. A phone's "mac" request may
+    // never nominate an input on the Mac, even for the same account.
+    if (
+      systemAudio &&
+      (this.options.platform !== "mac" ||
+        !nativeRecorder() ||
+        (input.source !== "call" && !(hostId && input.source === "mac")))
+    )
+      throw new Error("Choose system audio on the recording Mac.");
+    if (
+      (input.source === "call" || hostId) &&
+      this.options.platform === "mac" &&
+      nativeRecorder() &&
+      !input.appId
+    )
+      throw new Error("Choose an audio source on this Mac.");
     this.publisher.releaseDecoder();
     const session: Session = {
       id: hostId ?? crypto.randomUUID(),
@@ -624,6 +660,8 @@ class Controller implements TranscriptionClient {
     this.set({
       phase: "starting",
       source: input.source,
+      systemAudio: systemAudio || undefined,
+      microphoneOff: microphoneOff || undefined,
       channelId: input.channelId,
       rootId: session.id,
       isPrivate: input.isPrivate,
@@ -680,6 +718,9 @@ class Controller implements TranscriptionClient {
       // A browser tab picker requires the original activation. Do not await
       // model loading, a server round trip or even a permission lookup first.
       const webCall = input.source === "call" && !nativeRecorder();
+      const systemHost =
+        input.appId === systemAudioId ? await systemAudioHost() : undefined;
+      signal.throwIfAborted();
       const buffered: Chunk[] = [];
       const startCapture = async () => {
         const recorder = await capture(
@@ -693,6 +734,8 @@ class Controller implements TranscriptionClient {
             else buffered.push(chunk);
           },
           (error, ended) => this.interrupt(s, error, ended),
+          "transcription",
+          systemHost,
         );
         if (s.closed) {
           await recorder.stop();
@@ -719,6 +762,8 @@ class Controller implements TranscriptionClient {
         channelId: s.channelId,
         isPrivate: input.isPrivate,
         source: input.source,
+        systemAudio: !!systemHost,
+        microphoneOff: input.microphoneId === microphoneOffId,
         language: navigator.language || "en-US",
       });
       s.row = row;
@@ -788,7 +833,10 @@ class Controller implements TranscriptionClient {
         if (link?.phase === "discarding") return this.discardHost(s);
       }
       await this.drop(s);
-      const explanation = safeDeviceError(e);
+      const explanation = safeDeviceError(
+        e,
+        input.microphoneId === microphoneOffId,
+      );
       this.set({ phase: "error", channelId: s.channelId, error: explanation });
       throw new Error(explanation);
     }
@@ -810,8 +858,9 @@ class Controller implements TranscriptionClient {
             row.durationMs >= 10000 &&
             (row.source === "mac" || row.source === "call") &&
             !s.heard.has("app");
-          const warning =
-            "No meeting sound yet. Check that your meeting app is sharing audio.";
+          const warning = row.systemAudio
+            ? "No system sound yet. Check that audio is playing on this Mac."
+            : "No meeting sound yet. Check that your meeting app is sharing audio.";
           this.set({
             elapsedMs: row.durationMs,
             level,
@@ -825,7 +874,9 @@ class Controller implements TranscriptionClient {
       })
       .catch((e) => {
         s.inputFailed = true;
-        queueMicrotask(() => this.interrupt(s, safeDeviceError(e), true));
+        queueMicrotask(() =>
+          this.interrupt(s, safeDeviceError(e, row.microphoneOff), true),
+        );
       });
   }
   private stopInput(s: Session) {
@@ -861,7 +912,7 @@ class Controller implements TranscriptionClient {
       try {
         await s.recorder?.pause();
       } catch (e) {
-        this.interrupt(s, safeDeviceError(e), true);
+        this.interrupt(s, safeDeviceError(e, s.row?.microphoneOff), true);
         return;
       }
       if (s.closed) return;
@@ -1181,7 +1232,9 @@ class Controller implements TranscriptionClient {
       await forgetMeeting(row.id, row.scope);
       this.set({
         phase: "error",
-        error: "No audio was recorded. Check the microphone and try again.",
+        error: row.microphoneOff
+          ? "No system audio was recorded. Check playback on this Mac and try again."
+          : "No audio was recorded. Check the microphone and try again.",
       });
       return;
     }
@@ -1189,7 +1242,10 @@ class Controller implements TranscriptionClient {
       await endRecording(row);
     } catch (e) {
       s.abort.abort();
-      this.set({ phase: "error", error: safeDeviceError(e) });
+      this.set({
+        phase: "error",
+        error: safeDeviceError(e, row.microphoneOff),
+      });
       throw e;
     }
     if (prepared) this.publisher.holdDecoder(row, prepared);
@@ -1405,7 +1461,11 @@ class Controller implements TranscriptionClient {
                       error: "Connection lost. Confirm Resume on this Mac.",
                     });
                   } catch (e) {
-                    this.interrupt(s, safeDeviceError(e), true);
+                    this.interrupt(
+                      s,
+                      safeDeviceError(e, s.row?.microphoneOff),
+                      true,
+                    );
                   }
                 }
               }
@@ -1524,7 +1584,7 @@ class Controller implements TranscriptionClient {
         s.pausedAt = Date.now();
         this.set({ phase: "paused", level: 0 });
       } catch (e) {
-        this.interrupt(s, safeDeviceError(e), true);
+        this.interrupt(s, safeDeviceError(e, s.row.microphoneOff), true);
       }
     }
     if (response.resumeRequested && this.state.phase === "paused")

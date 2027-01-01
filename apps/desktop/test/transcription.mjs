@@ -113,11 +113,66 @@ test("the main workspace requires sign-in and a recent direct action", async () 
     apps: [],
   });
   assert.equal((await job).permission, "unknown");
+  await assert.rejects(f.api.settings(), /open Mac/);
+  assert.equal(f.calls.length, 0);
   f.click();
   const settings = f.api.settings();
-  f.next("settings").resolve();
+  const request = f.next("settings");
+  assert.deepEqual({ ...request.options }, { target: "microphone" });
+  request.resolve();
   await settings;
+  await assert.rejects(f.api.settings(), /open Mac/);
   await assert.rejects(f.api.start(start), /open Mac/);
+});
+
+test("system audio needs a fresh local action for each session and resume", async () => {
+  const f = fixture();
+  f.signIn();
+  const only = { ...start, appId: "system-audio", microphoneId: "off" };
+  const discovery = f.api.devices();
+  f.next("devices").resolve({
+    permission: "denied",
+    microphones: [],
+    apps: [],
+    systemAudio: true,
+  });
+  const devices = await discovery;
+  assert.equal(devices.systemAudio, true);
+  assert.deepEqual(devices.apps, []);
+  await assert.rejects(f.api.start(only), /open Mac/);
+  f.click(false);
+  await assert.rejects(f.api.start(only), /open Mac/);
+  f.click();
+  const started = f.api.start(only);
+  const request = f.next("start");
+  assert.deepEqual(
+    { ...request.options },
+    { source: "call", appId: "system-audio", microphoneId: "off" },
+  );
+  request.resolve();
+  await started;
+  f.click();
+  f.next("read").resolve([app, { type: "interrupted" }]);
+  await tick();
+  await assert.rejects(f.api.resume(only.id), /open Mac/);
+  f.click();
+  const resumed = f.api.resume(only.id);
+  const resume = f.next("resume");
+  assert.equal(resume.options, undefined);
+  resume.resolve();
+  await resumed;
+  f.click();
+  const paused = f.api.pause(only.id);
+  f.next("read").resolve([]);
+  f.next("pause").resolve([]);
+  await paused;
+  await assert.rejects(f.api.resume(only.id), /open Mac/);
+  f.click();
+  const stopped = f.api.stop(only.id);
+  f.next("stop").resolve([]);
+  await stopped;
+  await assert.rejects(f.api.start(only), /open Mac/);
+  assert.equal(f.calls.length, 0);
 });
 
 test("paired reads and all pending tail samples precede pause and stop", async () => {

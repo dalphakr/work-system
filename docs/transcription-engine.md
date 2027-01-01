@@ -4,11 +4,14 @@ The [speech engine](../packages/protocol/src/speech-engine.ts) runs on the recor
 
 ## Turn a conversation into a thread
 
-In a workspace or project channel, open **Attach → Transcribe conversation**. Tell participants before recording. Check the destination and choose **Private** if only you should be able to read the thread. **Record audio** attaches a voice message to the draft and never creates a transcript.
+In a workspace or project channel, choose **Transcribe** alongside **Write**. On a phone, tap the waveform in the message field. You can return to your draft before recording by choosing **Write** or closing the phone sheet. For a voice message, use **Attach → Record audio**.
 
-- In person, select the room microphone. The compact composer shows recent dialogue. Expand it to read earlier turns. Pause stops capture. You can return to writing without replacing your draft.
-- On a Mac, choose the meeting app and microphone. The desktop client captures the selected app. In a compatible browser, share the meeting tab with tab audio enabled. Headphones help keep remote voices out of the local microphone.
-- On iPhone, iPad and Android, record locally or request **Meeting on my Mac** from another login of the same account. The Mac must confirm the microphone and meeting app before capture. A phone does not intercept another app’s call audio. During a paired session, the server relays a short, temporary window of live text and controls only between the paired sessions. Pause and Stop can be requested remotely. Resuming requires confirmation on the Mac.
+Choose a source and select **Private** if only you should be able to read the thread. Tell participants before recording. Select **Start transcribing** to begin live capture. If microphone access is off, open settings from the prompt and return to the channel. Recording still requires a separate press of **Start transcribing**.
+
+- For a conversation in the room, use the device microphone. The compact composer shows recent dialogue. Expand it to read earlier turns. Pause stops capture. You can return to writing without replacing your draft.
+- For a call on a Mac, select **Call** and choose the meeting app and microphone. In a compatible browser, share the meeting tab with tab audio enabled.
+- To include sound from all apps on a supported Mac, choose **Call → Call audio → All system audio**. This can include notifications and unrelated conversations. Leave a microphone selected to include your voice or select **Microphone → Off** to record only Mac playback. In this mode you can start without microphone permission. Each new recording requires an explicit choice to include all system audio.
+- On iPhone, iPad and Android, record locally or request **Meeting on my Mac** from another login of the same account. The person at the Mac chooses the audio inputs and confirms the request. A private request stays private. A phone does not intercept another app’s call audio. During a paired session, the server relays a short, temporary window of live text and controls only between the paired sessions. Pause and Stop can be requested remotely. Resuming requires confirmation on the Mac.
 - For an existing recording, choose an audio file the device can decode, then **Transcribe and post**. The file remains on the device.
 
 When you stop, the channel shows a new thread and restores your message draft. Check the suggested model on the thread or select another one. Choose **Organize** to start the final speech pass and send text to that model. Progress appears on the same thread while you continue chatting.

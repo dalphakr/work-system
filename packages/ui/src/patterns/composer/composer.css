@@ -1,3 +1,41 @@
+/* Measure the controls after edge padding and the current issue, including in split panes. */
+@container composer-context (width < 612px) {
+  [data-channel-modes="write-with-ai"] [data-slot="composer-mode-label"] {
+    display: none;
+  }
+}
+@container composer-context (width < 422px) {
+  [data-channel-modes]
+    [data-mode="write-with-ai"]
+    [data-slot="composer-mode-label"] {
+    display: none;
+  }
+  [data-slot="composer-channel-writing-controls"],
+  [data-channel-modes] [data-slot="composer-writing-mode"] {
+    gap: calc(var(--spacing) * 1.5);
+  }
+}
+@container composer-context (width < 317px) {
+  [data-channel-modes] [data-mode="write"] [data-slot="composer-mode-label"] {
+    display: none;
+  }
+  [data-channel-modes] [data-slot="breadcrumb-item"] {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+}
+/* Use the icon-only tabs when Help or a long current branch takes the remaining space. */
+@container composer-context (width < 304px) {
+  [data-channel-modes="transcribe"] [data-slot="composer-mode-label"] {
+    display: none;
+  }
+}
+@container composer-context (width < 264px) {
+  [data-channel-modes] [data-slot="composer-mode-label"] {
+    display: none;
+  }
+}
+
 /* Exception to the single-line hint when the composer is narrower than a
  * comment label and the editor still needs its block-handle gutter. */
 @container composer (inline-size < 14rem) {

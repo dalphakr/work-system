@@ -117,6 +117,12 @@ static BOOL validKey(id value) {
 }
 @end
 
+// Keep only the settings destination after a failed start. A new session
+// always resolves its own sources from the foreground workspace.
+typedef NS_ENUM(NSUInteger, WSRecordingSettings) {
+    WSMicrophoneSettings, WSCallSettings, WSSystemOnlySettings
+};
+
 @interface WSTranscription : NSObject <WKScriptMessageHandlerWithReply>
 @property (weak) WKWebView *host;
 @property uint16_t port;
@@ -130,7 +136,7 @@ static BOOL validKey(id value) {
 @property NSString *workspaceId;
 @property WSMeetingStream *stream;
 @property (copy) WSReply pending;
-@property BOOL callSettings;
+@property WSRecordingSettings recordingSettings;
 @end
 
 @implementation WSTranscription
@@ -201,6 +207,11 @@ static BOOL validKey(id value) {
 - (void)activate:(WSMeetingStream *)stream resume:(BOOL)resume {
     if (_stream != stream || !_pending) return;
     if (![self workspace]) { [self clear]; return; }
+    // A microphone prompt can outlive the foreground action on this Mac.
+    if (stream.source.systemAudio && ![self foreground]) {
+        [self complete:closed resume:resume];
+        return;
+    }
     dispatch_queue_t queue = _queue;
     dispatch_async(queue, ^{
         NSString *error = [stream startOnQueue:queue];
@@ -230,7 +241,12 @@ static BOOL validKey(id value) {
                 [self complete:error ?: closed resume:resume];
                 return;
             }
-            self.callSettings = stream.source.app != nil;
+            if (stream.source.microphoneOff) {
+                self.recordingSettings = WSSystemOnlySettings;
+                [self activate:stream resume:resume];
+                return;
+            }
+            self.recordingSettings = stream.source.hasTap ? WSCallSettings : WSMicrophoneSettings;
             AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
             if (status == AVAuthorizationStatusNotDetermined) {
                 [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
@@ -332,8 +348,11 @@ static BOOL validKey(id value) {
         dispatch_async(_queue, ^{ deliver([WSMeetingSource devices], nil); });
     } else if ([action isEqual:@"settings"]) {
         if (![self foreground]) { reply(nil, @"Open the Mac workspace first."); return; }
-        BOOL system = _callSettings && [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] ==
-            AVAuthorizationStatusAuthorized;
+        WSRecordingSettings target = [options[@"target"] isEqual:@"microphone"]
+            ? WSMicrophoneSettings : _recordingSettings;
+        BOOL system = target == WSSystemOnlySettings ||
+            (target == WSCallSettings &&
+             [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] == AVAuthorizationStatusAuthorized);
         NSString *pane = system ? @"Privacy_ScreenCapture" : @"Privacy_Microphone";
         NSURL *url = [NSURL URLWithString:[@"x-apple.systempreferences:com.apple.preference.security?" stringByAppendingString:pane]];
         reply(nil, [NSWorkspace.sharedWorkspace openURL:url] ? nil : @"Open Privacy & Security in System Settings.");
@@ -343,6 +362,7 @@ static BOOL validKey(id value) {
         reply(nil, closed);
     } else if ([action isEqual:@"start"]) {
         if (_stream || ![self foreground]) { reply(nil, @"Finish the current recording and open the workspace."); return; }
+        _recordingSettings = WSMicrophoneSettings;
         _recording = key;
         _member = member;
         _workspaceId = workspace;
@@ -351,6 +371,7 @@ static BOOL validKey(id value) {
     } else if (![_recording isEqual:key] || ![_member isEqual:member] || ![_workspaceId isEqual:workspace]) {
         reply(nil, closed);
     } else if ([action isEqual:@"release"]) {
+        _recordingSettings = WSMicrophoneSettings;
         [self clear];
         reply(nil, nil);
     } else if ([action isEqual:@"resume"]) {
@@ -367,6 +388,7 @@ static BOOL validKey(id value) {
             stream.cancelled = YES;
         }
         if ([action isEqual:@"stop"] || stream.cancelled) {
+            _recordingSettings = WSMicrophoneSettings;
             _stream = nil;
             _recording = _member = _workspaceId = nil;
         }

@@ -216,34 +216,34 @@ test("An approved source is explicit, private and bound to its original destinat
       },
     }),
   );
-  await until(() => document.querySelector("select")?.value === "input");
+  await until(() => button("USB microphone", document));
   assert.equal(document.querySelectorAll('[role="checkbox"]').length, 1);
   assert.doesNotMatch(
     document.body.textContent,
-    /Everyone with|Only you can|Before you start|Thread model|marked as transcribed/,
+    /Everyone with|Only you can|Before you start|Thread model|marked as transcribed|Posts to|planning|Launch|Permissions|Allowed|Cancel/,
   );
   assert.equal(button("Model and privacy", document), undefined);
   await user.click(button("Audio and privacy", document));
-  await until(() => text().includes("Only you can read them"));
+  await until(() => text().includes("Only you can read the threads"));
   assert.match(text(), /Stays on this device/);
   assert.match(
     text(),
-    /After you stop, choose a model. It gets the text only when you choose Organize\./,
+    /Choose a model after you stop\. It gets the text only when you choose Organize\./,
   );
   assert.match(
     text(),
-    /Each topic gets its own thread when you choose Organize\. Only you can read them/,
+    /Each topic gets its own thread\. Only you can read the threads and the original transcript/,
   );
   assert.match(text(), /Let everyone know/);
   assert.equal(trigger(), null);
   await user.keyboard("{Escape}");
   await until(() => !dialog());
   assert.deepEqual(requests, []);
-  await user.click(findLabel("On a call"));
-  await until(
-    () =>
-      document.querySelector('select[aria-label="Meeting app"]')?.value ===
-      "tab",
+  await user.click(button("Call", document));
+  await until(() => button("Meeting tab", document));
+  assert.match(
+    document.body.textContent,
+    /Share only the meeting tab with tab audio on\./,
   );
   assert.equal(input, undefined);
   await user.click(button("Start transcribing", document));
@@ -256,11 +256,9 @@ test("An approved source is explicit, private and bound to its original destinat
     appId: "tab",
     isPrivate: true,
   });
-  await user.click(findLabel("An audio file"));
+  await user.click(button("Audio file", document));
   await user.click(button("Audio and privacy", document));
-  await until(() =>
-    text().includes("After Transcribe and post, choose a model."),
-  );
+  await until(() => text().includes("Choose a model after posting."));
   await user.keyboard("{Escape}");
   await until(() => !dialog());
   assert.equal(button("Transcribe and post", document).disabled, true);
@@ -301,6 +299,516 @@ const modelSetup = (models, onStart) => ({
   initialPrivate: false,
   size: "standard",
   onStart,
+});
+
+test("Setup rechecks the device after the first denial and requires a fresh Start", async (t) => {
+  for (const [platform, action] of [
+    ["mac", "Open System Settings"],
+    ["ipad", "Open Settings"],
+    ["web", "Check again"],
+  ]) {
+    await t.test(platform, async (t) => {
+      const { h, show, feature, user } = await setup(t, platform);
+      if (platform === "mac") window.workSystemLocal = {};
+      const { Setup } = await feature("transcription/setup.tsx");
+      let permission = "unknown";
+      const onStart = t.mock.fn();
+      const props = modelSetup(undefined, onStart);
+      props.renderModes = (help) => h("nav", null, help);
+      const settings = t.mock.fn(async () => {});
+      props.client.settings = settings;
+      props.client.devices = async () => ({
+        microphones: [{ id: "mic", name: "Room microphone" }],
+        apps: [],
+        permission,
+      });
+      const start = () => button("Start transcribing", document);
+      const recover = () => button(action, document);
+      show(h(Setup, props));
+      await until(() => !start().disabled);
+      assert.equal(
+        button("Audio and privacy", document.querySelector("nav")),
+        undefined,
+      );
+      assert.equal(buttons("Audio and privacy", document).length, 1);
+      assert.doesNotMatch(
+        document.body.textContent,
+        /Permissions|planning|Cancel/,
+      );
+      await user.click(start());
+      permission = "denied";
+      show(h(Setup, { ...props, error: "The initial start failed." }));
+      await until(() => recover() && !recover().disabled);
+      assert.equal(start(), undefined);
+      assert.equal(recover().dataset.variant, "default");
+      assert.equal(document.querySelectorAll('[role="alert"]').length, 1);
+      assert.doesNotMatch(document.body.textContent, /initial start failed/);
+      assert.match(
+        document.body.textContent,
+        platform === "web" ? /site settings/ : /Microphone access is off\./,
+      );
+      assert.equal(settings.mock.callCount(), 0);
+      await user.click(recover());
+      assert.equal(settings.mock.callCount(), platform === "web" ? 0 : 1);
+      window.dispatchEvent(new Event("focus"));
+      await until(() => recover() && !recover().disabled);
+      permission = "granted";
+      if (platform === "web") await user.click(recover());
+      else document.dispatchEvent(new Event("visibilitychange"));
+      await until(() => start() && !start().disabled);
+      assert.equal(document.querySelector('[role="alert"]'), null);
+      assert.equal(recover(), undefined);
+      assert.equal(onStart.mock.callCount(), 1);
+      await user.click(start());
+      assert.equal(onStart.mock.callCount(), 2);
+    });
+  }
+});
+
+test("Setup never derives system capture or microphone off from discovered devices", async (t) => {
+  for (const platform of ["mac", "web"]) {
+    await t.test(platform, async (t) => {
+      const { h, show, feature, user } = await setup(t, platform);
+      if (platform === "mac") window.workSystemLocal = {};
+      const { Setup } = await feature("transcription/setup.tsx");
+      const starts = [];
+      const props = modelSetup(undefined, (input) => starts.push(input));
+      const normal = platform === "mac" ? "meeting" : "tab";
+      props.client.devices = async () => ({
+        permission: "granted",
+        systemAudio: true,
+        apps: [
+          { id: "system-audio", name: "Unexpected device" },
+          { id: normal, name: "Meeting" },
+        ],
+        microphones: [
+          { id: "off", name: "Unexpected input" },
+          { id: "mic", name: "Built-in mic" },
+        ],
+      });
+      show(h(Setup, props));
+      const start = () => button("Start transcribing", document);
+      await until(() => start() && !start().disabled);
+      await user.click(start());
+      assert.equal(starts[0].microphoneId, "mic");
+      assert.equal(starts[0].appId, undefined);
+      await user.click(button("Call", document));
+      await until(() => start() && !start().disabled);
+      if (platform === "web") {
+        await user.click(button("Meeting tab", document));
+        await until(() => document.querySelector('[role="menuitemradio"]'));
+        assert.doesNotMatch(document.body.textContent, /All system audio/);
+        await user.keyboard("{Escape}");
+        await until(() => !document.querySelector('[role="menu"]'));
+      }
+      await user.click(start());
+      assert.equal(starts[1].appId, normal);
+      assert.equal(starts[1].microphoneId, "mic");
+      assert.doesNotMatch(
+        document.body.textContent,
+        /Unexpected device|Unexpected input/,
+      );
+    });
+  }
+});
+
+async function chooseCaptureInput(user, label, option) {
+  await user.click(document.querySelector(`[data-picker="${label}"]`));
+  const row = () =>
+    [...document.querySelectorAll('[role="menuitemradio"]')].find(
+      (item) => item.textContent === option,
+    );
+  await until(row);
+  await user.click(row());
+  await until(() => !document.querySelector('[role="menu"]'));
+}
+
+test("Setup requires an explicit local system choice each time, even with no devices", async (t) => {
+  const { h, show, feature, user } = await setup(t);
+  window.workSystemLocal = {};
+  const { Setup } = await feature("transcription/setup.tsx");
+  const starts = [];
+  const props = modelSetup(undefined, (input) => starts.push(input));
+  props.initialPrivate = true;
+  props.client.devices = async () => ({
+    apps: [],
+    microphones: [],
+    permission: "denied",
+    systemAudio: true,
+  });
+  props.client.settings = t.mock.fn(async () => {});
+  const render = () => show(h(Setup, props));
+  render();
+  await until(() => button("Open System Settings", document));
+  await user.click(button("Call", document));
+  await until(() => button("Choose audio", document));
+  await chooseCaptureInput(user, "Call audio", "All system audio");
+  assert.ok(button("Open System Settings", document));
+  await chooseCaptureInput(user, "Microphone", "Off");
+  assert.ok(button("Mic off", document));
+  assert.equal(document.querySelector('[role="alert"]'), null);
+  await chooseCaptureInput(user, "Microphone", "Default microphone");
+  assert.ok(button("Open System Settings", document));
+  await chooseCaptureInput(user, "Microphone", "Off");
+  await user.click(button("Audio and privacy", document));
+  await until(() => text().includes("The microphone is off."));
+  assert.match(text(), /Only you can read/);
+  await user.keyboard("{Escape}");
+  await until(() => !dialog());
+  assert.equal(starts.length, 0);
+  await user.click(button("Start transcribing", document));
+  assert.deepEqual(starts, [
+    {
+      source: "call",
+      channelId: "room",
+      appId: "system-audio",
+      microphoneId: "off",
+      isPrivate: true,
+    },
+  ]);
+  assert.equal(props.client.settings.mock.callCount(), 0);
+  await user.click(button("In person", document));
+  await until(() => button("Open System Settings", document));
+  await user.click(button("Call", document));
+  assert.ok(button("Choose audio", document));
+  assert.equal(button("Mic off", document), undefined);
+  await chooseCaptureInput(user, "Call audio", "All system audio");
+  show(null);
+  render();
+  await user.click(button("Call", document));
+  await until(() => button("Choose audio", document));
+  assert.equal(starts.length, 1);
+});
+
+test("Setup keeps the selected mic for mixed audio and restores it for a focused app", async (t) => {
+  const { h, show, feature, user } = await setup(t);
+  window.workSystemLocal = {};
+  const { Setup } = await feature("transcription/setup.tsx");
+  const starts = [];
+  const props = modelSetup(undefined, (input) => starts.push(input));
+  const list = {
+    apps: [{ id: "call", name: "Work call" }],
+    microphones: [
+      { id: "mic", name: "Built-in" },
+      { id: "usb", name: "USB" },
+    ],
+    permission: "granted",
+    systemAudio: true,
+  };
+  props.client.devices = async () => ({ ...list });
+  show(h(Setup, props));
+  await user.click(button("Call", document));
+  await until(() => button("Work call", document));
+  await chooseCaptureInput(user, "Microphone", "USB");
+  await chooseCaptureInput(user, "Call audio", "All system audio");
+  await user.click(button("Start transcribing", document));
+  assert.equal(starts[0].appId, "system-audio");
+  assert.equal(starts[0].microphoneId, "usb");
+  await chooseCaptureInput(user, "Microphone", "Off");
+  await chooseCaptureInput(user, "Call audio", "Work call");
+  assert.ok(button("USB", document));
+  await user.click(button("USB", document));
+  await until(() => document.querySelector('[role="menuitemradio"]'));
+  assert.doesNotMatch(
+    document.querySelector('[role="menu"]').textContent,
+    /Off/,
+  );
+  await user.keyboard("{Escape}");
+  await until(() => !document.querySelector('[role="menu"]'));
+  await chooseCaptureInput(user, "Call audio", "All system audio");
+  delete list.systemAudio;
+  window.dispatchEvent(new Event("focus"));
+  await until(() => button("Work call", document));
+  assert.equal(document.querySelector('[data-picker="Call audio"]'), null);
+  await user.click(button("Work call", document));
+  await until(() => document.querySelector('[role="menuitemradio"]'));
+  assert.doesNotMatch(document.body.textContent, /All system audio/);
+  await user.keyboard("{Escape}");
+  await until(() => !document.querySelector('[role="menu"]'));
+  list.systemAudio = true;
+  window.dispatchEvent(new Event("focus"));
+  await until(() => document.querySelector('[data-picker="Call audio"]'));
+  assert.ok(button("Work call", document));
+  assert.equal(starts.length, 1);
+});
+
+test("Setup requires Mac confirmation for a locked system-only request with mic denied", async (t) => {
+  const { show, user, owner, controller } = await recordingFixture(t, "mac", {
+    phase: "idle",
+    rootId: undefined,
+    channelId: undefined,
+    request: {
+      id: "request",
+      channelName: "planning",
+      channelId: "room",
+      isPrivate: true,
+    },
+  });
+  t.mock.method(controller, "devices", async () => ({
+    apps: [],
+    microphones: [],
+    permission: "denied",
+    systemAudio: true,
+  }));
+  const accept = t.mock.method(controller, "accept", async () => {});
+  const settings = t.mock.method(controller, "settings", async () => {});
+  show(owner);
+  const field = (title) =>
+    dialog()?.querySelector(`select[aria-label="${title}"]`);
+  await until(() => field("Call audio"));
+  assert.equal(field("Call audio").value, "");
+  assert.ok(button("Start transcribing").disabled);
+  await user.selectOptions(field("Call audio"), "system-audio");
+  assert.ok(button("Open System Settings"));
+  await user.selectOptions(field("Microphone"), "off");
+  assert.equal(button("Open System Settings"), undefined);
+  assert.equal(dialog().querySelector('[role="checkbox"]'), null);
+  assert.match(text(), /Private/);
+  assert.equal(accept.mock.callCount(), 0);
+  await user.click(button("Start transcribing"));
+  assert.deepEqual(accept.mock.calls[0].arguments[0], {
+    id: "request",
+    appId: "system-audio",
+    microphoneId: "off",
+    isPrivate: true,
+  });
+  assert.equal(settings.mock.callCount(), 0);
+});
+
+test("Setup uses the live system source for a local or paired Mac through pause and resume", async (t) => {
+  const { show, user, channel, controller, update } = await recordingFixture(
+    t,
+    "mac",
+    {
+      source: "call",
+      systemAudio: true,
+      microphoneOff: false,
+    },
+  );
+  t.mock.method(controller, "pause", async () => update({ phase: "paused" }));
+  t.mock.method(controller, "resume", async () =>
+    update({ phase: "recording" }),
+  );
+  show(channel);
+  for (const [source, off, label] of [
+    ["call", false, "All system audio + mic"],
+    ["mac", true, "All system audio · Mic off"],
+  ]) {
+    update({ source, microphoneOff: off });
+    await until(() => document.body.textContent.includes(label));
+    await user.click(button("Pause", document));
+    await until(() => button("Resume", document));
+    assert.ok(document.body.textContent.includes(label));
+    await user.click(button("Resume", document));
+    await until(() => button("Pause", document));
+    await user.click(button("Expand transcript", document));
+    assert.ok(document.body.textContent.includes(label));
+    await user.click(button("Collapse transcript", document));
+  }
+});
+
+test("Setup ignores stale device reads and recovery clicks never start a call", async (t) => {
+  const { h, show, feature, user } = await setup(t);
+  window.workSystemLocal = {};
+  const { Setup } = await feature("transcription/setup.tsx");
+  const onStart = t.mock.fn();
+  const props = modelSetup(undefined, onStart);
+  const list = {
+    apps: [],
+    microphones: [{ id: "mic", name: "USB microphone" }],
+    permission: "unknown",
+  };
+  const stale = Promise.withResolvers();
+  let reads = 0;
+  props.client.devices = async () => {
+    reads++;
+    if (reads === 1) return stale.promise;
+    if (reads === 2) throw new Error("Discovery failed");
+    return { ...list };
+  };
+  show(h(Setup, props));
+  await until(() => reads === 1);
+  await user.click(button("Call", document));
+  await until(() => button("Try again", document));
+  assert.match(document.body.textContent, /Couldn’t load audio devices/);
+  await user.click(button("Try again", document));
+  await until(() => button("Refresh", document));
+  stale.resolve({ ...list, permission: "denied" });
+  await delay(10);
+  assert.equal(button("Open System Settings", document), undefined);
+  assert.equal(button("Start transcribing", document), undefined);
+  assert.match(document.body.textContent, /Open a meeting app/);
+  list.apps = [
+    { id: "a", name: "Call A" },
+    { id: "b", name: "Call B" },
+  ];
+  await user.click(button("Refresh", document));
+  await until(() => button("Start transcribing", document));
+  assert.equal(button("Start transcribing", document).disabled, true);
+  await user.click(button("Choose app", document));
+  const item = () =>
+    [...document.querySelectorAll('[role="menuitemradio"]')].find(
+      (entry) => entry.textContent === "Call B",
+    );
+  await until(item);
+  await user.click(item());
+  await until(() => button("Call B", document));
+  await until(() => !document.querySelector('[role="menu"]'));
+  assert.doesNotMatch(document.body.textContent, /Captures your microphone/);
+  assert.equal(onStart.mock.callCount(), 0);
+  await user.dblClick(button("Start transcribing", document));
+  assert.equal(onStart.mock.callCount(), 1);
+  assert.equal(onStart.mock.calls[0].arguments[0].appId, "b");
+});
+
+test("Setup preserves private Mac requests across local denial, refresh and waiting", async (t) => {
+  const { h, show, feature, user } = await setup(t, "ipad");
+  const { Setup } = await feature("transcription/setup.tsx");
+  let macName;
+  const starts = [];
+  const props = modelSetup(undefined, (input) => starts.push(input));
+  props.initialPrivate = true;
+  props.renderModes = (help) => h("nav", null, help);
+  props.onDismiss = t.mock.fn();
+  props.client.devices = async () => ({
+    microphones: [],
+    apps: [],
+    permission: "denied",
+    systemAudio: true,
+    macName,
+  });
+  show(h(Setup, props));
+  await until(() => button("Open Settings", document));
+  await user.click(button("Meeting on my Mac", document));
+  await until(() => button("Refresh", document));
+  assert.match(document.body.textContent, /same account/);
+  assert.equal(document.querySelector("[data-picker]"), null);
+  assert.doesNotMatch(document.body.textContent, /access is off|Open Settings/);
+  macName = "Long name ".repeat(8).trim();
+  await user.click(button("Refresh", document));
+  await until(() => button("Send request to Mac", document));
+  assert.equal(starts.length, 0);
+  await user.click(button("Send request to Mac", document));
+  assert.deepEqual(starts, [
+    { source: "mac", channelId: "room", isPrivate: true },
+  ]);
+  show(h(Setup, { ...props, waiting: true }));
+  assert.equal(document.querySelector("nav"), null);
+  assert.ok(document.body.textContent.includes(macName));
+  assert.match(document.body.textContent, /Waiting for your Mac.*Private/);
+  assert.doesNotMatch(
+    document.body.textContent,
+    /planning|Posts to|Open Settings/,
+  );
+  await user.click(button("Cancel request", document));
+  assert.equal(props.onDismiss.mock.callCount(), 1);
+});
+
+test("Setup keeps file recovery and an expanded filename independent of microphone access", async (t) => {
+  const { h, show, feature, user } = await setup(t);
+  const { Setup } = await feature("transcription/setup.tsx");
+  const onStart = t.mock.fn();
+  const props = modelSetup(async () => ({ personal: [] }), onStart);
+  props.client.devices = t.mock.fn(async () => ({
+    microphones: [],
+    apps: [],
+    permission: "denied",
+  }));
+  t.mock.method(URL, "createObjectURL", () => "blob:sample");
+  show(h(Setup, props));
+  await until(() => button("Check again", document));
+  await user.click(button("Audio file", document));
+  const picker = document.querySelector('input[type="file"]');
+  const file = (name, sample) =>
+    new window.File([sample], name, { type: "audio/wav" });
+  await user.upload(picker, file("empty.wav", ""));
+  assert.doesNotMatch(document.body.textContent, /Check again|site settings/);
+  assert.match(document.body.textContent, /This file can’t be read/);
+  assert.equal(button("Transcribe and post", document), undefined);
+  await user.click(button("Choose another file", document));
+  const name = `${"Research ".repeat(12)}meeting.wav`;
+  await user.upload(picker, file(name, "sample"));
+  const filename = button(name, document);
+  assert.equal(filename.lastElementChild.textContent, ".wav");
+  await user.click(filename);
+  assert.equal(filename.getAttribute("aria-expanded"), "true");
+  assert.equal(filename.textContent, name);
+  await user.click(button("Remove file", document));
+  assert.ok(button("Transcribe and post", document).disabled);
+  assert.equal(props.client.devices.mock.callCount(), 1);
+  assert.equal(onStart.mock.callCount(), 0);
+});
+
+test("Setup never confirms an incoming request through recovery or visibility changes", async (t) => {
+  const { h, show, feature, user } = await setup(t);
+  window.workSystemLocal = {};
+  const { Setup } = await feature("transcription/setup.tsx");
+  const onStart = t.mock.fn();
+  const props = modelSetup(undefined, onStart);
+  const request = {
+    id: "connection",
+    isPrivate: false,
+    channelId: "room",
+    channelName: "planning".repeat(10),
+  };
+  let permission = "denied";
+  const mic = {
+    id: "one",
+    name: "Conference room microphone ".repeat(3).trim(),
+  };
+  let microphones = [mic, { id: "two", name: "USB" }];
+  const app = { id: "meeting", name: "Meeting app ".repeat(5).trim() };
+  const settings = t.mock.fn(async () => {});
+  props.client.settings = settings;
+  props.client.devices = async () => ({ microphones, apps: [app], permission });
+  show(h(Setup, { ...props, request }));
+  await until(() => button("Open System Settings"));
+  assert.ok(text().includes(`#${request.channelName}.`));
+  assert.equal(
+    dialog().querySelector("footer").querySelectorAll("button").length,
+    2,
+  );
+  assert.equal(button("Start transcribing").disabled, true);
+  const field = dialog().querySelector('select[aria-label="Microphone"]');
+  assert.equal(field.title, mic.name);
+  assert.equal(
+    dialog().querySelector('select[aria-label="Meeting app"]').title,
+    app.name,
+  );
+  const read = async (phrase) => {
+    await user.click(button("Audio and privacy"));
+    await until(() => document.body.textContent.includes(phrase));
+    await user.keyboard("{Escape}");
+    await until(
+      () => !document.querySelector('[data-transcription="audio-details"]'),
+    );
+  };
+  await read("Private is off. Everyone with access");
+  await user.click(dialog().querySelector('[role="checkbox"]'));
+  await read("Private is on. Only you");
+  assert.doesNotMatch(text(), /Only you|Everyone with|Posts to/);
+  assert.equal(settings.mock.callCount(), 0);
+  assert.match(button("Open System Settings").className, /underline/);
+  await user.click(button("Open System Settings"));
+  assert.equal(settings.mock.callCount(), 1);
+  permission = "granted";
+  window.dispatchEvent(new Event("focus"));
+  await until(() => !button("Start transcribing").disabled);
+  await user.selectOptions(field, "two");
+  microphones = [mic];
+  window.dispatchEvent(new Event("focus"));
+  await until(() => text().includes("Microphone disconnected."));
+  assert.ok(button("Start transcribing").disabled);
+  await user.selectOptions(field, "one");
+  assert.equal(onStart.mock.callCount(), 0);
+  await user.click(button("Start transcribing"));
+  assert.deepEqual(onStart.mock.calls[0].arguments[0], {
+    source: "call",
+    channelId: "room",
+    isPrivate: true,
+    microphoneId: "one",
+    appId: "meeting",
+  });
 });
 
 test("Only the native Mac binds the cancellable local personal model command", async (t) => {
@@ -411,13 +919,13 @@ test("A paired iPad defers choice and private consent to the recording Mac", asy
     }),
   );
   await until(() => !button("Start transcribing", document).disabled);
-  await user.click(findLabel("Meeting on my Mac"));
+  await user.click(button("Meeting on my Mac", document));
   await until(() => !button("Send request to Mac", document)?.disabled);
   assert.doesNotMatch(document.body.textContent, /model/i);
   await user.click(button("Audio and privacy", document));
   await until(() =>
     text().includes(
-      "After you stop, choose a model on your Mac. It gets the text only when you choose Organize there.",
+      "Choose a model on your Mac. It gets the text only when you choose Organize there.",
     ),
   );
   assert.match(text(), /Stays on your Mac/);
@@ -568,11 +1076,20 @@ test("The Mac accepts a private request without a model lookup or consent", asyn
     () =>
       button("Start transcribing") && !button("Start transcribing").disabled,
   );
-  const privacy = dialog().querySelector('[role="checkbox"]');
-  assert.equal(privacy.getAttribute("aria-checked"), "true");
-  assert.ok(
-    privacy.hasAttribute("disabled") ||
-      privacy.getAttribute("aria-disabled") === "true",
+  assert.equal(dialog().querySelector('[role="checkbox"]'), null);
+  assert.match(
+    text(),
+    /Another device on your account requested a transcript in #planning\./,
+  );
+  assert.match(text(), /Private/);
+  assert.doesNotMatch(text(), /Posts to|Everyone with|Only you|Permissions/);
+  await user.click(button("Audio and privacy"));
+  await until(() =>
+    document.body.textContent.includes("This request is private."),
+  );
+  await user.keyboard("{Escape}");
+  await until(
+    () => !document.querySelector('[data-transcription="audio-details"]'),
   );
   assert.doesNotMatch(text(), /marked as transcribed|Make sure|Thread model/);
   await user.click(button("Start transcribing"));
@@ -1570,17 +2087,39 @@ test("Processing receipt badge follows the native time and topic titles are shar
   assert.match(text(), /Topic 2/);
 });
 
-test("The call footer names the browser meeting tab and a second start tap cannot post", async (t) => {
-  const { h, show, feature, loader, user } = await setup(t);
-  const { useCaptureComposer } = await feature("transcription/composer.tsx");
+async function channelComposer(t, tablet = false) {
+  const { h, show, feature, loader, user } = await setup(
+    t,
+    tablet ? "ipad" : "test",
+  );
+  // ProseMirror measures the selected text when the writer regains focus.
+  window.Range.prototype.getClientRects = () => [];
+  window.Range.prototype.getBoundingClientRect = () => new DOMRect();
+  if (tablet)
+    window.webkit = {
+      messageHandlers: { tablet: { postMessage: async () => true } },
+    };
+  const socket = globalThis.WebSocket;
+  globalThis.WebSocket = class {
+    close() {}
+  };
+  t.after(() => {
+    globalThis.WebSocket = socket;
+  });
+  const { PostComposer } = await feature("composer.tsx");
+  const { TooltipProvider } = await loader.ssrLoadModule(
+    "@work-system/ui/components/ui/tooltip",
+  );
+  const { conversationDraftKey, conversationDraftStorage } = await feature(
+    "../account/shell-storage.ts",
+  );
   const { transcriptionClient } = await loader.ssrLoadModule(
     "@work-system/protocol/transcription-client",
   );
-  const { Menu } = await import("@base-ui/react/menu");
-  const command = async () => ({ members });
+  const command = async () => ({ members, teams: [], sendKey: "enter" });
   const client = transcriptionClient({
     command,
-    platform: "web",
+    platform: tablet ? "ipad" : "web",
     memberId: session.member.id,
     workspaceId: session.workspace.id,
     registrationId: window.location.origin,
@@ -1588,7 +2127,6 @@ test("The call footer names the browser meeting tab and a second start tap canno
   t.after(() => client.dispose());
   const subscribers = new Set();
   let state = client.snapshot();
-  let stops = 0;
   t.mock.method(client, "subscribe", (fn) => {
     subscribers.add(fn);
     return () => subscribers.delete(fn);
@@ -1603,57 +2141,146 @@ test("The call footer names the browser meeting tab and a second start tap canno
     microphones: [{ id: "default", name: "Microphone" }],
     permission: "granted",
   }));
-  t.mock.method(client, "start", async (input) => {
+  const start = t.mock.method(client, "start", async (input) => {
     state = { ...state, ...input, phase: "recording" };
     for (const fn of subscribers) fn();
   });
-  t.mock.method(client, "stop", async () => {
-    stops++;
-  });
-  function Channel() {
-    const capture = useCaptureComposer(
-      {
-        command,
-        session,
-        channel: { id: "room", name: "planning", type: "workspace" },
-        location: { kind: "channel", id: "room" },
-      },
-      { enabled: true, draft: true, isPrivate: true },
-    );
-    return (
-      capture.panel ??
+  const stop = t.mock.method(client, "stop", async () => {});
+  const storage = conversationDraftStorage(session);
+  const key = conversationDraftKey(session, "room");
+  storage.saveMessage(key, "A saved draft", null);
+  const render = (channel = {}, props = {}) =>
+    show(
       h(
-        Menu.Root,
-        { open: true },
-        h(Menu.Trigger, null, "Attach"),
-        h(
-          Menu.Portal,
-          null,
-          h(Menu.Positioner, null, h(Menu.Popup, null, capture.menu)),
-        ),
-      )
+        TooltipProvider,
+        {},
+        h(PostComposer, {
+          command,
+          session,
+          focused: true,
+          channel: {
+            id: "room",
+            name: "planning",
+            type: "workspace",
+            canPost: true,
+            ...channel,
+          },
+          location: { kind: "channel", id: "room" },
+          ...props,
+        }),
+      ),
     );
-  }
-  show(h(Channel));
-  await until(() => document.querySelector('[role="menuitem"]'));
-  const transcribe = [...document.querySelectorAll('[role="menuitem"]')].find(
-    (item) => item.textContent.includes("Transcribe conversation"),
+  const tab = (name) =>
+    document.querySelector(`[role="tab"][aria-label="${name}"]`);
+  return { render, user, tab, storage, key, start, stop };
+}
+
+test("Channel writing modes keep the draft private and require explicit keyboard selection", async (t) => {
+  const { render, user, tab, storage, key, start } = await channelComposer(t);
+  render();
+  const field = document.querySelector('[contenteditable="true"]');
+  field.tabIndex = 0;
+  assert.ok(tab("Transcribe"));
+  await user.click(tab("Write with AI"));
+  await until(() => storage.getItem(`${key}:delivery`) === "ai");
+  field.focus();
+  const line = field.querySelector("p").firstChild;
+  document.getSelection().setBaseAndExtent(line, 2, line, 7);
+  await until(
+    () => JSON.parse(storage.getItem(`${key}:selection`))?.head === 8,
   );
-  await user.click(transcribe);
-  await until(() => findLabel("On a call"));
-  await user.click(findLabel("On a call"));
+  tab("Write with AI").focus();
+  await user.keyboard("{ArrowRight}");
+  assert.equal(document.activeElement, tab("Transcribe"));
+  assert.equal(tab("Write with AI").getAttribute("aria-selected"), "true");
+  await user.keyboard("{Enter}");
+  await until(() => button("Call", document));
+  assert.equal(document.activeElement, tab("Transcribe"));
+  assert.equal(
+    tab("Write").getAttribute("aria-description"),
+    "Return to your draft",
+  );
+  const panel = document.querySelector('[data-transcription="setup"]');
+  assert.doesNotMatch(panel.textContent, /Posts to|planning/);
+  assert.equal(
+    panel.querySelector('[role="checkbox"]').getAttribute("aria-checked"),
+    "true",
+  );
+  await user.click(button("Audio and privacy", panel));
+  await until(() => dialog());
+  await user.keyboard("{Escape}");
+  await until(() => !dialog());
+  assert.equal(tab("Transcribe").getAttribute("aria-selected"), "true");
+  await user.keyboard("{Escape}");
+  await until(() => document.activeElement === field);
+  await until(() => document.getSelection().toString() === "saved");
+  assert.equal(tab("Write with AI").getAttribute("aria-selected"), "true");
+  await user.click(tab("Transcribe"));
+  await user.keyboard("{Home}{Enter>}");
+  await until(() => document.activeElement === field);
+  const repeated = new KeyboardEvent("keydown", {
+    key: "Enter",
+    repeat: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  field.dispatchEvent(repeated);
+  assert.ok(repeated.defaultPrevented);
+  await user.keyboard("{/Enter}");
+  assert.equal(storage.getItem(key), "A saved draft");
+  assert.equal(storage.getItem(`${key}:delivery`), "private");
+  await until(() => document.getSelection().toString() === "saved");
+  assert.equal(start.mock.callCount(), 0);
+});
+
+test("Only eligible channels offer Transcribe and iPad omits local AI", async (t) => {
+  const { render, tab, user } = await channelComposer(t, true);
+  for (const type of ["dm", "group_dm", "self", "file", "table"]) {
+    render({ type });
+    assert.equal(tab("Transcribe"), null);
+  }
+  render({ canPost: false });
+  assert.equal(tab("Transcribe"), null);
+  render({}, { agentRun: { state: "running" } });
+  assert.equal(tab("Transcribe"), null);
+  render({}, { parent: rootPost });
+  assert.equal(tab("Transcribe"), null);
+  render({ type: "project", projectId: "p" });
+  assert.equal(tab("Write with AI"), null);
+  await user.click(tab("Transcribe"));
+  assert.equal(tab("Write with AI"), null);
+  assert.equal(tab("Transcribe").getAttribute("aria-selected"), "true");
+  await user.click(button("Issue", document));
+  assert.ok(document.querySelector('[data-slot="composer-issue-fields"]'));
+  assert.equal(tab("Transcribe"), null);
+});
+
+test("The call footer names the browser meeting tab and a second start tap cannot post", async (t) => {
+  const { render, user, tab, start, stop } = await channelComposer(t);
+  render();
+  await user.click(button("Attach", document));
+  await until(() => document.querySelector('[role="menuitem"]'));
+  const menu = document.querySelector('[role="menu"]');
+  assert.match(menu.textContent, /Record audio/);
+  assert.doesNotMatch(menu.textContent, /Transcribe/);
+  await user.keyboard("{Escape}");
+  await user.click(tab("Transcribe"));
+  await until(() => button("Call", document));
+  await user.click(button("Call", document));
   await until(() => !button("Start transcribing", document).disabled);
   await user.click(button("Start transcribing", document));
+  assert.equal(start.mock.callCount(), 1);
   assert.equal(confirmation(), null);
   await until(() => button("Stop", document));
   await user.click(button("Stop", document));
-  assert.equal(stops, 0);
+  assert.equal(stop.mock.callCount(), 0);
   await user.click(button("Expand transcript", document));
   assert.match(document.body.textContent, /Microphone and meeting tab/);
+  assert.doesNotMatch(document.body.textContent, /Posts to|when you stop/);
   assert.doesNotMatch(document.body.textContent, /Choose a tab with audio/);
   await delay(625);
   await user.click(button("Stop", document));
-  assert.equal(stops, 1);
+  assert.equal(stop.mock.callCount(), 1);
 });
 
 const basic = { name: "GPT-6 Luna", selectionKey: "economical" };

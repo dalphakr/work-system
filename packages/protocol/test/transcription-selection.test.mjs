@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { transcriptionClient } from "../src/transcription-client.ts";
+import { capture } from "../src/transcription-media.ts";
+import { recognizeMeeting } from "../src/transcription-processing.ts";
 import { transcriptionCommands as commands } from "../src/transcriptions.ts";
 
 const room = { channelId: "review", source: "room", isPrivate: true };
+const system = { ...room, source: "call", appId: "system-audio" };
+const playback = { ...system, microphoneId: "off" };
 const workspace = {
   scope: "workspace",
   selectionKey: "chosen",
@@ -48,6 +52,11 @@ function recorder(t, platform = "mac") {
   const page = new EventTarget();
   let captureId;
   const state = {
+    devices: { microphones: [], apps: [], permission: "granted" },
+    starts: [],
+    pauses: [],
+    resumes: [],
+    readTracks: [],
     final: 0,
     stops: 0,
     prepares: 0,
@@ -62,7 +71,7 @@ function recorder(t, platform = "mac") {
   };
   const host = {
     async devices() {
-      return { microphones: [], apps: [], permission: "granted" };
+      return state.devices;
     },
     async prepareSpeech() {
       state.prepares++;
@@ -75,8 +84,15 @@ function recorder(t, platform = "mac") {
       }
       return [{ startMs: 0, endMs: 800, text: "Keep the current release." }];
     },
-    async start({ id }) {
-      captureId = id;
+    async start(input) {
+      state.starts.push(input);
+      captureId = input.id;
+    },
+    async pause(id) {
+      state.pauses.push(id);
+    },
+    async resume(id) {
+      state.resumes.push(id);
     },
     async stop() {
       state.stops++;
@@ -88,12 +104,16 @@ function recorder(t, platform = "mac") {
       if (op === "forget") saved.delete(id);
       else if (op === "save" || op === "append") {
         const next = JSON.parse(meta);
+        // RecordingVault.swift rejects fields outside its metadata allowlist.
+        assert.equal("systemAudio" in next, false);
+        assert.equal("microphoneOff" in next, false);
         if (state.beforeSave) await state.beforeSave(next);
         const chunks = saved.get(id)?.chunks ?? [];
         if (op === "append") chunks.push({ track, startMs, pcm });
         writes.push(next);
         saved.set(id, { meta: next, chunks });
       } else if (op === "read") {
+        state.readTracks.push(track);
         state.reads++;
         return {
           chunks: saved.get(id).chunks.filter((x) => x.track === track),
@@ -120,6 +140,10 @@ function recorder(t, platform = "mac") {
       return { text: plan };
     },
     async command(def, raw) {
+      assert.doesNotMatch(
+        JSON.stringify(raw),
+        /"(?:systemAudio|microphoneOff|appId|microphoneId|pcm|track)"\s*:/,
+      );
       assert.equal("expires" in raw, false);
       if (def !== commands.create) assert.equal("incomplete" in raw, false);
       const input = def.input.parse(raw);
@@ -181,14 +205,14 @@ function recorder(t, platform = "mac") {
     client: open(),
     sent: (command) =>
       events.filter(([def]) => def === command).map(([, input]) => input),
-    send(track = "mic") {
+    send(track = "mic", startMs = 0) {
       page.dispatchEvent(
         new CustomEvent("work-system-transcription", {
           detail: {
             id: captureId,
             type: "audio",
             track,
-            startMs: 0,
+            startMs,
             pcm: Buffer.from(samples.buffer).toString("base64"),
           },
         }),
@@ -224,6 +248,187 @@ function recorder(t, platform = "mac") {
   });
   return f;
 }
+
+test("only an explicit, currently supported Mac call can request system sound", async (t) => {
+  const { client, state, prompts } = recorder(t);
+  state.devices = {
+    permission: "denied",
+    systemAudio: true,
+    apps: [{ id: "system-audio", name: "Invalid app" }],
+    microphones: [{ id: "off", name: "Invalid mic" }],
+  };
+  assert.deepEqual(await client.devices(), {
+    permission: "denied",
+    systemAudio: true,
+    apps: [],
+    microphones: [],
+  });
+  await assert.rejects(client.start({ ...room, source: "call" }), /source/);
+  for (const source of ["mac", "room", "file"])
+    await assert.rejects(client.start({ ...playback, source }), /Mac/);
+  for (const input of [room, { ...system, appId: "meeting" }])
+    await assert.rejects(
+      client.start({ ...input, microphoneId: "off" }),
+      /microphone/,
+    );
+  for (const systemAudio of [undefined, false, "true"]) {
+    state.devices.systemAudio = systemAudio;
+    await assert.rejects(client.start(playback), /unavailable/);
+    client.resetError();
+  }
+  await assert.rejects(
+    capture(playback, assert.fail, assert.fail, "attachment"),
+    /Mac/,
+  );
+  assert.deepEqual(state.starts, []);
+  assert.equal(state.prepares, 0);
+  assert.deepEqual(prompts, []);
+});
+
+for (const platform of ["web", "ipad", "ios", "android"]) {
+  test(`${platform} cannot discover, start or accept system capture even with a native bridge`, async (t) => {
+    const f = recorder(t, platform);
+    f.state.devices.systemAudio = true;
+    assert.equal((await f.client.devices()).systemAudio, undefined);
+    await assert.rejects(f.client.start(system), /Mac/);
+    await assert.rejects(f.client.start({ ...playback, source: "mac" }), /Mac/);
+    await assert.rejects(paired(f, true, { appId: system.appId }), /Mac/);
+    assert.deepEqual(f.sent(commands.request), []);
+    assert.deepEqual(f.sent(commands.sync), []);
+    assert.deepEqual(f.state.starts, []);
+  });
+}
+
+test("a Mac without a bridge cannot fall back to a browser picker or microphone", async (t) => {
+  const f = recorder(t);
+  Reflect.deleteProperty(globalThis, "workSystemTranscription");
+  await assert.rejects(f.client.start(playback), /Mac/);
+  await assert.rejects(capture(system, assert.fail, assert.fail), /Mac/);
+  await assert.rejects(
+    capture({ ...room, microphoneId: "off" }, assert.fail, assert.fail),
+    /microphone/,
+  );
+  assert.deepEqual(f.state.starts, []);
+});
+
+test("system only keeps the app track from live captions through pause, Stop and local model choice", async (t) => {
+  const f = recorder(t);
+  const { client, state } = f;
+  state.devices = { ...state.devices, systemAudio: true, permission: "denied" };
+  await client.start(playback);
+  const rootId = client.snapshot().rootId;
+  const [{ id, ...input }] = state.starts;
+  assert.deepEqual(input, {
+    source: "call",
+    appId: "system-audio",
+    microphoneId: "off",
+  });
+  f.send("app");
+  f.send("app", 1000);
+  f.send("app", 2000);
+  await until(() => client.snapshot().turns.length);
+  assert.notEqual(client.snapshot().turns[0].speaker.id, "me");
+  await client.pause();
+  assert.equal(client.snapshot().phase, "paused");
+  assert.equal(client.snapshot().systemAudio, true);
+  assert.equal(client.snapshot().microphoneOff, true);
+  await client.resume();
+  assert.deepEqual(state.pauses, [id]);
+  assert.deepEqual(state.resumes, [id]);
+  assert.equal(state.starts.length, 1);
+  assert.equal(client.snapshot().microphoneOff, true);
+  assert.deepEqual(state.readTracks, ["app"]);
+  assert.equal(state.final, 0);
+  await client.stop();
+  await until(() => f.posts.length);
+  assert.equal(client.snapshot().systemAudio, undefined);
+  assert.equal(client.snapshot().microphoneOff, undefined);
+  assert.equal(f.sent(commands.create)[0].source, "call");
+  assert.equal(f.sent(commands.create)[0].model, null);
+  assert.equal(f.prompts[0].incomplete, undefined);
+  assert.equal(state.final, 0);
+  await client.organize(rootId, workspace);
+  await until(() => f.sent(commands.complete).length);
+  const [{ result }] = f.sent(commands.complete);
+  assert.equal(result.turns.length, 1);
+  assert.notEqual(result.turns[0].speaker, "me");
+  assert.deepEqual(state.readTracks, ["app", "app"]);
+  assert.equal(state.final, 1);
+  assert.deepEqual(f.sent(commands.create).at(-1).model, workspace);
+});
+
+test("mixed capture keeps both inputs and never carries system selection into other recordings", async (t) => {
+  const f = recorder(t);
+  const { client, state } = f;
+  state.devices.systemAudio = true;
+  for (const microphoneId of [undefined, "default", "mic-41"]) {
+    await client.start({ ...system, microphoneId });
+    assert.equal(state.starts.at(-1).microphoneId, microphoneId);
+    assert.equal(client.snapshot().systemAudio, true);
+    assert.equal(client.snapshot().microphoneOff, undefined);
+    f.send("app");
+    f.send("mic");
+    await setImmediate();
+    const { meta, chunks } = f.saved.get(client.snapshot().rootId);
+    assert.deepEqual(
+      chunks.map(({ track }) => track),
+      ["app", "mic"],
+    );
+    assert.deepEqual(await decodedTracks(meta), ["mic", "app"]);
+    await client.discard();
+  }
+  const app = { ...system, appId: "meeting", microphoneId: "mic-41" };
+  await client.start(app);
+  assert.equal(client.snapshot().systemAudio, undefined);
+  assert.equal(state.starts.at(-1).appId, "meeting");
+  f.send("app");
+  f.send("mic");
+  await setImmediate();
+  const { meta } = f.saved.get(client.snapshot().rootId);
+  assert.equal("systemAudio" in meta, false);
+  assert.equal("microphoneOff" in meta, false);
+  assert.deepEqual(await decodedTracks(meta), ["mic", "app"]);
+  await client.discard();
+  await client.start(room);
+  assert.equal(state.starts.at(-1).appId, undefined);
+  assert.equal(state.starts.at(-1).microphoneId, undefined);
+  await client.discard();
+  const voice = await client.recordVoice(assert.fail);
+  assert.equal(state.starts.at(-1).source, "room");
+  assert.equal(state.starts.at(-1).appId, undefined);
+  assert.equal(state.starts.at(-1).microphoneId, undefined);
+  await voice.cancel();
+});
+
+async function decodedTracks(row) {
+  const tracks = [];
+  await recognizeMeeting(row, new AbortController().signal, {
+    async resetForFinal() {},
+    async recognize(track, pcm) {
+      assert.deepEqual(pcm, samples);
+      tracks.push(track);
+      return [];
+    },
+    async organize(turns) {
+      return { turns };
+    },
+    dispose() {},
+  });
+  return tracks;
+}
+
+test("an unexpected microphone frame fails closed before decoding or saving it", async (t) => {
+  const f = recorder(t);
+  f.state.devices.systemAudio = true;
+  await f.client.start(playback);
+  f.send("mic");
+  assert.equal(f.client.snapshot().phase, "paused");
+  assert.equal(f.client.snapshot().cannotResume, true);
+  assert.equal(f.state.stops, 1);
+  assert.deepEqual(f.saved.get(f.client.snapshot().rootId).chunks, []);
+  assert.deepEqual(f.state.readTracks, []);
+  await f.client.discard();
+});
 
 test("Stop opens selection synchronously, queues an immediate choice and releases capture before a slow receipt", async (t) => {
   const f = recorder(t);
@@ -448,14 +653,14 @@ test("file selection precedes decoding and a rejected route reopens without fall
   assert.deepEqual(f.sent(commands.create)[2], f.sent(commands.create)[0]);
 });
 
-async function paired(f, isPrivate = true) {
+async function paired(f, isPrivate = true, inputs = { appId: "meeting" }) {
   f.state.pairedPrivate = isPrivate;
   const close = f.client.host("Recording Mac");
   await until(() => f.client.snapshot().request);
   close();
   await f.client.accept({
     id: f.state.pairedId,
-    appId: "meeting",
+    ...inputs,
     isPrivate: false,
   });
   f.send("app");
@@ -465,6 +670,62 @@ async function paired(f, isPrivate = true) {
   if (isPrivate)
     await assert.rejects(f.client.setPrivate(false), /stays private/);
 }
+
+test("the accepting Mac owns system-only consent and can recover without reopening inputs", async (t) => {
+  const f = recorder(t);
+  const { state } = f;
+  state.devices.systemAudio = true;
+  await paired(f, true, { appId: system.appId, microphoneId: "off" });
+  const id = state.pairedId;
+  assert.equal(f.client.snapshot().source, "mac");
+  assert.equal(f.client.snapshot().microphoneOff, true);
+  assert.equal(state.starts[0].source, "call");
+  assert.equal(state.starts[0].microphoneId, "off");
+  assert.equal(state.starts[0].appId, "system-audio");
+  const saved = structuredClone(f.saved.get(id));
+  await f.client.discard();
+  f.saved.set(id, saved);
+  state.phase = "stopping";
+  state.devices.systemAudio = false;
+  f.restart();
+  await until(() => f.client.snapshot().phase === "paused");
+  // The interrupted job has no active source. Re-open only stored audio.
+  assert.equal(f.client.snapshot().systemAudio, undefined);
+  assert.equal(f.client.snapshot().microphoneOff, undefined);
+  assert.equal(f.client.snapshot().cannotResume, true);
+  await f.client.resume();
+  assert.deepEqual(state.resumes, []);
+  assert.equal(state.starts.length, 1);
+  await f.client.stop();
+  await until(() => f.posts.length);
+  f.assertWaiting();
+  const [post] = f.sent(commands.create);
+  assert.equal(post.source, "mac");
+  assert.equal(post.stopPermit, "frozen");
+  assert.equal(post.isPrivate, true);
+  assert.equal(post.incomplete, true);
+  await f.client.organize(id, workspace);
+  await until(() => f.sent(commands.complete).length);
+  assert.deepEqual(state.readTracks, ["mic", "app"]);
+  assert.notEqual(f.sent(commands.complete)[0].result.turns[0].speaker, "me");
+  assert.equal(state.starts.length, 1);
+  assert.equal(state.final, 1);
+});
+
+test("paired mixed system audio and older one-track calls decode only recorded data", async (t) => {
+  const f = recorder(t);
+  f.state.devices.systemAudio = true;
+  await paired(f, false, { appId: system.appId, microphoneId: "mic-12" });
+  assert.equal(f.client.snapshot().systemAudio, true);
+  assert.equal(f.client.snapshot().microphoneOff, undefined);
+  assert.equal(f.state.starts[0].microphoneId, "mic-12");
+  const { meta } = f.saved.get(f.state.pairedId);
+  assert.deepEqual(await decodedTracks(meta), ["app"]);
+  f.send("mic");
+  await setImmediate();
+  assert.deepEqual(await decodedTracks(meta), ["mic", "app"]);
+  await f.client.discard();
+});
 
 test("remote Stop opens only on the recording Mac before input closes and preserves the private permit", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });

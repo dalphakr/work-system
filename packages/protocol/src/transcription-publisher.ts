@@ -118,6 +118,8 @@ function checkpointBinding(row: LocalMeeting) {
     row.language,
     row.recordedAt,
     row.incomplete,
+    // Preserve the original binding for all existing recordings.
+    ...(row.systemAudio ? [true, !!row.microphoneOff] : []),
   ]);
 }
 async function promptDigest(prompt: string) {
@@ -136,6 +138,9 @@ export class DevicePublisher {
   // Never put recognized text, model replies or prompts in recording metadata.
   // The sealed recording can regenerate speech after a process restart.
   private waiting = new Map<string, Checkpoint>();
+  // Carry the recording Mac's track choice across the Stop / Organize gap.
+  // Cold recovery instead reads the tracks actually present in the vault.
+  private systemRecordings = new Map<string, boolean>();
   private enqueue<T>(task: () => Promise<T>) {
     const done = this.processing.then(task);
     this.processing = done.then(
@@ -198,6 +203,7 @@ export class DevicePublisher {
     this.disposed = true;
     this.releaseDecoder();
     this.abort.abort();
+    this.systemRecordings.clear();
     for (const id of this.waiting.keys()) this.forgetCheckpoint(id);
     clearTimeout(this.networkRetry);
     clearTimeout(this.cleanup);
@@ -230,6 +236,15 @@ export class DevicePublisher {
   private async storedJobs() {
     const rows = await savedMeetings(storageScope(this.options));
     const ids = new Set(rows.map(({ id }) => id));
+    for (const id of this.systemRecordings.keys())
+      if (!ids.has(id)) this.systemRecordings.delete(id);
+    for (const row of rows) {
+      const microphoneOff = this.systemRecordings.get(row.id);
+      if (microphoneOff !== undefined) {
+        row.systemAudio = true;
+        if (microphoneOff) row.microphoneOff = true;
+      }
+    }
     for (const [id, saved] of this.waiting)
       if (saved.until <= Date.now() || !ids.has(id)) this.forgetCheckpoint(id);
     return rows;
@@ -391,6 +406,7 @@ export class DevicePublisher {
     }
     if (this.inFlight.has(row.id)) return this.inFlight.get(row.id);
     if (cached?.ownerWatch && !manual) return;
+    if (row.systemAudio) this.systemRecordings.set(row.id, !!row.microphoneOff);
     const task = (
       model
         ? this.open({ ...row, model }, manual, prepared, confirmModel)
@@ -449,6 +465,7 @@ export class DevicePublisher {
   }
   private async remove(row: LocalMeeting) {
     if (this.decoder?.id === row.id) this.releaseDecoder();
+    this.systemRecordings.delete(row.id);
     this.forgetCheckpoint(row.id);
     return forgetMeeting(row.id, row.scope);
   }

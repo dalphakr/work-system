@@ -87,6 +87,53 @@ function ControlledContext(props: ComposerContextProps) {
 
 export const Playground: Story = {};
 
+function ChannelModes({ tablet = false }: { tablet?: boolean }) {
+  const [setup, setSetup] = React.useState(false);
+  const [writer, setWriter] = React.useState<"write" | "write-with-ai">(
+    "write",
+  );
+  return (
+    <ComposerContext
+      context="channel"
+      tablet={tablet}
+      issueDisabled="Issues can only be created in project channels"
+      writingMode={{
+        value: writer,
+        aiModel: claudeOpus,
+        onValueChange: (next) => {
+          setWriter(next);
+          setSetup(false);
+        },
+        transcription: setup
+          ? { active: true, draft: true, busy: false, help: null }
+          : { onSelect: () => setSetup(true) },
+      }}
+    />
+  );
+}
+
+export const ChannelWritingModes: Story = {
+  render: () => <ChannelModes />,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const transcribe = canvas.getByRole("tab", { name: "Transcribe" });
+    const write = canvas.getByRole("tab", { name: "Write" });
+    write.focus();
+    await userEvent.keyboard("{End}");
+    await expect(transcribe).toHaveFocus();
+    await expect(write).toHaveAttribute("aria-selected", "true");
+    await userEvent.keyboard("{Enter}");
+    await expect(transcribe).toHaveAttribute("aria-selected", "true");
+    await expect(write).toHaveAccessibleDescription("Return to your draft");
+    await userEvent.click(write);
+    await expect(write).toHaveAttribute("aria-selected", "true");
+  },
+};
+
+export const TabletWritingModes: Story = {
+  render: () => <ChannelModes tablet />,
+};
+
 // One row per Figma variant row. Values match the Figma instances.
 const contextRows: ReadonlyArray<
   Omit<ComposerContextProps, "size"> & { top: number }

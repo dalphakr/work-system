@@ -26,6 +26,10 @@ import {
   type ComposerRowAnchor,
 } from "@work-system/ui/patterns/composer/composer";
 import type { ComposerAgentRun } from "@work-system/ui/patterns/composer/composer-agent-run";
+import type {
+  ComposerComposeValue,
+  ComposerWritingModeValue,
+} from "@work-system/ui/patterns/composer/composer-context";
 import {
   type ComposerHarnessAction,
   harnessSlashOptions,
@@ -1497,12 +1501,60 @@ export function PostComposer(p: Props) {
       }
     },
   });
+  const issueDisabled = !p.channel.projectId
+    ? p.channel.type === "workspace"
+      ? "Issues can only be created in project channels"
+      : true
+    : false;
+  function chooseType(value: ComposerComposeValue) {
+    if (value === "pr" && !ai && issueContext.issue) {
+      setKind("pr");
+      return;
+    }
+    if (value === "issue" && p.channel.projectId && !ai) {
+      setKind(value);
+      setMessage("");
+    } else if (value === "thread") setKind(value);
+    else setMessage("Use Write in a project channel to create an issue.");
+  }
+  function chooseWriter(value: ComposerWritingModeValue) {
+    if (uploads.inProgress && (editing || (value === "write" && p.onWrite)))
+      return;
+    if (value === "write" && p.onWrite) {
+      p.onWrite();
+      return;
+    }
+    if (editing) finishEdit(true);
+    setQueueAfterRefusal(false);
+    setRace(false);
+    setSteerRun(undefined);
+    changeMode(value === "write-with-ai");
+    setKind("thread");
+    setMessage("");
+  }
+  const canComposeThread =
+    kind === "thread" && !send.isPending && p.channel.canPost;
   const capture = useCaptureComposer(p, {
-    enabled:
-      kind === "thread" &&
-      !sendsAgentPrompt &&
-      !send.isPending &&
-      p.channel.canPost,
+    enabled: canComposeThread && !sendsAgentPrompt,
+    modes:
+      canComposeThread &&
+      !p.resend &&
+      !editing &&
+      !p.agentRun &&
+      !resumeWrite &&
+      !p.onWrite
+        ? {
+            issueDisabled,
+            onEnter: () => {
+              setMention(false);
+              setAttachOpen(false);
+            },
+            onReturn: (mode) => {
+              if (mode === "issue") chooseType(mode);
+              else if (ai !== (mode === "write-with-ai")) chooseWriter(mode);
+            },
+          }
+        : undefined,
     isPrivate,
     draft: !!body.trim() || uploads.inProgress,
     onError: setMessage,
@@ -1510,7 +1562,7 @@ export function PostComposer(p: Props) {
     focus: () =>
       container.current
         ?.querySelector<HTMLElement>('[contenteditable="true"]')
-        ?.focus(),
+        ?.focus({ preventScroll: true }),
   });
   function submit() {
     if (
@@ -1934,7 +1986,7 @@ export function PostComposer(p: Props) {
         }
         placeholder={placeholder}
         rowAnchor={!sendsAgentPrompt ? p.rowAnchor?.display : undefined}
-        state={contextOpen ? "focus" : "default"}
+        state={contextOpen && !capture.panel ? "focus" : "default"}
         contextBar={{
           tablet,
           currentIssue: issueContext.currentIssue,
@@ -1945,28 +1997,9 @@ export function PostComposer(p: Props) {
               : p.parent
                 ? "thread"
                 : "channel",
-          issueDisabled: !p.channel.projectId
-            ? p.channel.type === "workspace"
-              ? "Issues can only be created in project channels"
-              : true
-            : false,
+          issueDisabled,
           compose: kind,
-          onComposeChange: p.resend
-            ? undefined
-            : (value) => {
-                if (value === "pr" && !ai && issueContext.issue) {
-                  setKind("pr");
-                  return;
-                }
-                if (value === "issue" && p.channel.projectId && !ai) {
-                  setKind(value);
-                  setMessage("");
-                } else if (value === "thread") setKind(value);
-                else
-                  setMessage(
-                    "Use Write in a project channel to create an issue.",
-                  );
-              },
+          onComposeChange: p.resend ? undefined : chooseType,
           issueFields: {
             priority,
             onPriorityChange: setPriority,
@@ -1976,33 +2009,17 @@ export function PostComposer(p: Props) {
             onDueDateChange: setDue,
           },
           writingMode:
-            tablet || p.resend
+            (tablet && !capture.transcription) || p.resend
               ? undefined
               : {
+                  transcription: capture.transcription,
                   aiModel: steps,
                   promptModel: resumeWrite ? steps : undefined,
                   onSetUpAgent: hasLocalRuntime()
                     ? () => setRegistration(true)
                     : undefined,
                   value: ai ? "write-with-ai" : "write",
-                  onValueChange: (value) => {
-                    if (
-                      uploads.inProgress &&
-                      (editing || (value === "write" && p.onWrite))
-                    )
-                      return;
-                    if (value === "write" && p.onWrite) {
-                      p.onWrite();
-                      return;
-                    }
-                    if (editing) finishEdit(true);
-                    setQueueAfterRefusal(false);
-                    setRace(false);
-                    setSteerRun(undefined);
-                    changeMode(value === "write-with-ai");
-                    setKind("thread");
-                    setMessage("");
-                  },
+                  onValueChange: chooseWriter,
                 },
         }}
         isPrivate={isPrivate}

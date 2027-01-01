@@ -62,7 +62,6 @@ import {
   XIcon,
 } from "lucide-react";
 import * as React from "react";
-import "./composer.css";
 import {
   type ComposerAgentRun,
   ComposerRequestNotice,
@@ -612,6 +611,10 @@ export function Composer({
   const isThreadDraft =
     contextBar.context === "data-channel" ||
     (contextBar.compose ?? "thread") === "thread";
+  const inlineModes =
+    isThreadDraft &&
+    contextBar.context === "channel" &&
+    !!contextBar.writingMode?.transcription;
   const writesWithAI =
     contextBar.writingMode?.value === "write-with-ai" &&
     (contextBar.context === "pull-request" || isThreadDraft);
@@ -793,11 +796,23 @@ export function Composer({
           </span>
         </p>
       )}
+      {inlineModes && (
+        <ComposerContext
+          size={size === "standard" ? "default" : "small"}
+          {...contextBar}
+          className={cn(
+            "border-t",
+            contextBar.tablet ? "border-input" : upwardShadow,
+            contextBar.className,
+          )}
+        />
+      )}
       <div
         data-slot="composer-panel"
         className={cn(
           // token-check-ignore-next-line: the editor panel is capped at half the viewport; the queue above it scrolls separately.
-          "flex max-h-[50vh] min-h-0 flex-col border-t",
+          "flex max-h-[50vh] min-h-0 flex-col",
+          !(inlineModes && contextBar.tablet) && "border-t",
           upwardShadow,
         )}
       >
@@ -815,7 +830,7 @@ export function Composer({
             </Alert>
           </div>
         )}
-        {state === "focus" && (
+        {state === "focus" && !inlineModes && (
           <div
             data-slot="composer-context-area"
             // Anchor above the whole composer so the queue and attribution stay usable.
