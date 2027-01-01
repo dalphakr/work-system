@@ -37,77 +37,55 @@ Your team’s decisions show up in documents, code and data. That’s why you ca
 
 ## Features
 
-[Threads](#threads-and-channels) · [AI agents](#ai-models-and-agents) · [Transcription](#meeting-transcripts) · [Projects](#projects-and-git) · [Files](#project-files) · [Data](#structured-data) · [Plugins](#custom-apps-and-plugins) · [Search](#search-and-tabs)
+[Threads](#threads-and-channels) · [Projects](#projects-and-git) · [AI agents](#ai-models-and-agents) · [Transcription](#meeting-transcripts) · [Files](#project-files) · [Plugins](#custom-apps-and-plugins) · [Data](#structured-data) · [Search](#search-and-tabs)
 
 ### Threads and channels
 
-**Channel posts, document comments, issues and pull requests are all threads.** Replies can nest as deeply as the discussion goes. Open any reply to see the path from the original post to that point, followed by the answers to that reply.
+**Channel posts, file comments, issues and pull requests (PRs) are all [threads](https://work-system.dalpha.so/docs/concepts/threads/).** You can pick up a discussion where it started and bring in an agent with the conversation so far.
 
-Each [project file](https://work-system.dalpha.so/docs/files/comments/) has its own channel for comments. Teammates can discuss different passages at the same time, each in its own thread. Databases, schemas and tables have comment channels too.
+#### Unlimited nested replies
 
-![Three questions in the comments channel for Workshop plan.md. The thread on the right follows the first question through four levels of replies.](docs/assets/readme/file-threads-en.png)
+**Every reply can have a discussion of its own.** When several people suggest different approaches, open each proposal to discuss it separately. Even when one proposal raises several more questions, you can still tell which question each reply addresses.
 
-*The file has three open discussions on the left. On the right, the first question leads to a decision about the last seat in a workshop.*
+Open any reply and you’ll see the path from the original question to that reply. A teammate joining later can see how the decision took shape without reading through the other proposals.
 
-### AI Models and Agents
+![Two people answer the same question. The discussion under the first proposal compares the capacity of two rooms.](docs/assets/readme/file-threads-en.png)
 
-#### Local agents in team threads
+#### Private threads
 
-Choose **Write with AI** on a reply to start [Codex or Claude Code](https://work-system.dalpha.so/docs/agents/local/) on your Mac. The agent gets the channel summary, recent updates and the conversation around that reply. It can read and edit files in your project folder.
+You can start a [private thread](https://work-system.dalpha.so/docs/threads/private/) right under a public post. Leave yourself a note or work with a local agent in private. When you return to the post, you can open your notes alongside the team’s discussion.
 
-Open the [work log](https://work-system.dalpha.so/docs/agents/context/) to see the context, commands and files behind the answer. Here, the agent picks up the proposed amount from the discussion and checks it against the original brief.
+Until you make them public, your private replies stay out of other people’s reply lists, reply counts and search results.
 
-![A teammate proposes a budget change on the left. On the right, the agent reads the brief and compares the two budgets in a private reply.](docs/assets/readme/private-agent-en.png)
+![A team discussion on the left and a private checklist on the right. Only the author can see the checklist and the note below it.](docs/assets/readme/personal-replies-en.png)
 
-#### Side chats
+#### Comment channels for files and data
 
-[Open a side chat](https://work-system.dalpha.so/docs/agents/run/) from an earlier question while the first task continues. The chats share a working folder, so a file edited in one is visible in the other.
+**Every project file has its own [comment channel](https://work-system.dalpha.so/docs/files/comments/).** Read all the comments on a document in one place. Select a quote to jump to the passage, or select the highlighted text in the document to open its discussion. Comments are stored separately, so they leave the file untouched.
 
-![Two private conversations compare the cost of offering eight free passes and six free passes.](docs/assets/readme/agent-alternatives-en.png)
+![Three highlighted passages in a document on the left and the corresponding quotes and discussions in its comment channel on the right.](docs/assets/readme/document-comments-en.png)
 
-*“What if we invite only six?” is enough. The side chat already has the ticket price, printing cost and target from the original discussion.*
+Databases, schemas and tables have comment channels too. You can open the [discussion for a single row](https://work-system.dalpha.so/docs/data/tables/). If the team agrees on a change, you can turn a public discussion into an issue in a project channel.
 
-#### Sharing results
+#### Channel summaries for teammates and agents
 
-Local agent conversations start out private. [Publish one post or include all replies](https://work-system.dalpha.so/docs/threads/private/). The work log is a separate choice, so you can share a calculation with your team while keeping commands, output and filenames private.
+The AI model your team connects to the workspace summarizes channel discussions. Channel members can [read and edit the summary](https://work-system.dalpha.so/docs/agents/context/) to distinguish what the team has decided from what’s still open.
 
-<p align="center">
-  <img src="docs/assets/readme/agent-sharing-en.png" width="556" alt="The sharing dialog includes the conversation and all four replies, with Include work logs turned off.">
-</p>
-
-#### Cloud agents
-
-Once someone connects [@Dot](https://work-system.dalpha.so/docs/agents/cloud/), anyone in a public channel can mention it in a thread. Teammates can ask follow-up questions without setting up an agent of their own.
-
-![Two teammates share booking counts on the left. On the right, Dot finds two classes with enough seats and a teammate chooses a time.](docs/assets/readme/team-agent-en.png)
-
-*Two people post booking counts. Dot works out which classes can take the group, and a teammate picks a time in the same thread.*
-
-### Meeting transcripts
-
-**Reply to the exact sentence someone said in a meeting.** Record a conversation in the room, capture an online meeting on your Mac or bring in an existing recording. When recording stops, a thread appears in the channel. Choose a model to organize the conversation. Each topic gets a reply of its own. Open it to see what each speaker said.
-
-![The meeting has three topics. On the right, a teammate replies to a request for eight seats with an update that the teacher is coming too.](docs/assets/readme/meeting-thread-en.png)
-
-*The meeting on the left covered three topics. On the right, a teammate replies to the request for eight seats. The teacher can come too, so they’ll need nine.*
-
-If the conversation returns to an earlier topic, those remarks appear together. **Original transcript** keeps the conversation in recording order. Search for a phrase and choose **Go to post** to open the remark and read the follow-up.
-
-<p align="center">
-  <img src="docs/assets/readme/transcript-search-en.png" width="734" alt="Searching for 12:30 finds the reservation request at 00:31 with the speaker’s name and a link to the post.">
-</p>
-
-Speech recognition runs on the recording device. The audio stays there. The model you choose receives the text to organize it by topic. [How transcription works](docs/transcription-engine.md)
+When you ask an agent to work in a channel, Work System passes along the summary, recent updates and the current thread. The agent can use decisions from other threads without you having to explain them again.
 
 ### Projects and Git
 
-[Turn a post or reply into an issue](https://work-system.dalpha.so/docs/projects/issues/) to give it a number, an assignee and a status. Split the work into smaller issues by posting them as replies.
+**Each project has one GitHub repository for the whole team.** Teammates discuss changes in project channels and edit files on their own Macs. Each person can [link an existing working folder](https://work-system.dalpha.so/docs/projects/setup/) or clone the repository in Work System.
 
-A project connects a [GitHub repository to a working folder](https://work-system.dalpha.so/docs/projects/setup/). You and your agent work on the current issue’s branch. When switching issues, take uncommitted edits with you or leave them on the branch until you return.
+[Turn a post or reply in a project channel into an issue](https://work-system.dalpha.so/docs/projects/issues/) and the issue number appears on the original post. Assign it to a teammate, set a due date and track its status. You can split the work into smaller issues by posting them as replies.
 
-#### Pull requests in the discussion
+When you select an issue to work on, Work System switches your local folder to that issue’s Git branch. Everyone working on the issue pushes their changes to the same branch. When switching issues, you can bring uncommitted edits along or leave them on the previous branch.
 
-**[Open a pull request (PR)](https://work-system.dalpha.so/docs/projects/changes/) as a reply to the issue.** Keep the team’s decision on one side and compare it with the edited lines and database rows on the other. Feedback on a line or cell becomes part of the review thread.
+#### Pull requests as replies to issues
+
+[Choose the files for your pull request](https://work-system.dalpha.so/docs/projects/changes/) in the issue’s reply box. When you send the PR, Work System commits the changes, pushes them to GitHub and opens the PR there. **The PR appears as a reply to the original issue.**
+
+You can include database rows you changed on the same issue. Reviewers can read the original discussion alongside the changes and comment on a line in a file or a cell in a table.
 
 ![The issue and its PR reply on the left. The Diff tab on the right shows two edits in brief.md and three database rows.](docs/assets/readme/issue-and-diff-en.png)
 
@@ -117,55 +95,95 @@ The [workspace model](https://work-system.dalpha.so/docs/agents/models/) groups 
 
 ![The expanded file shows a $1,000 transfer. The next section explains the related $200 daily change in the database.](docs/assets/readme/pr-summary-lines-en.png)
 
+### AI Models and Agents
+
+#### Local agents
+
+Connect Work System to [Codex or Claude Code](https://work-system.dalpha.so/docs/agents/local/) on your Mac. **The agent works in your project folder on the current issue’s Git branch.** You can open the files it edited in your usual editor and pick up where it left off.
+
+Choose **Write with AI** on a post or reply in a project channel to start a private AI thread. Work System gives the agent the discussion so far. You don’t have to explain the team’s decisions all over again.
+
+Open the [work log](https://work-system.dalpha.so/docs/agents/context/) to see which messages the agent received and which files it read or edited.
+
+![A teammate proposes a budget change on the left. On the right, the agent reads the brief and compares the two budgets in a private reply.](docs/assets/readme/private-agent-en.png)
+
+#### Side chats
+
+[Open a side chat](https://work-system.dalpha.so/docs/agents/run/) to **start another task while the agent keeps working on the first one**. The new private thread picks up the conversation so far. If you edit and resend an earlier question, it starts just before that question.
+
+The two tasks run independently in the same project folder. A file edited in one thread is visible in the other.
+
+![After checking the existing waitlist code, the user asks the agent to implement seat offers. While tests run on the left, a side chat drafts an email based on the same policy.](docs/assets/readme/agent-alternatives-en.png)
+
+#### Sharing an AI thread
+
+**You can submit the file changes in a PR and keep your conversation with the agent private.** To share the conversation too, use [**Make public**](https://work-system.dalpha.so/docs/threads/private/) to choose what teammates can see in the original channel.
+
+- **Share just your question.** The agent’s answer stays private. You can make individual replies public later.
+- **Share the whole thread.** Teammates can read every reply, including side chats.
+
+Even if you share the whole thread, you can turn off **Include work logs** to keep the agent’s commands, their output and filenames private.
+
+<p align="center">
+  <img src="docs/assets/readme/agent-sharing-en.png" width="556" alt="The sharing dialog includes the conversation and all four replies, with Include work logs turned off.">
+</p>
+
+#### Cloud agents
+
+Mention [@Dot](https://work-system.dalpha.so/docs/agents/cloud/) in a public thread to get an answer based on the conversation so far. Once your team connects Dot, anyone in the channel can ask follow-up questions without setting up an agent of their own.
+
+![Two teammates share booking counts on the left. On the right, Dot finds two classes with enough seats and a teammate chooses a time.](docs/assets/readme/team-agent-en.png)
+
+### Meeting transcripts
+
+**Reply to the exact sentence someone said in a meeting.** Record a conversation in the room, capture an online meeting on your Mac or bring in an existing recording. When recording stops, a thread appears in the channel. The person who recorded the meeting chooses a model to organize the conversation by topic. Each topic gets a reply of its own. Open it to see what each speaker said.
+
+![The meeting has three topics. On the right, a teammate replies to a request for eight seats with an update that the teacher is coming too.](docs/assets/readme/meeting-thread-en.png)
+
+*The left pane lists topics from the meeting. On the right, a teammate replies to a specific remark after the meeting ends.*
+
+If the conversation returns to an earlier topic, those remarks appear together. **Original transcript** keeps the conversation in recording order. Search for a phrase and choose **Go to post** to open the remark and read the follow-up.
+
+<p align="center">
+  <img src="docs/assets/readme/transcript-search-en.png" width="734" alt="Searching for 12:30 finds the reservation request at 00:31 with the speaker’s name and a link to the post.">
+</p>
+
+Speech recognition runs on the recording device. The audio stays there. The model you choose receives the text to organize it by topic. [How transcription works](docs/transcription-engine.md)
+
 ### Project Files
 
-**Open and save the [files you already work on](https://work-system.dalpha.so/docs/files/browse/).** Your usual editor and Work System read the same working folder. You can review local edits from either editor or your agent with `git diff`.
+**Open and edit files directly in the repository you cloned from GitHub to your Mac.** [Project Files](https://work-system.dalpha.so/docs/files/browse/) shows the contents of your linked folder. When you save, Work System writes to the file in that folder, so you can pick up the same work in your usual editor.
 
-#### Markdown block editor
+You can link to a file in a thread. Any changes you haven’t pushed to GitHub stay on your Mac. You can compare your edits and the agent’s changes against the last commit, then choose which files to include in a PR for your team to review.
 
-Edit [Markdown files](https://work-system.dalpha.so/docs/files/markdown/) in a **Notion-style block editor**. Type `/` to insert a heading, checklist or table. Drag the six-dot handle to move a block. Save the document as plain `.md` and keep working in any text editor.
-
-![The block handle and slash menu below a formatted workshop schedule and checklist in Workshop plan.md.](docs/assets/readme/markdown-blocks-en.png)
-
-#### Code and text
-
-[Text Editor](plugins/text-editor) highlights syntax by file type and includes find and replace, optional line numbers and a minimap. Discuss a line of code beside the implementation. Comments stay out of the source file.
-
-![The booking function and the discussion about which button to show when a class fills up.](docs/assets/readme/code-review-en.png)
-
-#### PDF and media
-
-[PDF](https://work-system.dalpha.so/docs/files/media/) supports text search, thumbnails, zoom, rotation and continuous, single-page and two-page views. Open an image in [Media](https://work-system.dalpha.so/docs/files/media/) for a closer look, or play audio and video alongside your documents.
-
-![An event program in PDF and the matching guest pass in Media, open side by side.](docs/assets/readme/studio-viewing.png)
-
-### Structured Data
-
-Use the built-in PostgreSQL database or [connect your own](https://work-system.dalpha.so/docs/data/databases/). Start a conversation on a single row. [Entities](https://work-system.dalpha.so/docs/data/entities/) bring records from several tables together, so you can see a customer’s orders and the discussions about them in one place.
-
-#### Database pull requests
-
-**Work on data by issue, just as you do with files.** [Edit cells or run SQL](https://work-system.dalpha.so/docs/data/tables/) on an issue branch. Query the proposed values while the original data stays intact.
-
-![The active issue in the sidebar and its proposed changes. Green marks new rows and amber marks a changed status.](docs/assets/readme/branch-table-en.png)
-
-You can [submit a data-only PR](https://work-system.dalpha.so/docs/data/changes/) without a GitHub repository. Reviewers can compare individual values, comment on a cell and check schema changes before approving the proposal.
-
-![A reviewer’s comment below a change from active to paused, followed by two new rows.](docs/assets/readme/row-comments-en.png)
-
-#### SQL charts in Markdown
-
-[Embed a query](https://work-system.dalpha.so/docs/data/queries/) in a document, thread or PR to display a table or chart. **The same SQL reads the original data in a regular thread and includes the proposed changes in a PR description.** Reviewers can see the impact before they approve the change.
-
-![The daily budgets in the original table on the left and the proposed budgets in the PR on the right.](docs/assets/readme/compare-budgets-en.png)
-
-*Compare the original on the left with the proposal on the right. Meta gains $200 a day and YouTube loses $200. The daily total stays at $2,316.*
-
-Each reader runs the query with their own permissions. Save a calculation as a [metric](https://work-system.dalpha.so/docs/data/metrics/) to use the same definition across reports.
+![The sidebar shows the current issue and modified file. A Markdown document is open in the block editor beside a comparison with the last commit.](docs/assets/readme/working-copy-en.png)
 
 ### Custom Apps and plugins
 
-[Find an editor by file extension](https://work-system.dalpha.so/docs/plugins/manage/). Track changes in a Word document, adjust an Excel formula or edit shapes in a slide deck or vector drawing, all in project tabs. Select a screenshot to see the full editor.
+**The editors and viewers in Project Files are plugins.** The [Markdown editor](https://work-system.dalpha.so/docs/files/markdown/) above comes with Work System. You can edit a document in Notion-style blocks and save it as a plain `.md` file.
+
+Work System also includes [Text Editor](plugins/text-editor) for code and text, a [PDF viewer](https://work-system.dalpha.so/docs/files/media/) and [Media](https://work-system.dalpha.so/docs/files/media/) for images, audio and video.
+
+<details>
+<summary>See the built-in editors and viewers</summary>
+
+**Markdown** · Block menu, checklist and table
+
+![The block handle and slash menu below a formatted workshop schedule and checklist in Workshop plan.md.](docs/assets/readme/markdown-blocks-en.png)
+
+**Text Editor** · A line of code and its discussion
+
+![The booking function and the discussion about which button to show when a class fills up.](docs/assets/readme/code-review-en.png)
+
+**PDF and Media** · A document and an image side by side
+
+![An event program in PDF and the matching guest pass in Media, open side by side.](docs/assets/readme/studio-viewing.png)
+
+</details>
+
+#### Add editors to your workspace
+
+[Find a plugin by file extension](https://work-system.dalpha.so/docs/plugins/manage/) and install it once for the workspace. Everyone on the team can access it in **Custom Apps**. You can edit Word documents, Excel workbooks, PowerPoint slides and vector graphics in the same project tabs.
 
 | [Docs](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/wordcraft) · Word documents | [Sheet](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/gridcraft) · Excel workbooks |
 | --- | --- |
@@ -175,13 +193,37 @@ Each reader runs the query with their own permissions. Save a calculation as a [
 
 [Browse all plugins →](https://github.com/dalphakr/work-system-plugin) · [Install or update a plugin →](https://work-system.dalpha.so/docs/plugins/manage/)
 
-#### Build a custom editor with an agent
+#### Custom file formats and editors
 
-[Build a plugin](https://work-system.dalpha.so/docs/plugins/build/) that treats a folder as a [single file](https://work-system.dalpha.so/docs/plugins/custom-files/). In the Campaigns example, teammates adjust budgets visually while an agent edits `campaign.json` and `brief.md` inside the folder. Git tracks both files separately.
+[Build an editor with an agent](https://work-system.dalpha.so/docs/plugins/build/) for a format your team uses. A plugin can open a [folder as a single file](https://work-system.dalpha.so/docs/plugins/custom-files/). Teammates can edit its contents in one view while agents work directly on the files inside. Git tracks each file separately.
 
 ![The Campaigns example displays the contents of a campaign folder as an editable budget with spending and revenue by channel.](docs/assets/readme/spring-sale-campaign-en.webp)
 
 [Explore Campaigns](https://work-system.dalpha.so/#/s/campaign) · [Contribute a plugin](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
+
+### Structured Data
+
+Use the built-in PostgreSQL database or [connect your own](https://work-system.dalpha.so/docs/data/databases/). Start a conversation on a single row. [Entities](https://work-system.dalpha.so/docs/data/entities/) bring related rows from multiple tables and the discussions about them into one view.
+
+#### Database pull requests
+
+**Work on data by issue, just as you do with files.** [Edit cells or run SQL](https://work-system.dalpha.so/docs/data/tables/) on an issue branch. Query the proposed values while the original data stays intact.
+
+![The active issue in the sidebar and its proposed changes. Green marks new rows and amber marks a changed status.](docs/assets/readme/branch-table-en.png)
+
+You can [submit a data-only PR](https://work-system.dalpha.so/docs/data/changes/) without a GitHub repository. Reviewers can compare rows and individual values, comment on a cell and check schema changes before approving the proposal.
+
+![A reviewer’s comment below a change from active to paused, followed by two new rows.](docs/assets/readme/row-comments-en.png)
+
+#### SQL charts in documents and threads
+
+[Embed a query](https://work-system.dalpha.so/docs/data/queries/) in a document, thread or PR to display a table or chart. **The same SQL reads the original data in a regular thread and includes the proposed changes in a PR description.** Reviewers can see the impact before they approve the change.
+
+![The daily budgets in the original table on the left and the proposed budgets in the PR on the right.](docs/assets/readme/compare-budgets-en.png)
+
+*The same query shows the current values on the left and the proposed values on the right.*
+
+Each reader runs the query with their own permissions. Save a calculation as a [metric](https://work-system.dalpha.so/docs/data/metrics/) to use the same definition across reports.
 
 ### Search and tabs
 
