@@ -16,8 +16,6 @@ import {
 import {
   ChevronDown,
   Lock,
-  Maximize2,
-  Minimize2,
   Pause,
   PenLine,
   Play,
@@ -28,6 +26,7 @@ import {
 } from "lucide-react";
 import { Fragment, useId, useLayoutEffect, useRef, useState } from "react";
 import { offset, tailStart, unidentified, type Voice } from "./format";
+import { SpeechViewport, TranscriptToggle } from "./speech-viewport";
 import "./live.css";
 
 type Turn = {
@@ -207,7 +206,7 @@ function CaptionWords({
   );
 }
 
-function Exchange({
+function ExchangeMeasure({
   previous,
   current,
   paused,
@@ -314,94 +313,75 @@ function Expanded({
   paused: boolean;
   avatar: (id: string) => string | undefined;
 }) {
-  const list = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  useLayoutEffect(() => {
-    const scroller = list.current;
-    if (scroller && follow.current) scroller.scrollTop = scroller.scrollHeight;
-  }, [state.turns, paused, state.incomplete]);
   return (
-    <>
-      <div className="flex items-center gap-3 border-b px-6 py-3">
-        <span className="shrink-0 font-medium">Live transcript</span>
-      </div>
-      <div
-        className="min-h-0 flex-1 overflow-y-auto"
-        ref={list}
-        onScroll={(event) => {
-          const el = event.currentTarget;
-          follow.current =
-            el.scrollHeight - el.scrollTop - el.clientHeight < 24;
-        }}
-      >
-        <div className="flex max-w-250 flex-col gap-4 px-6 pt-4 pb-5">
-          {state.turns.map((turn, i) => (
-            <Fragment key={turn.id}>
-              <div className="flex min-w-0 gap-2">
-                {turn.speaker.memberId ? (
-                  <ThreadAvatar
-                    size="floating"
-                    person={{
-                      name: turn.speaker.name,
-                      avatarSrc: avatar(turn.speaker.memberId),
-                    }}
-                  />
-                ) : (
-                  <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs text-muted-foreground">
-                    {unidentified(turn.speaker) ||
-                    turn.speaker.id === "unknown" ? (
-                      <UserRound className="size-3" />
-                    ) : (
-                      turn.speaker.name.slice(0, 1)
-                    )}
-                  </span>
-                )}
-                <div className="min-w-0 wrap-anywhere">
-                  <div className="flex min-h-6 flex-wrap items-center gap-2">
-                    <span className="font-medium">{turn.speaker.name}</span>
-                    <span className="text-muted-foreground">
-                      {offset(turn.startMs)}
-                    </span>
-                  </div>
-                  <CaptionWords
-                    turn={turn}
-                    latest={i === state.turns.length - 1}
-                    paused={paused}
-                  />
-                </div>
-              </div>
-              {turn.uncertain && (
-                <div className="flex min-h-6 items-center gap-2 text-muted-foreground">
-                  <span className="inline-flex w-6 shrink-0 justify-center">
-                    <UsersRound aria-hidden className="size-4" />
-                  </span>
-                  <span>
-                    Unclear speech ·{" "}
-                    <span className="tabular-nums">{offset(turn.startMs)}</span>{" "}
-                    · Some words may be missing
-                  </span>
-                </div>
+    <SpeechViewport>
+      <div className="flex max-w-250 flex-col gap-4 px-6 pt-4 pb-5">
+        {state.turns.map((turn, i) => (
+          <Fragment key={turn.id}>
+            <div className="flex min-w-0 gap-2">
+              {turn.speaker.memberId ? (
+                <ThreadAvatar
+                  size="floating"
+                  person={{
+                    name: turn.speaker.name,
+                    avatarSrc: avatar(turn.speaker.memberId),
+                  }}
+                />
+              ) : (
+                <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs text-muted-foreground">
+                  {unidentified(turn.speaker) ||
+                  turn.speaker.id === "unknown" ? (
+                    <UserRound className="size-3" />
+                  ) : (
+                    turn.speaker.name.slice(0, 1)
+                  )}
+                </span>
               )}
-            </Fragment>
-          ))}
-          {!state.turns.length && !paused && (
-            <p className="text-muted-foreground">Listening…</p>
-          )}
-          {state.incomplete && (
-            <p className="text-muted-foreground">
-              Part of the conversation may be missing.
-            </p>
-          )}
-          {paused && (
-            <div className="flex items-center gap-3 text-xs font-medium text-muted-foreground">
-              <span aria-hidden className="h-px flex-1 bg-border" />
-              Paused at {offset(state.elapsedMs)}
-              <span aria-hidden className="h-px flex-1 bg-border" />
+              <div className="min-w-0 wrap-anywhere">
+                <div className="flex min-h-6 flex-wrap items-center gap-2">
+                  <span className="font-medium">{turn.speaker.name}</span>
+                  <span className="text-muted-foreground">
+                    {offset(turn.startMs)}
+                  </span>
+                </div>
+                <CaptionWords
+                  turn={turn}
+                  latest={i === state.turns.length - 1}
+                  paused={paused}
+                />
+              </div>
             </div>
-          )}
-        </div>
+            {turn.uncertain && (
+              <div className="flex min-h-6 items-center gap-2 text-muted-foreground">
+                <span className="inline-flex w-6 shrink-0 justify-center">
+                  <UsersRound aria-hidden className="size-4" />
+                </span>
+                <span>
+                  Unclear speech ·{" "}
+                  <span className="tabular-nums">{offset(turn.startMs)}</span> ·
+                  Some words may be missing
+                </span>
+              </div>
+            )}
+          </Fragment>
+        ))}
+        {!state.turns.length && !paused && (
+          <p className="text-muted-foreground">Listening…</p>
+        )}
+        {state.incomplete && (
+          <p className="text-muted-foreground">
+            Part of the conversation may be missing.
+          </p>
+        )}
+        {paused && (
+          <div className="flex items-center gap-3 text-xs font-medium text-muted-foreground">
+            <span aria-hidden className="h-px flex-1 bg-border" />
+            Paused at {offset(state.elapsedMs)}
+            <span aria-hidden className="h-px flex-1 bg-border" />
+          </div>
+        )}
       </div>
-    </>
+    </SpeechViewport>
   );
 }
 
@@ -428,33 +408,78 @@ export function LiveCapture(props: {
   const { state, expanded, paused, size, tablet, busy } = props;
   const small = size === "floating";
   const icon = tablet ? "icon-lg" : "icon-sm";
+  const toggle = useRef<HTMLButtonElement>(null);
+  const wasExpanded = useRef(expanded);
+  useLayoutEffect(() => {
+    if (wasExpanded.current !== expanded)
+      toggle.current?.focus({ preventScroll: true });
+    wasExpanded.current = expanded;
+  }, [expanded]);
+  const fold = (
+    <TranscriptToggle
+      ref={toggle}
+      expanded={expanded}
+      onToggle={props.onToggle}
+    />
+  );
   return (
     <div
       data-transcription={expanded ? "expanded" : "live"}
+      data-tablet={tablet || undefined}
       className={cn(
         "@container relative flex min-h-0 flex-col bg-background text-sm",
         expanded ? "flex-1" : "border-t shadow-sm shadow-primary/5",
       )}
     >
       {expanded ? (
-        <Expanded {...props} />
+        <>
+          <div className="ws-live-head flex items-center gap-3 border-b px-6 py-3">
+            <span className="truncate font-medium">Live transcript</span>
+            {fold}
+          </div>
+          <Expanded {...props} />
+        </>
       ) : (
-        <button
-          type="button"
-          aria-label="Show full conversation"
-          title="Expand transcript"
-          onClick={props.onToggle}
-          className={cn(
-            "block w-full pt-4 pb-3 text-left",
-            threadPaddingX[size],
-          )}
-        >
-          <Exchange
-            current={state.turns.at(-1)}
-            previous={state.turns.at(-2)}
-            paused={paused}
-          />
-        </button>
+        <div className={cn("ws-live-preview", threadPaddingX[size])}>
+          {fold}
+          <SpeechViewport
+            preview={{
+              expand: props.onToggle,
+              measure: state.turns.length <= 2 && (
+                <ExchangeMeasure
+                  current={state.turns.at(-1)}
+                  previous={state.turns.at(-2)}
+                  paused={paused}
+                />
+              ),
+            }}
+          >
+            <div className="ws-live-exchange ws-live-history">
+              {!state.turns.length && (
+                <span className="col-span-full text-muted-foreground">
+                  {paused ? "Nothing transcribed yet" : "Listening…"}
+                </span>
+              )}
+              {state.turns.map((turn, index) => (
+                <div key={turn.id} className="ws-live-turn">
+                  <span
+                    title={turn.speaker.name}
+                    className="truncate font-medium"
+                  >
+                    {turn.speaker.name}
+                  </span>
+                  <span data-words="">
+                    <CaptionWords
+                      turn={turn}
+                      latest={index === state.turns.length - 1}
+                      paused={paused}
+                    />
+                  </span>
+                </div>
+              ))}
+            </div>
+          </SpeechViewport>
+        </div>
       )}
       {props.error && (
         <p
@@ -539,17 +564,6 @@ export function LiveCapture(props: {
               ) : (
                 <Pause />
               )}
-            </Button>
-            <Button
-              variant="ghost"
-              size={icon}
-              aria-label={
-                expanded ? "Collapse transcript" : "Expand transcript"
-              }
-              title={expanded ? "Collapse transcript" : "Expand transcript"}
-              onClick={props.onToggle}
-            >
-              {expanded ? <Minimize2 /> : <Maximize2 />}
             </Button>
           </span>
           {!expanded && !small && (

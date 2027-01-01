@@ -5,7 +5,6 @@ import UserNotifications
 final class AppDelegate: UIResponder, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        Task { try? await RoomVault.shared.sweep() }
         UNUserNotificationCenter.current().delegate = TabletNotices.shared
         BackgroundNotices.shared.register()
         NotificationCenter.default.addObserver(self, selector: #selector(timeZoneChanged(_:)),

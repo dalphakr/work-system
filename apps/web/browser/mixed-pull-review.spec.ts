@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { reviewDetails } from "@work-system/protocol/projects";
 import { z } from "zod";
 import { openSession } from "./device-data-session";
 import { withMixedFixture } from "./mixed-pull.fixture.mjs";
@@ -158,7 +159,38 @@ test("select one working file and one device target on the same Issue", async ({
         expect((await author.list()).changes.map((c) => c.tableName)).toEqual([
           "people",
         ]);
+        // Supply one generated file group while keeping the reader's real database snapshot.
+        await B.route(
+          `**/api/commands/${reviewDetails.summary.name}`,
+          (route) =>
+            route.fulfill({
+              json: {
+                headSha,
+                state: "ready",
+                sections: [
+                  {
+                    title: "Release notes",
+                    description: "Describe the new input.",
+                    changes: [{ path: selectedPath, startLine: 1, endLine: 1 }],
+                  },
+                ],
+              },
+            }),
+        );
         await B.goto(origin + "/#/pull-request/" + pullId);
+        await B.getByRole("tab", { name: /^Summary/ }).click();
+        const groups = B.locator('[data-slot="summary-group"]');
+        await expect(groups).toHaveCount(2);
+        await expect(groups.first()).toContainText("01 / 02");
+        await expect(groups.last()).toContainText("02 / 02");
+        await expect(groups.last()).toContainText("web_input");
+        const edges = await groups.evaluateAll((items) =>
+          items.map((item) => {
+            const { left, right } = item.getBoundingClientRect();
+            return [left, right];
+          }),
+        );
+        expect(edges[1]).toEqual(edges[0]);
         await B.locator('[data-slot="data-changes"]')
           .getByRole("button", { name: "web_input", exact: true })
           .click();

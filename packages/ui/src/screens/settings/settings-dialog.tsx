@@ -10,6 +10,7 @@ import {
 } from "@work-system/ui/shell/sidebar-menu";
 import {
   ArchiveIcon,
+  AudioLinesIcon,
   BellIcon,
   BuildingIcon,
   ChevronLeftIcon,
@@ -41,6 +42,7 @@ export type SettingsSection =
   | "navigation"
   | "appearance"
   | "notifications"
+  | "recordings"
   | "workspace-general"
   | "workspace-server"
   | "workspace-github"
@@ -67,6 +69,7 @@ const preferenceSections: SectionEntry[] = [
   },
   { value: "appearance", label: "Appearance", icon: <PaletteIcon /> },
   { value: "notifications", label: "Notifications", icon: <BellIcon /> },
+  { value: "recordings", label: "Recordings", icon: <AudioLinesIcon /> },
 ];
 const generalSection: SectionEntry = {
   value: "workspace-general",
@@ -322,7 +325,7 @@ function SettingsPanels({
               },
             }}
           >
-            {children}
+            {section === "recordings" && view === "list" ? null : children}
           </SettingsSubpage.Provider>
         </div>
       </section>

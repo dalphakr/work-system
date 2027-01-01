@@ -1,11 +1,12 @@
 import { agentMentionReplies } from "@work-system/db/schema/agent-mention-replies";
 import { threads } from "@work-system/db/schema/conversations";
+import { dataPullReviews } from "@work-system/db/schema/data-pulls";
 import {
   inlineComments,
   privateReviewDrafts,
   projectReviews,
 } from "@work-system/db/schema/projects";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { CommandContext } from "../../registry.ts";
 import { emitThread } from "../conversations/access.ts";
@@ -25,6 +26,7 @@ import {
 import { recoverInlineLinks } from "./inline-legacy.ts";
 import { githubPages } from "./inline-review.ts";
 import { actorFields, githubUser } from "./pull-activity.ts";
+import { localReviewText } from "./review-data-footer.ts";
 
 const reviewSchema = z.object({
   id: z.number().int().positive(),
@@ -135,9 +137,23 @@ export async function syncGithubReviews(
   const bindings = await discussionBindings(ctx, pullId, "review");
   const anchors = await discussionBindings(ctx, pullId, "review_comment");
   const locals = await ctx.db
-    .select({ review: projectReviews, thread: threads })
+    .select({
+      review: projectReviews,
+      thread: threads,
+      noteCount: sql<
+        number | null
+      >`jsonb_array_length(${dataPullReviews.dataComments})`,
+    })
     .from(projectReviews)
     .innerJoin(threads, eq(threads.id, projectReviews.threadId))
+    .leftJoin(
+      dataPullReviews,
+      and(
+        eq(dataPullReviews.threadId, projectReviews.threadId),
+        eq(dataPullReviews.pullId, projectReviews.pullId),
+        eq(dataPullReviews.headSha, projectReviews.headSha),
+      ),
+    )
     .where(eq(projectReviews.pullId, pullId));
   const localReviews = new Map(locals.map((row) => [row.review.githubId, row]));
   const reviewParents = new Map<string, string>();
@@ -170,6 +186,15 @@ export async function syncGithubReviews(
         "",
       );
     }
+    const authored = localReviewText(
+      body,
+      pullId,
+      local?.thread.id,
+      receipt,
+      local?.noteCount,
+    );
+    const generatedSummary = !authored && !!body;
+    body = authored;
     if (!body)
       body =
         review.state === "APPROVED"
@@ -184,6 +209,7 @@ export async function syncGithubReviews(
       bindings,
       native: local?.thread,
       recoveredId,
+      generatedSummary,
       row: {
         ...review,
         body,

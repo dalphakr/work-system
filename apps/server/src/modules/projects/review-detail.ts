@@ -1,5 +1,6 @@
 import { threads } from "@work-system/db/schema/conversations";
 import {
+  githubDiscussionPosts,
   inlineComments,
   projectReviews,
 } from "@work-system/db/schema/projects";
@@ -9,6 +10,7 @@ import { and, asc, count, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { Registry } from "../../registry.ts";
 import { visiblePost } from "../conversations/access.ts";
 import { cloudAgentAuthors } from "../conversations/cloud-agent-access.ts";
+import { isGeneratedReviewSummary } from "./github-discussion-posts.ts";
 import { recoverInlineLinks } from "./inline-legacy.ts";
 import { inlinePositions } from "./inline-positions.ts";
 import { readPullActivities } from "./pull-activity.ts";
@@ -19,7 +21,7 @@ import { readDataReviewComments } from "./review-data-comments.ts";
 export function registerReviewDetails(registry: Registry) {
   registry.register(
     c.timeline,
-    async ({ pullId, includeDataComments }, ctx) => {
+    async ({ pullId, includeDataComments, includeDataContext }, ctx) => {
       const { pull, project } = await pullAccess(ctx, pullId);
       const read = await readPullActivities(ctx, project, pull);
       const actingAgents = await cloudAgentAuthors(
@@ -45,10 +47,22 @@ export function registerReviewDetails(registry: Registry) {
           verdict: projectReviews.verdict,
           headSha: projectReviews.headSha,
           body: threads.body,
+          remoteDigest: githubDiscussionPosts.remoteDigest,
           createdAt: threads.createdAt,
         })
         .from(projectReviews)
         .innerJoin(threads, eq(threads.id, projectReviews.threadId))
+        .leftJoin(
+          githubDiscussionPosts,
+          and(
+            eq(githubDiscussionPosts.threadId, projectReviews.threadId),
+            eq(githubDiscussionPosts.pullId, pullId),
+            eq(githubDiscussionPosts.parentThreadId, pullId),
+            eq(githubDiscussionPosts.githubId, projectReviews.githubId),
+            eq(githubDiscussionPosts.kind, "review"),
+            eq(githubDiscussionPosts.deleted, false),
+          ),
+        )
         .where(
           and(
             eq(projectReviews.pullId, pullId),
@@ -66,8 +80,13 @@ export function registerReviewDetails(registry: Registry) {
         reviewRows.map((row) => row.authorCloudAgentId),
       );
       const reviews = reviewRows.map(
-        ({ authorCloudAgentId, storedAgent, ...row }) => ({
+        ({ authorCloudAgentId, storedAgent, remoteDigest, ...row }) => ({
           ...row,
+          ...(includeDataComments &&
+            includeDataContext &&
+            isGeneratedReviewSummary(remoteDigest, row.body) && {
+              generatedDataSummary: true as const,
+            }),
           ...(authorCloudAgentId
             ? agents(authorCloudAgentId, storedAgent)
             : {}),
@@ -157,6 +176,7 @@ export function registerReviewDetails(registry: Registry) {
             ctx,
             pullId,
             reviews.map((r) => r.threadId),
+            includeDataContext,
           ))),
         activities,
         reviews,

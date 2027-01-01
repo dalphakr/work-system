@@ -1,5 +1,6 @@
 import { cloudAgentServiceNames } from "@work-system/protocol/cloud-agent-author";
 import type { ConversationThread } from "@work-system/protocol/conversations";
+import { replyIdentities } from "@work-system/protocol/reply-authors";
 import type { TranscriptionSpeaker } from "@work-system/protocol/transcriptions";
 import { unknownSpeakerName } from "@work-system/ui/patterns/transcription/format";
 
@@ -104,26 +105,14 @@ export function threadActivities(
   members?: readonly PostMember[],
   self?: PostMember,
 ) {
-  const authors =
-    thread.replyAuthors ??
-    thread.replyAuthorIds?.map((authorId) => ({
-      authorId,
-      speaker: undefined,
-      githubAuthor: null,
-      authorAgent: null,
-      authorCloudAgent: null,
-    })) ??
-    [];
   return {
     replies: {
       count: thread.replyCount,
-      people: authors.map((author) => ({
-        id:
-          author.speaker?.id ??
-          author.authorCloudAgent?.id ??
-          author.authorId ??
-          author.githubAuthor?.id,
-        ...postAuthor(author, members, self),
+      people: replyIdentities(thread).map(({ id, local, author }) => ({
+        id,
+        ...(local
+          ? { name: author.authorAgent || "Agent", isAgent: true }
+          : postAuthor(author, members, self)),
       })),
     },
     reactions: {

@@ -26,6 +26,7 @@ import {
   parseNewTable,
 } from "./data-pull-table-create.ts";
 import { externalPullAccess } from "./pull-rdb-access.ts";
+import { dataCommentFooter } from "./review-data-footer.ts";
 
 type Review = Pick<
   z.output<typeof pullCommands.review.input>,
@@ -62,6 +63,37 @@ function snapshot(r: RowChange, column?: string) {
     : column === undefined
       ? cells
       : cells[column];
+}
+
+export function commentContext(
+  anchor: Comment["data_anchor"],
+  change: RowChange | undefined,
+  pullId: string,
+  version: number,
+  reviewVersion: number,
+) {
+  if (
+    !change ||
+    change.id !== anchor.changeId ||
+    change.rdbId !== anchor.rdb ||
+    change.schemaName !== anchor.schema ||
+    change.tableName !== anchor.table ||
+    !isDeepStrictEqual(change.primaryKey, anchor.primaryKey) ||
+    !isDeepStrictEqual(snapshot(change, anchor.column), anchor.newValue)
+  )
+    return;
+
+  const context = { pullId, dataVersion: version, targetId: change.targetId };
+  if (reviewVersion !== version || change.op !== "update") return context;
+  const previous = Object.entries(change.before).filter(
+    ([column, value]) =>
+      (anchor.column === undefined || column === anchor.column) &&
+      Object.hasOwn(change.after, column) &&
+      !isDeepStrictEqual(value, change.after[column]),
+  );
+  return previous.length
+    ? { ...context, previousValues: Object.fromEntries(previous) }
+    : context;
 }
 
 // Both the table identity and the member's current PR snapshot are server inputs.
@@ -219,7 +251,11 @@ export async function prepareDataReviewComments(
     }
   }
   const suffix = comments.length
-    ? `${comments.length} comments on data changes: ${new URL("/#/thread/" + encodeURIComponent(input.pullId), sharedLinkOrigin(currentRequest().origin)).href}`
+    ? dataCommentFooter(
+        comments.length,
+        input.pullId,
+        sharedLinkOrigin(currentRequest().origin),
+      )
     : undefined;
   return {
     suffix,
@@ -306,6 +342,7 @@ export async function readDataReviewComments(
   ctx: CommandContext,
   pullId: string,
   reviewIds: string[],
+  includeDataContext = false,
 ) {
   if (!reviewIds.length) return { dataComments: [], hiddenDataComments: [] };
   const visible = and(
@@ -320,6 +357,7 @@ export async function readDataReviewComments(
   const entries = await ctx.db
     .select({
       reviewId: dataPullReviews.threadId,
+      reviewVersion: dataPullReviews.version,
       saved: sql<unknown>`(select coalesce(jsonb_agg(note order by ord), '[]'::jsonb)
         from jsonb_array_elements(${dataPullReviews.dataComments}) with ordinality as c(note, ord)
         where ${canRead})`,
@@ -338,7 +376,7 @@ export async function readDataReviewComments(
   if (!readable.some((entry) => entry.saved.length))
     return { dataComments: [], hiddenDataComments };
   const [pull] = await ctx.db
-    .select({ changes: dataOnlyPulls.changes })
+    .select({ changes: dataOnlyPulls.changes, version: dataOnlyPulls.version })
     .from(dataOnlyPulls)
     .where(eq(dataOnlyPulls.threadId, pullId));
   const latest = new Map(
@@ -348,22 +386,25 @@ export async function readDataReviewComments(
       .filter(isRowChange)
       .map((c) => [c.id, c]),
   );
-  const comments = readable.flatMap(({ reviewId, saved }) =>
-    z
-      .array(savedDataComment)
-      .parse(saved)
-      .map((comment) => {
-        const a = comment.data_anchor;
-        const c = latest.get(a.changeId);
-        const outdated =
-          !c ||
-          c.rdbId !== a.rdb ||
-          c.schemaName !== a.schema ||
-          c.tableName !== a.table ||
-          !isDeepStrictEqual(c.primaryKey, a.primaryKey) ||
-          !isDeepStrictEqual(snapshot(c, a.column), a.newValue);
-        return { ...comment, reviewId, outdated };
-      }),
+  const comments = readable.flatMap(({ reviewId, reviewVersion, saved }) =>
+    saved.map((comment) => {
+      const a = comment.data_anchor;
+      const currentChange =
+        pull &&
+        commentContext(
+          a,
+          latest.get(a.changeId),
+          pullId,
+          pull.version,
+          reviewVersion,
+        );
+      return {
+        ...comment,
+        reviewId,
+        outdated: !currentChange,
+        ...(includeDataContext && currentChange && { currentChange }),
+      };
+    }),
   );
   if (!comments.length) return { dataComments: [], hiddenDataComments };
   const posts = await ctx.db

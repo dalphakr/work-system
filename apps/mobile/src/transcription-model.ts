@@ -7,7 +7,15 @@ import type {
   TranscriptionModel,
   TranscriptionPost,
 } from "@work-system/protocol/transcriptions";
-import { liveCapture } from "./transcription";
+import { liveCapture, processingRecording } from "./transcription";
+
+export function isRecordingPlaceholder(
+  post: Parameters<typeof processingRecording>[0] & { body: string },
+) {
+  return (
+    !!processingRecording(post) && post.body === "Transcribed conversation"
+  );
+}
 
 export type AvailableModels = Awaited<
   ReturnType<TranscriptionClient["models"]>
@@ -68,22 +76,19 @@ export function displayedModel(
   );
 }
 
-export function remainingTime(expires: number, now: number) {
-  const ms = expires - now;
-  if (ms <= 0) return;
-  if (ms < 60_000) return `${Math.ceil(ms / 1000)} s`;
-  if (ms < 3_600_000) return `${Math.ceil(ms / 60_000)} min`;
-  return `${Math.ceil(ms / 3_600_000)} h`;
-}
-
-export function modelDisclosure(
-  scope: PhoneModel["scope"],
+export function modelDescription(
+  model: Pick<PhoneModel, "scope" | "name" | "costNotice">,
   workspace: string,
-  partial: boolean,
 ) {
-  const target =
-    scope === "workspace" ? `${workspace}’s model` : "your personal model";
-  return `Sends the ${partial ? "partial text" : "text"} to ${target}.`;
+  return [
+    model.name,
+    model.scope === "workspace" ? `${workspace} workspace` : "Personal",
+    model.costNotice === "premium"
+      ? "Higher cost"
+      : model.costNotice && "Cost unknown",
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 // Called only by the explicit Organize action, with the exact visible choice.
@@ -170,21 +175,12 @@ export function waitingForMacConsent(state: TranscriptionState) {
   );
 }
 
-// The server expires an unbound root as a terminal failure, not a model failure.
-export function expiredRecording(post: TranscriptionPost) {
-  return (
-    post.status === "failed" &&
-    post.error === "The recording expired before a model was selected."
-  );
-}
-
 export function recordingFailure(post: TranscriptionPost, recorder: boolean) {
   if (post.status !== "failed") return;
   const generic =
     post.error?.trim() ||
     "The recording device couldn’t finish the transcription.";
-  if (!recorder || !post.canManage || expiredRecording(post))
-    return { reason: generic, retry: false };
+  if (!recorder || !post.canManage) return { reason: generic, retry: false };
   if (
     post.source === "mac" ||
     post.source === "call" ||

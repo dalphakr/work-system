@@ -4,7 +4,8 @@ import Foundation
     static func main() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let now: Int64 = 1_900_000_000_000
+        // An old timestamp must still authenticate after multiple restarts.
+        let stamp: Int64 = 1_500_000_000_000
         let day: Int64 = 86_400_000
         let alice = RoomOwner(registration: "https://one.invalid", workspaceId: "team", memberId: "alice")
         let tablet = RoomOwner(registration: UUID().uuidString + "/https://one.invalid",
@@ -17,12 +18,12 @@ import Foundation
         let id = UUID().uuidString
         let pcm = Data(repeating: 117, count: 128_000)
         func request(_ op: String, _ user: RoomOwner = alice, start: Int64 = 0,
-                     bytes: Data? = nil, until: Int64 = now + day, state: String = "recording",
-                     legacy: Bool = false, edits: [String: Any] = [:]) -> RoomVault.Request {
+                     bytes: Data? = nil, state: String = "recording", legacy: Bool = false,
+                     edits: [String: Any] = [:], recording: String = id, enabled: Bool? = nil) -> RoomVault.Request {
             let scope = [user.workspaceId, user.memberId, user == tablet ? "ipad" : user.registration]
             let data = try! JSONSerialization.data(withJSONObject: scope, options: .withoutEscapingSlashes)
             var fields: [String: Any] = [
-                "id": id, "scope": String(decoding: data, as: UTF8.self), "state": state, "expires": until,
+                "id": recording, "scope": String(decoding: data, as: UTF8.self), "state": state, "expires": stamp,
                 "channelId": "unpublished", "language": "en", "source": "room", "isPrivate": true,
                 "durationMs": start + 4000, "incomplete": false
             ]
@@ -30,8 +31,8 @@ import Foundation
             fields.merge(edits) { _, new in new }
             let meta = String(decoding: try! JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
             return RoomVault.Request(op: op, workspaceId: user.workspaceId, memberId: user.memberId,
-                id: id, meta: meta, track: "mic", startMs: start, pcm: (bytes ?? pcm).base64EncodedString(),
-                from: start, to: start + 28_000)
+                id: recording, meta: meta, track: "mic", startMs: start, pcm: (bytes ?? pcm).base64EncodedString(),
+                from: start, to: start + 28_000, deleteAfterOrganizing: enabled)
         }
         func reject(_ db: RoomVault, _ input: RoomVault.Request, _ user: RoomOwner = alice) async {
             do {
@@ -39,9 +40,10 @@ import Foundation
                 preconditionFailure("Unexpected access")
             } catch {}
         }
-        func list(_ db: RoomVault, _ user: RoomOwner = alice) async throws -> [String] {
-            guard case .rows(let rows) = try await db.apply(request("list", user), owner: user)
+        func list(_ db: RoomVault, _ user: RoomOwner = alice, enabled: Bool = false) async throws -> [String] {
+            guard case .rows(let rows, let flag) = try await db.apply(request("list", user), owner: user)
             else { preconditionFailure() }
+            precondition(flag == enabled)
             return rows
         }
 
@@ -50,14 +52,24 @@ import Foundation
         let alternative = choice.merging(["selectionKey": "route_B"]) { $1 }
         let approved: [String: Any] = ["scope": "workspace", "allowPrivate": true]
         do {
-            let db = RoomVault(root: folder, clock: { now })
+            let db = RoomVault(root: folder)
+            let initial = try await list(db)
+            precondition(initial.isEmpty)
+            await reject(db, request("retention"))
+            await reject(db, request("retention", others[2], enabled: true))
+            await reject(db, request("save", state: "archived"))
             await reject(db, request("save", legacy: true))
             for invalid: Any in [0, true, "1", NSNull()] {
                 await reject(db, request("save", edits: ["modelSelectionVersion": invalid]))
+                await reject(db, request("save", edits: ["expires": invalid]))
             }
             await reject(db, request("save", edits: ["scope": #"["team","alice","ipad"]"#]))
             await reject(db, request("save", tablet, edits: ["scope": #"["team","alice","https://one.invalid"]"#]), tablet)
-            _ = try await db.apply(request("save", until: now + 3 * day), owner: alice)
+            _ = try await db.apply(request("save"), owner: alice)
+            await reject(db, request("save", edits: ["expires": stamp + 1]))
+            await reject(db, request("append", edits: ["expires": stamp - 1]))
+            await reject(db, request("save", edits: ["durationMs": day + 1]))
+            await reject(db, request("append", start: day, edits: ["durationMs": day]))
             await reject(db, request("save", edits: ["model": choice]))
             await reject(db, request("save", edits: ["queuedModel": choice]))
             for i in 0...7 {
@@ -77,17 +89,24 @@ import Foundation
                 let hidden = try await list(db, other)
                 precondition(hidden.isEmpty)
                 await reject(db, request("read", other), other)
-                _ = try await db.apply(request("forget", other), owner: other)
                 _ = try await db.apply(request("save", other), owner: other)
                 _ = try await db.apply(request("append", other), owner: other)
             }
+            guard case .retention(true) = try await db.apply(request("retention", enabled: true), owner: alice)
+            else { preconditionFailure() }
         }
 
-        let reopened = RoomVault(root: folder, clock: { now + 2000 })
-        let metadata = try await list(reopened)
+        let reopened = RoomVault(root: folder)
+        let metadata = try await list(reopened, enabled: true)
         precondition(metadata.count == 1 && metadata[0].contains("pending") && !metadata[0].contains(#""model""#))
+        precondition(metadata[0].contains(String(stamp)))
         let outstanding = try await list(reopened, tablet)
         precondition(outstanding.count == 1 && outstanding[0].contains("queuedModel"))
+        _ = try await reopened.apply(request("retention", tablet, enabled: true), owner: tablet)
+        let otherTablet = RoomOwner(registration: UUID().uuidString + "/https://one.invalid",
+                                    workspaceId: "team", memberId: "alice")
+        let isolated = try await list(reopened, otherTablet)
+        precondition(isolated.isEmpty)
         await reject(reopened, request("save", tablet, state: "processing", edits: ["model": alternative]), tablet)
         _ = try await reopened.apply(request("save", tablet, state: "processing", edits: ["model": choice]), owner: tablet)
         await reject(reopened, request("save", tablet, state: "processing"), tablet)
@@ -112,7 +131,25 @@ import Foundation
         _ = try await reopened.apply(pending(["model": alternative]), owner: alice)
         await reject(reopened, pending(["model": choice]))
         await reject(reopened, pending())
-        guard case .chunks(let parts) = try await reopened.apply(request("read"), owner: alice)
+        let archive = request("save", start: 28000, state: "archived", edits: ["model": alternative])
+        await reject(reopened, request("save", start: 28000, state: "archived", edits: ["model": choice]))
+        await reject(reopened, request("save", start: 28000, state: "archived"))
+        await reject(reopened, request("save", state: "archived", edits: ["model": alternative]))
+        _ = try await reopened.apply(archive, owner: alice)
+        guard case .retention(false) = try await reopened.apply(request("retention", enabled: false), owner: alice)
+        else { preconditionFailure() }
+        let restored = RoomVault(root: folder)
+        let keptOnTablet = try await list(restored, tablet, enabled: true)
+        precondition(keptOnTablet.count == 1 && keptOnTablet[0].contains("route_A"))
+        let archived = try await list(restored)
+        precondition(archived.count == 1 && archived[0].contains("archived") && archived[0].contains("route_B"))
+        _ = try await restored.apply(request("retention", enabled: true), owner: alice)
+        let unchanged = try await list(restored, enabled: true)
+        precondition(unchanged == archived)
+        await reject(restored, archive)
+        await reject(restored, pending(["model": alternative]))
+        await reject(restored, request("append"))
+        guard case .chunks(let parts) = try await restored.apply(request("read"), owner: alice)
         else { preconditionFailure() }
         precondition(parts.count == 7 && parts.last?.0 == 24_000)
         precondition(parts.allSatisfy { Data(base64Encoded: $0.1) == pcm })
@@ -120,29 +157,48 @@ import Foundation
         precondition(file.range(of: Data("unpublished".utf8)) == nil)
         precondition(file.range(of: Data("one.invalid".utf8)) == nil && file.range(of: pcm) == nil)
         precondition(file.range(of: Data("route_A".utf8)) == nil)
-        _ = try await reopened.apply(request("forget"), owner: alice)
-        _ = try await reopened.apply(request("forget"), owner: alice)
-        await reject(reopened, request("read"))
-        await reject(reopened, request("append"))
-        _ = try await reopened.apply(request("save", state: "failed", legacy: true, edits: ["model": approved]), owner: alice)
-        await reject(reopened, request("save", state: "failed", edits: ["queuedModel": choice]))
-        _ = try await reopened.apply(request("save", state: "failed", edits: ["model": choice]), owner: alice)
-        await reject(reopened, request("save", state: "failed", legacy: true, edits: ["model": approved]))
-        let remaining = try await list(reopened, others[0])
-        precondition(remaining.count == 1)
-        _ = try await reopened.apply(request("save", others[0], until: now + day * 2), owner: others[0])
+        _ = try await restored.apply(request("forget"), owner: alice)
+        _ = try await restored.apply(request("forget"), owner: alice)
+        let deleted = RoomVault(root: folder)
+        await reject(deleted, request("read"))
+        await reject(deleted, request("append"))
+        await reject(deleted, request("save"))
+        await reject(deleted, pending())
+        await reject(deleted, archive)
+        let removed = try await list(deleted, enabled: true)
+        precondition(removed.isEmpty)
 
-        // Cleanup cannot require an authenticated session or a usable key.
-        let keyURL = folder.appendingPathComponent("recording.key")
-        try FileManager.default.removeItem(at: keyURL)
-        let expired = RoomVault(root: folder, clock: { now + day + 1 })
-        try await expired.sweep()
-        for user in others {
-            let rows = try await list(expired, user)
-            precondition(rows.isEmpty)
-            await reject(expired, request("read", user), user)
+        let legacyId = UUID().uuidString
+        let legacy = request("save", state: "failed", legacy: true, edits: ["model": approved], recording: legacyId)
+        _ = try await deleted.apply(legacy, owner: alice)
+        await reject(deleted, request("save", state: "failed", edits: ["queuedModel": choice], recording: legacyId))
+        _ = try await deleted.apply(request("save", state: "failed", edits: ["model": choice], recording: legacyId),
+                                    owner: alice)
+        await reject(deleted, legacy)
+        _ = try await deleted.apply(request("save", state: "archived", edits: ["model": choice], recording: legacyId),
+                                    owner: alice)
+
+        // The same UUID under a different registration, workspace or member is independent.
+        for (i, user) in others.enumerated() {
+            let rows = try await list(deleted, user)
+            precondition(rows.count == 1)
+            let state = ["recording", "failed", "pending"][i]
+            let edits = ["incomplete": i == 0]
+            _ = try await deleted.apply(request("save", user, state: state, edits: edits), owner: user)
+            await reject(deleted, request("save", user, state: "archived", edits: ["channelId": "other"]), user)
+            _ = try await deleted.apply(request("save", user, state: "archived", edits: edits), owner: user)
+            await reject(deleted, request("save", user, state: state, edits: edits), user)
+            await reject(deleted, request("append", user), user)
+            guard case .chunks(let original) = try await deleted.apply(request("read", user), owner: user)
+            else { preconditionFailure() }
+            precondition(original.count == 1)
         }
-        precondition(!FileManager.default.fileExists(atPath: keyURL.path))
-        print("Phone and tablet vaults passed offline restart, selection, consent, legacy upgrade, isolation, audio and expiry.")
+        let discarded = UUID().uuidString
+        _ = try await deleted.apply(request("save", recording: discarded), owner: alice)
+        _ = try await deleted.apply(request("save", state: "discarding", recording: discarded), owner: alice)
+        await reject(deleted, request("save", state: "archived", recording: discarded))
+        _ = try await deleted.apply(request("forget", recording: discarded), owner: alice)
+        await reject(deleted, request("save", recording: discarded))
+        print("Phone and tablet vaults passed retention, restart, selection, consent, legacy upgrade, isolation, archive and discard.")
     }
 }

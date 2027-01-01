@@ -42,6 +42,7 @@ import { threadTimestamp } from "../timestamps";
 import { AgentRootBodySkeleton } from "./agent-root-body";
 import { agentBadge } from "./agent-thread";
 import { requestReplyFocus } from "./composer-focus";
+import { ConversationDay } from "./conversation-dividers";
 import { key, useConversationEvents, usePeople } from "./data";
 import { InlineThreadEdit } from "./inline-edit";
 import { ThreadRowWithPRSummary, usePRReplySummaries } from "./issue-pr-reply";
@@ -77,6 +78,7 @@ import {
   RecordingProgress,
   TranscriptBadge,
 } from "./transcription/posts";
+import { isRecordingPlaceholder } from "./transcription/posts-title";
 import { MeetingReader } from "./transcription/reader";
 
 type FeedPage = { offset?: number; before?: SentCursor };
@@ -208,19 +210,26 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
     ...roomQuery(selected?.thread.channelId ?? ""),
     enabled: !!selected,
   });
-  // A reaction passes the server's write check only where the channel
-  // takes posts. An archived channel or project only reads, so the
-  // reaction opens the thread instead, as in the channel (01 C-10, D-37).
-  const reactOrOpen = (post: FeedThread, open: () => void) => {
-    void client
-      .fetchQuery(roomQuery(post.channelId))
-      .then((channel) =>
-        channel.canPost && !post.deletedAt
-          ? setSelected({ thread: post, operation: "react" })
-          : open(),
-      )
-      .catch(open);
-  };
+  // Resolve the source grant before opening a picker or requesting focus.
+  // A read-only thread can still be opened without starting a reply.
+  function actOrOpen(
+    post: FeedThread,
+    action: "react" | "reply",
+    open: () => void,
+  ) {
+    void client.fetchQuery(roomQuery(post.channelId)).then((channel) => {
+      const writable =
+        !post.deletedAt &&
+        !channel.archived &&
+        (post.subChannel?.canPost ?? channel.canPost);
+      if (writable && action === "react") {
+        setSelected({ thread: post, operation: "react" });
+        return;
+      }
+      if (writable) requestReplyFocus(post.id);
+      open();
+    }, open);
+  }
   function toggleCheckbox(post: FeedThread, toggle: TaskCheckboxToggle) {
     if (togglingCheckboxIds.current.has(post.id)) return;
     togglingCheckboxIds.current.add(post.id);
@@ -292,16 +301,17 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
     // The first group has no divider above it, only day changes do (P-232 photo 18).
     if (kind === "sent" && previousDay && previousDay !== day)
       rows.push(
-        <DateDivider
-          key={`date-${post.id}`}
-          label={formatDateSeparator(published)}
-        />,
+        <ConversationDay key={`date-${post.id}`} size={feedSize}>
+          <DateDivider label={formatDateSeparator(published)} />
+        </ConversationDay>,
       );
     previousDay = day;
     const location = {
       kind: "thread",
       id: post.id,
-      title: firstLine(post.body) || "Thread",
+      title: isRecordingPlaceholder(post)
+        ? "Thread"
+        : firstLine(post.body) || "Thread",
     };
     const open = () => p.navigate(location, { element: "thread" });
     rows.push(
@@ -406,10 +416,8 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
                   showLinks={!!post.projectId}
                   unreadReplies={post.unread}
                   onAction={(action) => {
-                    if (action === "reply") {
-                      requestReplyFocus(post.id);
-                      open();
-                    } else if (action === "react") reactOrOpen(post, open);
+                    if (action === "reply" || action === "react")
+                      actOrOpen(post, action, open);
                     else if (action === "share")
                       setSelected({ thread: post, operation: action });
                     else
@@ -439,61 +447,65 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
               ) : undefined
             }
           >
-            {post.row_anchor &&
-              post.locationTarget?.kind === "table" &&
-              (() => {
-                const target = post.locationTarget;
-                const anchor = post.row_anchor;
-                const rowDeleted =
-                  post.row_deleted === true || target.exists === false;
-                return (
-                  <RowThreadLabel
-                    table={target.table}
-                    primaryKey={formatRowAnchorKey(anchor)}
-                    rowDeleted={rowDeleted}
-                    onOpenRow={
-                      !rowDeleted
-                        ? () => {
-                            const scope = tableRowCommentScope(
-                              p.session,
-                              target.databaseSlug,
-                              target.schema,
-                              target.table,
-                            );
-                            if (!jumpToTableRow(scope, anchor)) {
-                              rememberTableRowHighlight(scope, anchor);
-                              p.navigate(
-                                tableLocation(
+            {!isRecordingPlaceholder(post) && (
+              <>
+                {post.row_anchor &&
+                  post.locationTarget?.kind === "table" &&
+                  (() => {
+                    const target = post.locationTarget;
+                    const anchor = post.row_anchor;
+                    const rowDeleted =
+                      post.row_deleted === true || target.exists === false;
+                    return (
+                      <RowThreadLabel
+                        table={target.table}
+                        primaryKey={formatRowAnchorKey(anchor)}
+                        rowDeleted={rowDeleted}
+                        onOpenRow={
+                          !rowDeleted
+                            ? () => {
+                                const scope = tableRowCommentScope(
+                                  p.session,
                                   target.databaseSlug,
                                   target.schema,
                                   target.table,
-                                ),
-                                { element: "button" },
-                              );
-                            }
-                          }
-                        : undefined
-                    }
-                  />
-                );
-              })()}
-            <PostedConversationBody
-              {...p}
-              thread={post}
-              stored={post}
-              projectId={post.projectId}
-              members={people.data?.members}
-              onToggleTaskCheckbox={
-                canTogglePostCheckboxes(
-                  post,
-                  p.session.member.id,
-                  canPostInChannel(post.channelId),
-                )
-                  ? (toggle) => toggleCheckbox(post, toggle)
-                  : undefined
-              }
-              taskCheckboxesDisabled={togglingCheckboxes.has(post.id)}
-            />
+                                );
+                                if (!jumpToTableRow(scope, anchor)) {
+                                  rememberTableRowHighlight(scope, anchor);
+                                  p.navigate(
+                                    tableLocation(
+                                      target.databaseSlug,
+                                      target.schema,
+                                      target.table,
+                                    ),
+                                    { element: "button" },
+                                  );
+                                }
+                              }
+                            : undefined
+                        }
+                      />
+                    );
+                  })()}
+                <PostedConversationBody
+                  {...p}
+                  thread={post}
+                  stored={post}
+                  projectId={post.projectId}
+                  members={people.data?.members}
+                  onToggleTaskCheckbox={
+                    canTogglePostCheckboxes(
+                      post,
+                      p.session.member.id,
+                      canPostInChannel(post.channelId),
+                    )
+                      ? (toggle) => toggleCheckbox(post, toggle)
+                      : undefined
+                  }
+                  taskCheckboxesDisabled={togglingCheckboxes.has(post.id)}
+                />
+              </>
+            )}
           </ThreadRowWithPRSummary>
         </FeedRow>
       </ThreadActionSurface>,

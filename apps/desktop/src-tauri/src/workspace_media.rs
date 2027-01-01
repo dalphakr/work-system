@@ -24,7 +24,7 @@ extern "C" {
 }
 
 pub fn start_vault(app: &AppHandle) {
-    // Run the expiry sweep even when no registration is open. Tauri's
+    // Register the local directory without opening any recordings. Tauri's
     // profile also works for a development executable without an app bundle.
     if let Ok(directory) = app.path().app_local_data_dir() {
         let root = directory.join("MeetingAudio");

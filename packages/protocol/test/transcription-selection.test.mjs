@@ -45,6 +45,7 @@ async function until(check) {
 
 function recorder(t, platform = "mac") {
   const saved = new Map();
+  const preferences = new Map();
   const writes = [];
   const prompts = [];
   const posts = [];
@@ -98,9 +99,27 @@ function recorder(t, platform = "mac") {
       state.stops++;
       await state.stopGate;
     },
-    async vault({ op, id, meta, track, startMs, pcm }) {
+    async vault({
+      op,
+      id,
+      meta,
+      track,
+      startMs,
+      pcm,
+      workspaceId,
+      memberId,
+      deleteAfterOrganizing,
+    }) {
+      const account = JSON.stringify([workspaceId, memberId]);
+      if (op === "retention") {
+        preferences.set(account, deleteAfterOrganizing);
+        return { deleteAfterOrganizing };
+      }
       if (op === "list")
-        return { rows: [...saved.values()].map((r) => JSON.stringify(r.meta)) };
+        return {
+          rows: [...saved.values()].map((r) => JSON.stringify(r.meta)),
+          deleteAfterOrganizing: preferences.get(account) ?? false,
+        };
       if (op === "forget") saved.delete(id);
       else if (op === "save" || op === "append") {
         const next = JSON.parse(meta);
@@ -203,6 +222,7 @@ function recorder(t, platform = "mac") {
     prompts,
     posts,
     client: open(),
+    options,
     sent: (command) =>
       events.filter(([def]) => def === command).map(([, input]) => input),
     send(track = "mic", startMs = 0) {
@@ -455,7 +475,6 @@ test("Stop opens selection synchronously, queues an immediate choice and release
       rootId: id,
       channelId: "review",
       isPrivate: true,
-      expires: f.saved.get(id).meta.expires,
     },
   ]);
   assert.equal(state.stops, 1);
@@ -497,7 +516,7 @@ test("Stop opens selection synchronously, queues an immediate choice and release
     writes.find((row) => row.model),
     { ...rest, model: queuedModel },
   );
-  assert.equal(f.saved.has(id), false);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
   await client.discard();
 });
 
@@ -540,7 +559,7 @@ test("dismissal, null retry, reconnect and relaunch never authorize or prompt ag
   f.assertWaiting();
   f.state.create = async () => "ready";
   await f.client.retry(id);
-  assert.equal(f.saved.size, 0);
+  assert.equal(f.saved.get(id).meta.state, "archived");
   assert.equal(await f.client.getSelection(id), undefined);
   f.assertWaiting();
 });
@@ -573,7 +592,7 @@ test("offline Organize survives relaunch, keeps exact personal IDs and waits for
   assert.equal(await f.client.getSelection(id), undefined);
   assert.equal(f.prompts.length, 1);
   approval.resolve("receiving");
-  await until(() => !f.saved.size);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
   assert.equal(f.state.personal.length, 1);
   assert.equal(f.state.personal[0].aiModelId, personal.aiModelId);
   assert.equal(f.state.personal[0].modelId, personal.modelId);
@@ -612,10 +631,7 @@ test("file selection precedes decoding and a rejected route reopens without fall
   assert.equal("expires" in f.prompts[0], false);
   assert.deepEqual(await f.client.getSelection(rootId), f.prompts[0]);
   await until(() => decoding);
-  const selection = {
-    ...f.prompts[0],
-    expires: f.saved.get(rootId).meta.expires,
-  };
+  const selection = f.prompts[0];
   assert.deepEqual(await f.client.getSelection(rootId), selection);
   decode.resolve();
   await start;
@@ -647,7 +663,7 @@ test("file selection precedes decoding and a rejected route reopens without fall
   f.assertWaiting();
   f.state.create = async () => "receiving";
   await f.client.organize(rootId, workspace);
-  await until(() => !f.saved.size);
+  await until(() => f.saved.get(rootId)?.meta.state === "archived");
   assert.equal(f.sent(commands.complete).length, 1);
   assert.equal(f.sent(commands.create).length, 4);
   assert.deepEqual(f.sent(commands.create)[2], f.sent(commands.create)[0]);
@@ -742,7 +758,6 @@ test("remote Stop opens only on the recording Mac before input closes and preser
       rootId: id,
       channelId: "review",
       isPrivate: true,
-      expires: f.saved.get(id).meta.expires,
     },
   ]);
   assert.equal(f.state.stops, 1);
@@ -793,7 +808,7 @@ test("an interrupted recording Mac recovers privately and needs Stop, without as
   assert.equal(await f.client.getSelection(id), undefined);
   const stop = f.client.stop();
   assert.equal(f.prompts.length, 1);
-  assert.equal(f.prompts[0].expires, expires);
+  assert.equal("expires" in f.prompts[0], false);
   assert.equal(f.prompts[0].incomplete, true);
   await stop;
   await until(() => f.posts.length);
@@ -858,15 +873,8 @@ test("a lost selection response retains the confirmed workspace choice and never
   assert.equal(f.state.final, 1);
 });
 
-test("expired and revoked local recordings cannot be selected or dispatch text", async (t) => {
+test("revocation archives an unbound original without dispatching text", async (t) => {
   const f = recorder(t);
-  const expired = await f.start();
-  await f.client.stop();
-  await until(() => f.posts.includes(expired));
-  f.saved.get(expired).meta.expires = Date.now() - 1;
-  assert.equal(await f.client.getSelection(expired), undefined);
-  await assert.rejects(f.client.organize(expired, workspace), /recording/);
-  assert.equal(f.saved.has(expired), false);
   const id = await f.start();
   await f.client.stop();
   await until(() => f.posts.includes(id));
@@ -874,7 +882,7 @@ test("expired and revoked local recordings cannot be selected or dispatch text",
     throw Object.assign(new Error("No access"), { code: "forbidden" });
   };
   await f.client.organize(id, workspace);
-  await until(() => !f.saved.size);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
   assert.equal(await f.client.getSelection(id), undefined);
   f.assertWaiting();
 });
@@ -891,7 +899,6 @@ test("a private audience update in flight cannot delay the prompt or post public
       rootId: id,
       channelId: room.channelId,
       isPrivate: true,
-      expires: f.saved.get(id).meta.expires,
     },
   ]);
   assert.equal(f.state.stops, 1);
@@ -925,7 +932,7 @@ test("a failed acceptance save never starts processing and retries the same expl
   assert.equal("model" in f.saved.get(id).meta, false);
   f.state.beforeSave = undefined;
   f.restart();
-  await until(() => !f.saved.size);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
   assert.deepEqual(
     f.sent(commands.create).map(({ model }) => model),
     [null, workspace, workspace],
@@ -1025,7 +1032,6 @@ test("host-initiated public Stop shows the public audience and preserves the pai
       rootId: id,
       channelId: room.channelId,
       isPrivate: false,
-      expires: f.saved.get(id).meta.expires,
     },
   ]);
   assert.deepEqual(await f.client.getSelection(id), f.prompts[0]);
@@ -1201,4 +1207,208 @@ test("a lost bind followed by a stale route keeps the paid choice until the pinn
   assert.equal(f.state.final, 1);
   assert.equal(f.sent(commands.organize).length, 1);
   assert.equal(f.sent(commands.complete).length, 1);
+});
+
+test("archived originals are scoped, terminal, and removed only by an explicit local delete", async (t) => {
+  const f = recorder(t);
+  const { client } = f;
+  const changed = t.mock.fn();
+  const unsubscribe = client.subscribeRetention(changed);
+  assert.deepEqual(await client.getRecordingRetention(), {
+    deleteAfterOrganizing: false,
+    originals: [],
+  });
+  const id = await f.start();
+  await assert.rejects(client.deleteOriginal(id), /not available/);
+  await client.stop();
+  await until(() => f.posts.includes(id));
+  await assert.rejects(client.deleteOriginal(id), /not available/);
+  await client.organize(id, workspace);
+  await until(() => changed.mock.callCount() === 1);
+  const saved = f.saved.get(id);
+  assert.equal(saved.meta.state, "archived");
+  assert.deepEqual(saved.meta.model, workspace);
+  assert.ok(saved.chunks.length);
+  const original = {
+    rootId: id,
+    channelId: room.channelId,
+    durationMs: saved.meta.durationMs,
+    recordedAt: saved.meta.recordedAt,
+    isPrivate: true,
+    incomplete: false,
+    source: "room",
+  };
+  assert.deepEqual((await client.getRecordingRetention()).originals, [
+    original,
+  ]);
+  unsubscribe();
+  const count = f.sent(commands.create).length;
+  await client.setDeleteAfterOrganizing(true);
+  assert.equal(changed.mock.callCount(), 1);
+  for (const other of [{ memberId: "other" }, { workspaceId: "other" }]) {
+    const peer = transcriptionClient({ ...f.options, ...other });
+    assert.deepEqual(await peer.getRecordingRetention(), {
+      deleteAfterOrganizing: false,
+      originals: [],
+    });
+    await assert.rejects(peer.deleteOriginal(id), /not available/);
+    peer.dispose();
+  }
+  f.restart();
+  await assert.rejects(client.getRecordingRetention(), /Reopen/);
+  await assert.rejects(client.deleteOriginal(id), /Reopen/);
+  assert.deepEqual(await f.client.getRecordingRetention(), {
+    deleteAfterOrganizing: true,
+    originals: [original],
+  });
+  assert.equal(await f.client.getSelection(id), undefined);
+  await assert.rejects(f.client.organize(id, workspace), /recording/);
+  await assert.rejects(f.client.retry(id), /recording/);
+  await f.client.deleteOriginal(id);
+  f.restart();
+  assert.deepEqual((await f.client.getRecordingRetention()).originals, []);
+  assert.equal(f.saved.has(id), false);
+  assert.equal(f.sent(commands.create).length, count);
+  assert.equal(f.sent(commands.complete).length, 1);
+  assert.equal(f.sent(commands.organize).length, 1);
+});
+
+test("opt-in applies to subsequent successful delivery only, even across restarts", async (t) => {
+  const f = recorder(t, "android");
+  const first = await f.start();
+  await f.client.stop();
+  await f.client.organize(first, workspace);
+  await until(() => f.saved.get(first)?.meta.state === "archived");
+  await f.client.setDeleteAfterOrganizing(true);
+  f.restart();
+  const id = await f.start();
+  await f.client.stop();
+  await until(() => f.posts.includes(id));
+  await f.client.retry(id);
+  assert.ok(f.saved.get(id).chunks.length);
+  await f.client.organize(id, workspace);
+  await until(() => !f.saved.has(id));
+  assert.equal(f.sent(commands.complete).length, 2);
+  assert.equal(f.saved.get(first).meta.state, "archived");
+  await f.client.setDeleteAfterOrganizing(false);
+  const last = await f.start();
+  await f.client.stop();
+  await f.client.organize(last, workspace);
+  await until(() => f.saved.get(last)?.meta.state === "archived");
+  assert.equal(f.saved.size, 2);
+});
+
+test("legacy unbound failure requires the exact selecting receipt and a new explicit choice", async (t) => {
+  const f = recorder(t);
+  const id = await f.start();
+  await f.client.stop();
+  await until(() => f.posts.includes(id));
+  const saved = f.saved.get(id).meta;
+  saved.state = "failed";
+  saved.expires = Date.now() - 90 * 86400000;
+  saved.source = "mac";
+  saved.stopPermit = "signed-stop";
+  saved.incomplete = true;
+  f.restart();
+  f.state.create = async () => "failed";
+  assert.equal(await f.client.getSelection(id), undefined);
+  f.state.create = async () => {
+    throw new TypeError("Offline");
+  };
+  assert.equal(await f.client.getSelection(id), undefined);
+  await assert.rejects(f.client.organize(id, workspace), /recording/);
+  assert.equal(f.saved.get(id).meta.state, "failed");
+  f.state.create = async ({ model }) => (model ? "receiving" : "selecting");
+  const selection = await f.client.getSelection(id);
+  assert.deepEqual(selection, {
+    rootId: id,
+    channelId: saved.channelId,
+    isPrivate: true,
+    incomplete: true,
+  });
+  const receipt = f.sent(commands.create).at(-1);
+  assert.deepEqual(receipt, {
+    ...f.sent(commands.create)[0],
+    model: null,
+    source: "mac",
+    stopPermit: "signed-stop",
+    incomplete: true,
+  });
+  assert.equal(f.saved.get(id).meta.expires, saved.expires);
+  f.assertWaiting();
+  assert.equal(f.prompts.length, 1);
+  await f.client.organize(id, workspace);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
+  assert.deepEqual(f.sent(commands.create).at(-1), {
+    ...receipt,
+    model: workspace,
+  });
+  assert.equal(f.sent(commands.organize).length, 1);
+});
+
+test("an old selection remains usable after the idle decoder is released", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = recorder(t, "ios");
+  const now = Date.now();
+  const id = await f.start();
+  await f.client.stop();
+  await until(() => f.posts.includes(id));
+  const stamp = f.saved.get(id).meta.expires;
+  assert.ok(stamp >= now && stamp <= Date.now());
+  const held = f.client.publisher.decoder;
+  assert.ok(held);
+  const release = t.mock.method(held.engine, "dispose");
+  t.mock.timers.tick(5 * 60000);
+  assert.equal(release.mock.callCount(), 1);
+  assert.equal(f.client.publisher.decoder, undefined);
+  t.mock.method(Date, "now", () => now + 180 * 86400000);
+  f.restart();
+  assert.deepEqual(await f.client.getSelection(id), f.prompts[0]);
+  f.assertWaiting();
+  await f.client.organize(id, workspace);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
+  assert.equal(f.saved.get(id).meta.expires, stamp);
+  assert.equal(f.sent(commands.organize).length, 1);
+});
+
+test("switching away stops capture and preserves interrupted audio until explicit discard", async (t) => {
+  const f = recorder(t);
+  const id = await f.start();
+  const audio = structuredClone(f.saved.get(id).chunks);
+  await f.client.setDeleteAfterOrganizing(true);
+  f.client.dispose();
+  await until(() => f.state.stops === 1);
+  assert.deepEqual(f.saved.get(id).chunks, audio);
+  f.restart();
+  await until(() => f.client.snapshot().phase === "paused");
+  assert.equal(f.client.snapshot().cannotResume, true);
+  assert.equal(await f.client.getSelection(id), undefined);
+  await assert.rejects(f.client.deleteOriginal(id), /not available/);
+  await f.client.discard();
+  f.restart();
+  await setImmediate();
+  assert.equal(f.saved.has(id), false);
+  assert.equal(f.client.snapshot().phase, "idle");
+  assert.equal(f.sent(commands.create).length, 0);
+  f.assertWaiting();
+});
+
+test("a delayed null receipt cannot revive a discarded legacy selection", async (t) => {
+  const f = recorder(t);
+  const id = await f.start();
+  await f.client.stop();
+  await until(() => f.posts.includes(id));
+  const row = f.saved.get(id).meta;
+  row.state = "failed";
+  const gate = Promise.withResolvers();
+  f.state.create = async () => gate.promise;
+  const reading = f.client.getSelection(id);
+  await until(() => f.sent(commands.create).length === 2);
+  row.state = "discarding";
+  gate.resolve("selecting");
+  assert.equal(await reading, undefined);
+  f.restart();
+  await until(() => !f.saved.has(id));
+  assert.equal(await f.client.getSelection(id), undefined);
+  f.assertWaiting();
 });

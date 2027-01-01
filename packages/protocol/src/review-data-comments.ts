@@ -26,3 +26,11 @@ export const savedDataComment = z.strictObject({
     newValue: z.json(),
   }),
 });
+
+// Issued only for an exact match against the reader's current PR snapshot.
+export const reviewedChange = z.strictObject({
+  pullId: z.string(),
+  dataVersion: z.int().positive(),
+  targetId: z.uuid(),
+  previousValues: z.record(z.string(), z.json()).optional(),
+});

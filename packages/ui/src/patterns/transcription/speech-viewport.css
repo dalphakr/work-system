@@ -1,0 +1,143 @@
+.ws-transcript-toggle {
+  display: grid;
+  place-items: center;
+  width: var(--speech-target);
+  height: var(--speech-target);
+  cursor: pointer;
+  touch-action: manipulation;
+  background: transparent;
+  color: var(--muted-foreground);
+}
+.ws-transcript-toggle svg {
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
+.ws-transcript-toggle:is(:hover, :active, :focus-visible) {
+  color: var(--foreground);
+}
+.ws-transcript-toggle[aria-expanded="false"] {
+  position: absolute;
+  inset: 0 0 auto;
+  width: 100%;
+  align-items: start;
+}
+/* Keep the center of the touch target clickable where the speech starts. */
+.ws-transcript-toggle[aria-expanded="false"]::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: calc(var(--speech-target) / 2 + 1px);
+  z-index: 1;
+}
+.ws-speech-compact,
+.ws-speech-expanded {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+}
+.ws-speech-expanded {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+/* For the first two turns the existing line fitter sets only the height.
+   The scrollable copy always contains every word, including the first. */
+.ws-speech-measure {
+  visibility: hidden;
+  pointer-events: none;
+}
+.ws-speech-compact > [data-scroll] {
+  position: relative;
+  max-height: var(--speech-limit);
+  cursor: pointer;
+  --fade: min(18px, 25%);
+}
+.ws-speech-measure + [data-scroll] {
+  position: absolute;
+  inset: 0;
+}
+.ws-speech-expanded > [data-scroll] {
+  min-height: 0;
+  flex: 1;
+  --fade: 32px;
+}
+:is(.ws-speech-compact, .ws-speech-expanded) > [data-scroll] {
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  scrollbar-width: none;
+  touch-action: pan-y;
+  --above: 0px;
+  --below: 0px;
+  --clear: 0px;
+}
+:is(.ws-speech-compact, .ws-speech-expanded)
+  > [data-scroll]::-webkit-scrollbar {
+  display: none;
+}
+:is(.ws-speech-compact, .ws-speech-expanded) > [data-scroll][data-above] {
+  --above: var(--fade);
+}
+:is(.ws-speech-compact, .ws-speech-expanded) > [data-scroll][data-below] {
+  --below: var(--fade);
+  --clear: var(--speech-clearance);
+}
+:is(.ws-speech-compact, .ws-speech-expanded)
+  > [data-scroll]:is([data-above], [data-below]) {
+  --speech-mask: linear-gradient(
+    to bottom,
+    transparent,
+    black var(--above),
+    black calc(100% - var(--below) - var(--clear)),
+    transparent calc(100% - var(--clear)),
+    transparent
+  );
+  -webkit-mask-image: var(--speech-mask);
+  mask-image: var(--speech-mask);
+}
+/* The jump target sits outside the mask and never adds scroll space. */
+.ws-speech-latest {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: -4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: var(--speech-target);
+  height: var(--speech-target);
+  cursor: pointer;
+  color: var(--foreground);
+  touch-action: manipulation;
+  background: transparent;
+  border: 0;
+}
+.ws-speech-expanded > .ws-speech-latest {
+  bottom: max(0px, calc(22px - var(--speech-target) / 2));
+}
+.ws-speech-latest::before {
+  content: "";
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--muted);
+  border: 1px solid var(--border);
+}
+.ws-speech-latest:is(:hover, :active)::before {
+  background: var(--input);
+}
+.ws-speech-latest svg {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  pointer-events: none;
+}
+.ws-transcript-toggle:focus-visible,
+.ws-speech-latest:focus-visible,
+:is(.ws-speech-compact, .ws-speech-expanded) > [data-scroll]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}

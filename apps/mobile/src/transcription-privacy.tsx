@@ -4,16 +4,14 @@ import type { TranscriptionSource } from "@work-system/protocol/transcriptions";
 import {
   ArrowLeftIcon,
   ChevronDownIcon,
-  CircleAlertIcon,
   RotateCwIcon,
-  TriangleAlertIcon,
   XIcon,
 } from "lucide-react";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { messageOf, unavailable } from "./api";
 import {
   displayedModel,
-  modelDisclosure,
+  modelDescription,
   modelKey,
   phoneModels,
 } from "./transcription-model";
@@ -23,6 +21,7 @@ import {
   usePhoneRecordings,
   useRecording,
 } from "./transcription-session";
+import { StatusPanel } from "./transcription-status-panel";
 import { useApp } from "./workspace";
 
 export function AudioDetails({
@@ -214,8 +213,10 @@ function ModelSheet({ rootId }: { rootId: string }) {
                       }
                     }}
                   />
-                  <span className="tx-option-label">{item.name}</span>
-                  <Cost notice={item.costNotice} />
+                  <span className="tx-option-label">
+                    <span>{item.name}</span>
+                    <Cost notice={item.costNotice} />
+                  </span>
                 </label>
               ))}
             </fieldset>
@@ -226,19 +227,10 @@ function ModelSheet({ rootId }: { rootId: string }) {
   );
 }
 
-function DecisionTitle({ partial }: { partial: boolean }) {
-  return partial ? (
-    <>
-      <TriangleAlertIcon size={16} className="tx-partial" aria-hidden />
-      <b>Partial recording</b>
-    </>
-  ) : (
-    <b>Ready to organize</b>
-  );
-}
-
 function Choice({
   partial,
+  durationMs,
+  showScope,
   model,
   open,
   organize,
@@ -246,110 +238,126 @@ function Choice({
   error,
 }: {
   partial: boolean;
+  durationMs: number;
+  showScope: boolean;
   model?: Pick<RecordingConfirmation, "name" | "scope" | "costNotice">;
   open?: () => void;
   organize: () => void;
   cancel?: () => void;
   error?: unknown;
 }) {
-  const ui = useApp();
-  const description = useId();
+  const { me } = useApp();
+  const description = model
+    ? modelDescription(model, me.workspace.name)
+    : "Choose a model";
+  const title = partial ? "Partial recording" : "Ready to organize";
+  const name = model?.name ?? "Choose model";
+  const splitAt = name.lastIndexOf(" / ");
   return (
-    <div className="tx-ready">
-      <div className="tx-ready-title">
-        <DecisionTitle partial={partial} />
+    <StatusPanel
+      title={title}
+      durationMs={durationMs}
+      icon={partial ? "partial" : undefined}
+      error={error ? messageOf(error) : undefined}
+    >
+      <div
+        className="tx-model-row"
+        data-scope={showScope && model ? model.scope : undefined}
+        data-cost={model?.costNotice}
+        data-unset={!model || undefined}
+      >
+        <button
+          type="button"
+          className="tx-outline tx-pick"
+          aria-label="Thread model"
+          aria-description={description}
+          aria-haspopup={open ? "dialog" : undefined}
+          disabled={!open}
+          onClick={open}
+        >
+          <span className="tx-model-label">
+            {splitAt > 0 ? (
+              <span className="tx-model-name">
+                <span className="m-ellipsis">{name.slice(0, splitAt)}</span>
+                <span>{name.slice(splitAt + 3)}</span>
+              </span>
+            ) : (
+              <span className="m-ellipsis">{name}</span>
+            )}
+            {model && showScope && (
+              <span className="tx-scope">
+                {model.scope === "personal" ? "Personal" : "Workspace"}
+              </span>
+            )}
+          </span>
+          <ChevronDownIcon size={16} aria-hidden />
+        </button>
+        <Cost notice={model?.costNotice} />
         <button
           type="button"
           className="tx-primary tx-organize"
-          aria-describedby={
-            model ? `${description}-name ${description}` : undefined
-          }
+          aria-description={`${title}, ${description}`}
           disabled={!model}
           onClick={organize}
         >
           Organize
         </button>
       </div>
-      <div>
-        <div className="tx-model-row" id={`${description}-name`}>
-          {open ? (
-            <button
-              type="button"
-              className="tx-outline tx-pick"
-              aria-label="Thread model"
-              aria-description={model?.name}
-              aria-haspopup="dialog"
-              onClick={open}
-            >
-              <span>{model?.name ?? "Thread model"}</span>
-              <ChevronDownIcon size={16} />
-            </button>
-          ) : (
-            <b>{model?.name}</b>
-          )}
-          <Cost notice={model?.costNotice} />
-        </div>
-        {model && (
-          <p id={description}>
-            {modelDisclosure(model.scope, ui.me.workspace.name, partial)}
-          </p>
-        )}
-      </div>
       {cancel && (
         <button type="button" className="tx-outline" onClick={cancel}>
           Cancel
         </button>
       )}
-      {!!error && (
-        <span role="alert" className="tx-error">
-          {messageOf(error)}
-        </span>
-      )}
-    </div>
+    </StatusPanel>
   );
 }
 
 export function ModelPanel({
   entry,
   partial,
+  durationMs,
 }: {
   entry: PhoneSelection;
   partial: boolean;
+  durationMs: number;
 }) {
   const ui = useApp();
   const recordings = usePhoneRecordings();
   const { query, models, model } = useOptions(entry);
-  if (unavailable(query.error)) return null;
+  if (unavailable(query.error))
+    return (
+      <StatusPanel title="Waiting for the organizer" durationMs={durationMs} />
+    );
   if (!models.length) {
     if (query.isPending)
       return (
-        <div className="tx-ready" role="status">
-          <div className="tx-ready-title">
-            <DecisionTitle partial={partial} />
-          </div>
-        </div>
+        <StatusPanel
+          title="Loading models"
+          durationMs={durationMs}
+          icon="loading"
+        />
       );
     return (
-      <div className="tx-ready">
-        <div className="tx-ready-title">
-          <CircleAlertIcon className="tx-error" size={16} />
-          <b>No model available</b>
-          <button
-            type="button"
-            className="tx-outline"
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-          >
-            <RotateCwIcon size={16} />
-            Try again
-          </button>
-        </div>
-        <p>
-          {query.error
+      <StatusPanel
+        title="No model available"
+        durationMs={durationMs}
+        icon="error"
+        reason={
+          query.error
             ? messageOf(query.error)
-            : "Ask an admin to connect a workspace model."}
-        </p>
-      </div>
+            : "Ask an admin to connect a workspace model."
+        }
+      >
+        <button
+          type="button"
+          className="tx-outline"
+          disabled={query.isFetching}
+          onClick={() => void query.refetch()}
+        >
+          <RotateCwIcon size={16} aria-hidden />
+          Try again
+        </button>
+      </StatusPanel>
     );
   }
   return (
@@ -362,6 +370,10 @@ export function ModelPanel({
         model?.costNotice,
       ])}
       partial={partial}
+      durationMs={durationMs}
+      showScope={
+        entry.isPrivate || models.some((item) => item.scope === "personal")
+      }
       model={model}
       error={entry.error}
       open={() => ui.show("Thread model", <ModelSheet rootId={entry.rootId} />)}
@@ -375,7 +387,11 @@ export function ModelPanel({
 
 // Only a retry of a previously bound recording can request this confirmation.
 // Dismissal or navigation resolves the client's outstanding request as denied.
-export function useLegacyConfirmation(rootId: string, partial: boolean) {
+export function useLegacyConfirmation(
+  rootId: string,
+  partial: boolean,
+  durationMs: number,
+) {
   const [notice, setNotice] = useState<RecordingConfirmation>();
   const resolve = useRef<(value: boolean) => void>(undefined);
   const active = useRef<string>(undefined);
@@ -403,6 +419,8 @@ export function useLegacyConfirmation(rootId: string, partial: boolean) {
     panel: notice && (
       <Choice
         partial={partial}
+        durationMs={durationMs}
+        showScope
         model={notice}
         organize={() => answer(true)}
         cancel={() => answer(false)}

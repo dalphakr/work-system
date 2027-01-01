@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import * as React from "react";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
+import { Composer } from "./composer";
 import {
   ComposerContext,
   type ComposerContextProps,
@@ -130,8 +131,129 @@ export const ChannelWritingModes: Story = {
   },
 };
 
+export const ChannelModeFit: Story = {
+  render: () => (
+    <div data-testid="pane" style={{ width: 390 }}>
+      <ChannelModes />
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    const names = ["Write", "Write with AI", "Transcribe"];
+    const labels = names.map((name) => canvas.getByText(name));
+    const visible = () => labels.map((label) => label.offsetWidth > 0);
+    const write = canvas.getByRole("tab", { name: "Write" });
+    const ai = canvas.getByRole("tab", { name: "Write with AI" });
+    await waitFor(() => expect(visible()).toEqual([false, false, false]));
+    write.focus();
+    await userEvent.keyboard("{ArrowRight}");
+    await waitFor(() =>
+      expect(
+        page.getByRole("tooltip", { name: "Write with AI" }),
+      ).toBeVisible(),
+    );
+    await expect(write).toHaveAttribute("aria-selected", "true");
+    canvas.getByTestId("pane").style.width = "480px";
+    await waitFor(() => expect(visible()).toEqual([true, true, true]));
+    await expect(ai).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(visible()).toEqual([false, false, false]));
+    await expect(ai).toHaveAttribute("aria-selected", "true");
+  },
+};
+
 export const TabletWritingModes: Story = {
   render: () => <ChannelModes tablet />,
+};
+
+export const ProjectAgentFit: Story = {
+  args: { context: "channel", currentIssue: { onClick: fn() } },
+  render: ({ currentIssue }) => (
+    <div data-testid="project-pane" style={{ width: 314 }}>
+      <Composer
+        contextBar={{
+          context: "channel",
+          currentIssue,
+          writingMode: {
+            value: "write-with-ai",
+            transcription: { onSelect: fn() },
+            onSetUpAgent: fn(),
+          },
+        }}
+        placeholder="Draft a prompt…"
+        sendDisabled
+      />
+    </div>
+  ),
+  play: async ({ canvasElement, args }) => {
+    const canvas = within(canvasElement);
+    const page = within(canvasElement.ownerDocument.body);
+    const pane = canvas.getByTestId("project-pane");
+    const setup = canvas.getByRole("button", { name: "Set up agent" });
+    const issue = canvas.getByRole("button", { name: "No current issue" });
+    const modes = canvas.getByRole("tablist", { name: "Writing mode" });
+    const checkFit = async (width: number, folded: boolean) => {
+      pane.style.width = `${width}px`;
+      await waitFor(() => {
+        expect(issue.hasAttribute("data-folded-issue")).toBe(folded);
+        const bounds = issue.getBoundingClientRect();
+        if (folded) expect(bounds.width).toBe(28);
+        else expect(issue).toHaveTextContent("No current issue");
+        const row = modes.getBoundingClientRect();
+        const action = setup.getBoundingClientRect();
+        expect(bounds.top + bounds.height / 2).toBe(row.top + row.height / 2);
+        if (width < 372) {
+          expect(action.top - row.bottom).toBe(6);
+        } else {
+          expect(action.top + action.height / 2).toBe(row.top + row.height / 2);
+          expect(bounds.left - action.right).toBeGreaterThanOrEqual(4);
+        }
+        expect(bounds.right).toBeLessThanOrEqual(
+          pane.getBoundingClientRect().right,
+        );
+      });
+    };
+    await checkFit(314, true);
+    setup.focus();
+    await checkFit(371, true);
+    await checkFit(372, true);
+    await checkFit(314, true);
+    await expect(setup).toHaveFocus();
+    await userEvent.tab();
+    await expect(issue).toHaveFocus();
+    await expect(await page.findByRole("tooltip")).toHaveTextContent(
+      "No current issue · Link local folder",
+    );
+    await userEvent.keyboard("{Enter}");
+    await expect(args.currentIssue?.onClick).toHaveBeenCalled();
+    await checkFit(384, true);
+    await checkFit(474, false);
+    await checkFit(314, true);
+    await expect(issue).toHaveFocus();
+  },
+};
+
+export const NarrowChannelAgentSetup: Story = {
+  args: { context: "channel", currentIssue: undefined },
+  render: ProjectAgentFit.render,
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const setup = canvas.getByRole("button", { name: "Set up agent" });
+    const types = canvas.getByRole("tablist", { name: "Message type" });
+    const modes = canvas.getByRole("tablist", { name: "Writing mode" });
+    const panel = canvasElement.querySelector('[data-slot="composer-panel"]');
+    const context = setup.closest('[data-slot="composer-context"]');
+    await waitFor(() => {
+      const button = setup.getBoundingClientRect();
+      expect(button.height).toBe(28);
+      expect(button.left).toBe(types.getBoundingClientRect().left);
+      expect(button.top - modes.getBoundingClientRect().bottom).toBe(6);
+      expect(panel?.getBoundingClientRect().top).toBe(button.bottom + 8);
+      expect(context).toHaveStyle({ boxShadow: "none" });
+      expect(panel).toHaveStyle({ boxShadow: "none" });
+    });
+  },
 };
 
 // One row per Figma variant row. Values match the Figma instances.

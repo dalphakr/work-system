@@ -61,7 +61,7 @@ export interface AgentFileDiffProps extends AgentDiffControls {
 
 export interface AgentChangeSummaryProps {
   files: readonly AgentChangedFile[];
-  /** The originating device's explanation when the run's files cannot be restored. */
+  /** Actionable restore feedback from the originating device. */
   restoreUnavailableReason?: string;
   onOpenFile?: (path: string) => void;
   /** Opens Local changes on the device that ran the Agent. */
@@ -258,13 +258,14 @@ export function AgentChangeSummary({
 }: AgentChangeSummaryProps) {
   const hasFiles = files.length > 0;
   if (!hasFiles && !restoreUnavailableReason && !restoredAt) return null;
+  const showUndo = onUndoFileChanges && !restoredAt;
   return (
     <section
       aria-label="Files changed"
       data-slot="agent-change-summary"
-      className={`flex min-w-0 flex-col gap-2 text-foreground ${fileTitleLayout}`}
+      className={`flex min-w-0 flex-col rounded-lg border bg-background text-foreground ${fileTitleLayout}`}
     >
-      <header className="flex flex-wrap items-center gap-2">
+      <header className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2 pr-1 pl-3 @max-[348px]/agent-files:gap-x-1">
         {hasFiles && (
           <>
             <span className="text-sm font-medium">
@@ -275,35 +276,44 @@ export function AgentChangeSummary({
             <AgentLineChanges files={files} />
           </>
         )}
+        {(showUndo || onOpenChanges) && (
+          <div
+            className={cn(
+              "ml-auto flex min-w-0 flex-wrap items-center gap-1",
+              showUndo &&
+                onOpenChanges &&
+                "@max-[460px]/agent-files:basis-full @max-[460px]/agent-files:-ml-2",
+            )}
+          >
+            {showUndo && (
+              <Button
+                size="xs"
+                variant="ghost"
+                onClick={() => onUndoFileChanges()}
+              >
+                <Undo2Icon aria-hidden /> Undo file changes
+              </Button>
+            )}
+            {onOpenChanges && (
+              <Button size="xs" variant="ghost" onClick={() => onOpenChanges()}>
+                View local changes <ArrowRightIcon aria-hidden />
+              </Button>
+            )}
+          </div>
+        )}
         {restoreUnavailableReason && (
-          <p className="min-w-0 text-sm wrap-anywhere text-muted-foreground">
+          <p className="min-w-0 basis-full text-sm wrap-anywhere text-muted-foreground">
             {restoreUnavailableReason}
           </p>
         )}
         {restoredAt && (
-          <p className="min-w-0 text-sm text-muted-foreground">
+          <p className="min-w-0 basis-full text-sm text-muted-foreground">
             Files restored · {restoredAt}
           </p>
         )}
-        <div className="ml-auto flex items-center gap-1">
-          {onUndoFileChanges && !restoredAt && (
-            <Button
-              size="xs"
-              variant="ghost"
-              onClick={() => onUndoFileChanges()}
-            >
-              <Undo2Icon aria-hidden /> Undo file changes
-            </Button>
-          )}
-          {onOpenChanges && (
-            <Button size="xs" variant="ghost" onClick={() => onOpenChanges()}>
-              View local changes <ArrowRightIcon aria-hidden />
-            </Button>
-          )}
-        </div>
       </header>
       {hasFiles && (
-        <div className="min-w-0 rounded-lg border">
+        <div className="min-w-0 border-t">
           {files.map((file) => (
             <ChangedFileItem
               key={file.path}

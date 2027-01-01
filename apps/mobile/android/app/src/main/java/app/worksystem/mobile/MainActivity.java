@@ -66,7 +66,6 @@ public final class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
-        RoomVault.shared(this).foreground();
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             showFailure("Update Android System WebView, then reopen Work System.");
             return;

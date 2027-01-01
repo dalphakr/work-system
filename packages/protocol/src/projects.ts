@@ -11,6 +11,7 @@ import {
 } from "./pull-description-data.ts";
 import {
   reviewDataComments,
+  reviewedChange,
   savedDataComment,
 } from "./review-data-comments.ts";
 
@@ -1543,7 +1544,10 @@ export const reviewDetails = {
     name: "projects.pull.timeline",
     description: "Read pull request activities, reviews and anchored comments",
     agentReadable: true,
-    input: pullRef.extend({ includeDataComments: z.literal(true).optional() }),
+    input: pullRef.extend({
+      includeDataComments: z.literal(true).optional(),
+      includeDataContext: z.literal(true).optional(),
+    }),
     output: z.object({
       dataComments: z
         .array(
@@ -1551,6 +1555,7 @@ export const reviewDetails = {
             threadId: z.uuid().optional(),
             reviewId: id,
             outdated: z.boolean(),
+            currentChange: reviewedChange.optional(),
           }),
         )
         .optional(),
@@ -1587,6 +1592,8 @@ export const reviewDetails = {
           ]),
           headSha: id,
           body: z.string(),
+          /** A generated parent label. The discussion itself contains the data notes. */
+          generatedDataSummary: z.literal(true).optional(),
           createdAt: z.string(),
         }),
       ),

@@ -33,10 +33,27 @@ test("the tablet uses the desktop composer and server activity without device co
   );
   const context = (props) =>
     renderToStaticMarkup(h(ComposerContext, { context: "thread", ...props }));
-  const draft = context({ tablet: true });
-  assert.match(draft, />Thread</);
-  assert.match(draft, />Issue</);
+  const reason = "Issues can only be created in project channels";
+  const draft = context({ tablet: true, issueDisabled: reason });
+  const types = JSDOM.fragment(draft).querySelector(
+    '[role="tablist"][aria-label="Message type"]',
+  );
+  assert.ok(types);
+  assert.equal(types.textContent, "");
+  assert.equal(types.querySelectorAll('[role="tab"] > svg').length, 2);
+  const [thread, issue] = types.querySelectorAll('[role="tab"]');
+  assert.equal(thread.getAttribute("aria-label"), "Thread");
+  assert.equal(thread.getAttribute("aria-selected"), "true");
+  assert.equal(issue.getAttribute("aria-label"), "Issue");
+  assert.equal(issue.getAttribute("aria-disabled"), "true");
+  assert.equal(issue.getAttribute("aria-description"), reason);
   assert.doesNotMatch(draft, /Set up agent|Write with AI|Writing mode/);
+  const table = JSDOM.fragment(
+    context({ context: "data-channel", tablet: true }),
+  );
+  const tableIssue = table.querySelector('[role="tab"][aria-label="Issue"]');
+  assert.equal(tableIssue.getAttribute("aria-disabled"), "true");
+  assert.match(tableIssue.getAttribute("aria-description"), /project channel/);
   assert.match(
     context({ tablet: true, compose: "issue" }),
     /composer-issue-fields/,

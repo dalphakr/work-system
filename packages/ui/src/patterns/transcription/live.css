@@ -1,3 +1,40 @@
+[data-transcription="live"],
+[data-transcription="expanded"] {
+  --speech-target: 28px;
+  --speech-clearance: 38px;
+}
+[data-transcription][data-tablet] {
+  --speech-target: 44px;
+  --speech-clearance: 42px;
+}
+.ws-live-head {
+  position: relative;
+  min-height: 45px;
+  flex: none;
+}
+.ws-live-head > span {
+  max-width: calc(50% - 30px);
+}
+.ws-live-head .ws-transcript-toggle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 8px;
+}
+.ws-live-head .ws-transcript-toggle:is(:hover, :active) {
+  background: var(--muted);
+}
+.ws-live-preview {
+  position: relative;
+  min-width: 0;
+  padding-block: 20px 8px;
+  --speech-limit: 64px;
+  --speech-clearance: 23px;
+}
+[data-tablet] > .ws-live-preview {
+  --speech-clearance: 31px;
+}
 /* Grow above the controls only as far as the visible turns need. */
 .ws-live-exchange {
   --lines: 3;
@@ -42,6 +79,12 @@
 .ws-live-turn:only-child [data-words] {
   max-height: calc(20px * var(--lines));
 }
+.ws-live-exchange.ws-live-history,
+.ws-live-history .ws-live-turn [data-words],
+.ws-live-history .ws-live-turn:only-child [data-words] {
+  max-height: none;
+  overflow: visible;
+}
 .ws-interim::after {
   content: "";
   display: inline-block;
@@ -52,7 +95,22 @@
   margin-left: 2px;
   margin-right: -3.5px;
 }
+@container (width > 600px) {
+  .ws-live-history .ws-live-turn {
+    display: grid;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    align-items: start;
+  }
+  .ws-live-history .ws-live-turn > :first-child {
+    position: sticky;
+    top: 0;
+  }
+}
 @container (max-width: 760px) {
+  .ws-live-preview {
+    --speech-limit: 84px;
+  }
   .ws-live-exchange {
     --lines: 4;
     --name: 96px;
@@ -60,6 +118,9 @@
   }
 }
 @container (max-width: 600px) {
+  .ws-live-preview {
+    --speech-limit: 124px;
+  }
   .ws-live-exchange {
     display: block;
     max-height: calc(20px * (var(--lines) + 2) + 4px);
@@ -75,6 +136,22 @@
   }
   .ws-live-turn:only-child [data-words] {
     max-height: calc(20px * (var(--lines) + 1));
+  }
+  [data-above]:not([data-below])
+    .ws-live-history
+    .ws-live-turn:last-child
+    > :first-child {
+    position: sticky;
+    top: 0;
+    background: var(--background);
+    z-index: 1;
+  }
+  [data-last-long]:not([data-below])
+    .ws-live-history
+    .ws-live-turn:last-child
+    > :first-child {
+    border-bottom: var(--lead) solid var(--background);
+    margin-bottom: calc(-1 * var(--lead));
   }
 }
 [data-slot="channel-screen"]:has([data-transcription="expanded"])

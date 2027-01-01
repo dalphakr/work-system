@@ -67,8 +67,21 @@ export type RecordingSelection = {
   channelId: string;
   isPrivate: boolean;
   incomplete?: boolean;
-  // Local vault deadline in epoch milliseconds, available once the row exists.
+  // Deprecated. Kept for older clients only. Device recordings do not expire.
   expires?: number;
+};
+export type RecordingOriginal = {
+  rootId: string;
+  channelId: string;
+  recordedAt?: string;
+  durationMs: number;
+  source: TranscriptionSource;
+  isPrivate: boolean;
+  incomplete: boolean;
+};
+export type RecordingRetention = {
+  deleteAfterOrganizing: boolean;
+  originals: RecordingOriginal[];
 };
 export type RecordingConfirmation = {
   name: string;
@@ -112,6 +125,10 @@ export interface TranscriptionClient {
   subscribeSelection(
     listener: (recording: RecordingSelection) => void,
   ): () => void;
+  getRecordingRetention(): Promise<RecordingRetention>;
+  setDeleteAfterOrganizing(enabled: boolean): Promise<void>;
+  deleteOriginal(rootId: string): Promise<void>;
+  subscribeRetention(listener: () => void): () => void;
   getSelection(rootId: string): Promise<RecordingSelection | undefined>;
   organize(rootId: string, model: TranscriptionModel): Promise<void>;
   devices(): Promise<CaptureDevices>;
@@ -160,6 +177,7 @@ import {
   localEngine,
 } from "./transcription-processing.ts";
 import {
+  accessLost,
   canUsePersonal,
   DevicePublisher,
   failureStatus,
@@ -171,6 +189,7 @@ import {
   appendPart,
   endRecording,
   forgetMeeting,
+  hasDeviceVault,
   type LocalMeeting,
   needsConsent,
   openMeeting,
@@ -410,8 +429,7 @@ class Controller implements TranscriptionClient {
         channelId: row.channelId,
       });
     } catch (e) {
-      if ([401, 403, 404, 410].includes(failureStatus(e)))
-        await forgetMeeting(row.id, row.scope);
+      if (!this.disposed && accessLost(e)) await this.publisher.archive(row);
       return;
     }
     if (
@@ -455,8 +473,9 @@ class Controller implements TranscriptionClient {
         );
         if (s.closed) return;
         if (reply.phase === "discarding") return this.discardHost(s);
-        if (["declined", "discarded", "posted"].includes(reply.phase))
-          return this.drop(s);
+        if (reply.phase === "discarded") return this.drop(s);
+        if (reply.phase === "posted" || reply.phase === "declined")
+          return this.closeUnposted(s);
         if (reply.phase === "stopping" && reply.isPrivate && reply.stopPermit)
           row.stopPermit = reply.stopPermit;
       } catch (e) {
@@ -464,8 +483,8 @@ class Controller implements TranscriptionClient {
         if (pairExpired(e)) {
           detach(row);
           s.role = "owner";
-        } else if ([401, 403, 404, 410].includes(failureStatus(e))) {
-          return this.drop(s);
+        } else if (accessLost(e)) {
+          return this.closeUnposted(s);
         }
       }
     }
@@ -531,12 +550,22 @@ class Controller implements TranscriptionClient {
       this.selections.delete(fn);
     };
   };
+  getRecordingRetention() {
+    return this.publisher.getRecordingRetention();
+  }
+  setDeleteAfterOrganizing(enabled: boolean) {
+    return this.publisher.setDeleteAfterOrganizing(enabled);
+  }
+  deleteOriginal(rootId: string) {
+    return this.publisher.deleteOriginal(rootId);
+  }
+  subscribeRetention = (listener: () => void) =>
+    this.publisher.subscribeRetention(listener);
   async getSelection(rootId: string) {
-    const selection = this.ending.get(rootId)?.selection;
-    if (!selection) return this.publisher.getSelection(rootId);
-    if (selection.expires !== undefined && selection.expires <= Date.now())
-      return;
-    return selection;
+    if (this.disposed) return;
+    return (
+      this.ending.get(rootId)?.selection ?? this.publisher.getSelection(rootId)
+    );
   }
   async organize(rootId: string, model: TranscriptionModel) {
     // The picker may submit synchronously, including before the file is decoded.
@@ -551,7 +580,6 @@ class Controller implements TranscriptionClient {
     const selection = Object.freeze({
       rootId,
       channelId: s.channelId,
-      ...(s.row && { expires: s.row.expires }),
       ...(s.row?.incomplete && { incomplete: true }),
       isPrivate:
         !!s.changingPrivacy?.isPrivate ||
@@ -690,7 +718,7 @@ class Controller implements TranscriptionClient {
         AbortSignal.any([s.abort.signal, AbortSignal.timeout(3500)]),
       );
     } catch (e) {
-      if (!networkFailure(e) || s.role !== "owner") throw e;
+      if (accessLost(e) || !networkFailure(e) || s.role !== "owner") throw e;
     }
   }
   private async startSession(s: Session, input: StartTranscription) {
@@ -771,14 +799,6 @@ class Controller implements TranscriptionClient {
       signal.throwIfAborted();
       if (input.source === "file") {
         if (!input.file) throw new Error("Choose an audio file.");
-        // File selection fires before the vault opens. Refresh lookups without
-        // mutating the original event or opening the picker a second time.
-        const ending = this.ending.get(s.id);
-        if (ending)
-          ending.selection = Object.freeze({
-            ...ending.selection,
-            expires: row.expires,
-          });
         await importAudio(input.file, signal, (chunk) =>
           appendPart(row, chunk),
         );
@@ -832,7 +852,7 @@ class Controller implements TranscriptionClient {
         const link = await this.exchange(s, "decline").catch(() => undefined);
         if (link?.phase === "discarding") return this.discardHost(s);
       }
-      await this.drop(s);
+      await this.closeUnposted(s);
       const explanation = safeDeviceError(
         e,
         input.microphoneId === microphoneOffId,
@@ -1080,15 +1100,42 @@ class Controller implements TranscriptionClient {
       })
       .catch(() => {});
   }
-  private async drop(s: Session) {
+  private async closeInput(s: Session) {
     s.closed = true;
-    s.discardPending = true;
+    if (!s.recorder) s.abort.abort();
     clearInterval(s.sync);
-    s.abort.abort();
     s.live?.stop();
     await s.opening?.catch(() => {});
     await this.stopInput(s);
     await s.writes;
+    s.abort.abort();
+  }
+  // Closing the workspace or losing channel access is never a discard.
+  private async closeUnposted(s: Session) {
+    try {
+      await this.closeInput(s);
+      const row = s.row;
+      if (!row || s.discardPending) return;
+      if (this.disposed) {
+        // Native vaults restore an interrupted capture only after rechecking
+        // access. An abandoned browser capture cannot be resumed by another tab.
+        if (row.key && !hasDeviceVault() && row.durationMs)
+          await saveMeeting({ ...row, state: "archived", incomplete: true });
+        return;
+      }
+      if (row.durationMs) await this.publisher.archive(row);
+      else await forgetMeeting(row.id, row.scope);
+    } finally {
+      if (s === this.session) {
+        this.session = undefined;
+        this.reset();
+      }
+    }
+  }
+  private async drop(s: Session) {
+    s.discardPending = true;
+    s.abort.abort();
+    await this.closeInput(s);
     if (s.row) {
       // Persist deletion intent across restarts. Still attempt erasure when a
       // full disk prevents writing the marker. Never acknowledge a failed erase.
@@ -1163,15 +1210,18 @@ class Controller implements TranscriptionClient {
       throw error;
     }
     await s.writes;
-    if (s.closed || this.disposed) return;
+    if (s.closed || this.disposed) {
+      prepared?.dispose();
+      return;
+    }
     if ((row.source === "call" || row.source === "mac") && !s.heard?.has("app"))
       row.incomplete = true;
     if (s.role === "host" && !row.stopPermit) {
       try {
         const state = await this.exchange(s, "stop");
         if (state.phase === "discarding") return this.discardHost(s);
-        if (state.phase === "discarded" || state.phase === "declined")
-          return this.drop(s);
+        if (state.phase === "discarded") return this.drop(s);
+        if (state.phase === "declined") return this.closeUnposted(s);
         if (!state.stopPermit) throw new Error("Confirm Stop on the Mac.");
         if (row.isPrivate && !state.isPrivate)
           throw new Error("The recording must stay private.");
@@ -1208,6 +1258,7 @@ class Controller implements TranscriptionClient {
       }
     }
     if (needsConsent(row)) {
+      prepared?.dispose();
       // A remote Stop may already have frozen the audience and the permit.
       // Keep the recording unposted until a local user confirms or discards.
       s.stopping = undefined;
@@ -1228,6 +1279,7 @@ class Controller implements TranscriptionClient {
     s.closed = true;
     this.session = undefined;
     if (!row.durationMs) {
+      prepared?.dispose();
       s.abort.abort();
       await forgetMeeting(row.id, row.scope);
       this.set({
@@ -1241,6 +1293,7 @@ class Controller implements TranscriptionClient {
     try {
       await endRecording(row);
     } catch (e) {
+      prepared?.dispose();
       s.abort.abort();
       this.set({
         phase: "error",
@@ -1349,8 +1402,8 @@ class Controller implements TranscriptionClient {
       await this.apply(s, await this.exchange(s));
     } catch (e) {
       if (s.closed || this.session !== s) return;
-      if ([401, 403, 404, 410].includes(failureStatus(e))) {
-        await this.drop(s);
+      if (accessLost(e)) {
+        await this.closeUnposted(s);
         throw new Error("Access changed. Recording has stopped.");
       }
       // Transient failures are retried by the paired heartbeat. A signed
@@ -1427,11 +1480,8 @@ class Controller implements TranscriptionClient {
                 error:
                   "The Mac connection ended. Check the recording on your Mac.",
               });
-            } else if (
-              !networkFailure(e) &&
-              (!linked || [401, 403, 404, 410].includes(failureStatus(e)))
-            ) {
-              await this.drop(s);
+            } else if (accessLost(e) || (!networkFailure(e) && !linked)) {
+              await this.closeUnposted(s);
               this.set({
                 phase: "error",
                 error: "Access changed. Recording has stopped.",
@@ -1487,12 +1537,13 @@ class Controller implements TranscriptionClient {
     if (response.phase === "posted") {
       // A recovered Mac can learn about an already committed root while
       // waiting. Retire its sealed job as well as the phone's control state.
-      await this.drop(s);
+      await this.closeUnposted(s);
       this.changed(s);
       return;
     }
     if (response.phase === "declined" || response.phase === "discarded") {
-      await this.drop(s);
+      if (response.phase === "discarded") await this.drop(s);
+      else await this.closeUnposted(s);
       if (response.phase === "declined")
         this.set({
           phase: "error",
@@ -1640,7 +1691,8 @@ class Controller implements TranscriptionClient {
     this.selections.clear();
     this.ending.clear();
     clients.delete(clientKey(this.options));
-    if (this.session) void this.drop(this.session).catch(() => {});
+    if (this.session && !this.session.closed)
+      void this.closeUnposted(this.session).catch(() => {});
     void this.voice?.().catch(() => {});
   }
 }

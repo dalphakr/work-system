@@ -145,9 +145,19 @@ test("review an Issue's standalone data PR, upload a new version and confirm com
             "Standalone cascade review",
           );
           await B.getByRole("tab", { name: /Summary/ }).click();
-          await expect(
-            B.locator('[data-slot="summary-group"]').first(),
-          ).toBeVisible();
+          const group = B.locator('[data-slot="summary-group"]').first();
+          await expect(group).toBeVisible();
+          await expect(group).toContainText("01 / 01");
+          expect(
+            await group.evaluate((item) => {
+              const list = item.closest('[data-slot="reply-list"]');
+              if (!list) throw Error("Missing pull request body");
+              return (
+                item.getBoundingClientRect().left -
+                list.getBoundingClientRect().left
+              );
+            }),
+          ).toBe(16);
           await B.getByRole("button", {
             name: "web_input",
             exact: true,

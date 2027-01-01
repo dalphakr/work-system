@@ -101,6 +101,35 @@
 .m-file-document .work-markdown-body :is(h1, h2, h3) + * {
   margin-top: 8px;
 }
+/* A phone keeps the compact file scale in either orientation. */
+.m-file-document .m-markdown > .work-markdown-body {
+  > :is(h1, h2) {
+    text-wrap: balance;
+  }
+  > h2 {
+    font-size: var(--text-xl, 1.25rem);
+  }
+  > h4 {
+    font-size: var(--text-heading-5, 1rem);
+    line-height: calc(var(--spacing) * 5.5);
+  }
+  > :is(p, ul, ol, table, .work-markdown-table)
+    + :is(p, ul, ol, table, .work-markdown-table) {
+    margin-block-start: calc(var(--spacing) * 3.5);
+  }
+  > * + :is(h1, h2) {
+    margin-block-start: calc(var(--spacing) * 7);
+  }
+  > * + :is(h3, h4, h5, h6) {
+    margin-block-start: calc(var(--spacing) * 6);
+  }
+  > :is(h1, h2, h3, h4, h5, h6) + :is(p, ul, ol, table, .work-markdown-table) {
+    margin-block-start: calc(var(--spacing) * 3);
+  }
+  > :is(h1, h2, h3, h4, h5, h6) + :is(h1, h2, h3, h4, h5, h6) {
+    margin-block-start: calc(var(--spacing) * 4);
+  }
+}
 .m-file-document .work-markdown-body :is(ul, ol) {
   padding-left: 22px;
   display: grid;

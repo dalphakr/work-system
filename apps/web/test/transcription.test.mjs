@@ -10,6 +10,7 @@ import {
   recordingRoot,
   topicPost,
 } from "../src/features/conversations/transcription/native.ts";
+import { isIgnoredScrollTarget } from "../src/frame-scroll.ts";
 
 const dialog = () => document.querySelector('[role="dialog"]');
 const buttons = (name, root = dialog()) =>
@@ -1230,15 +1231,15 @@ test("iPad never grants paired consent and shows the waiting receipt only for a 
   await until(() => body().includes("Confirm the model on your Mac."));
   assert.doesNotMatch(body(), /Paused/);
   update({ phase: "idle", rootId: undefined, awaitingMacConsent: undefined });
-  await until(() => !body().includes("Transcribed conversation"));
+  await until(() => !document.querySelector('[aria-label="Recording status"]'));
   update({ phase: "stopping", rootId: "posted", isPrivate: false });
-  await until(() => !body().includes("Transcribed conversation"));
+  await until(() => !document.querySelector('[aria-label="Recording status"]'));
   posted();
   update({ phase: "idle", rootId: undefined });
   await delay(15);
   assert.doesNotMatch(body(), /Saving transcript|Organize/);
   show(h("div", null, h(Feed, { rows: [{ id: "posted" }] }), view));
-  await until(() => !body().includes("Transcribed conversation"));
+  await until(() => !document.querySelector('[aria-label="Recording status"]'));
 });
 
 test("Failed receipts expose the pinned alias and retry to the recorder only", async (t) => {
@@ -1291,6 +1292,10 @@ test("Failed receipts expose the pinned alias and retry to the recorder only", a
   ]) {
     render({ ...failed, status });
     assert.ok(body().includes(label));
+    const card = document.querySelector('[aria-label="Recording status"]');
+    assert.ok(card?.textContent.includes(label));
+    assert.match(card.textContent, /Step [123] of 3/);
+    assert.equal(card.querySelectorAll("[data-transcription]").length, 0);
     assert.doesNotMatch(body(), /Private writer|Try again/);
   }
   render({ ...failed, status: "ready" });
@@ -1448,7 +1453,7 @@ test("Usage links an accessible transcript and withholds denied, missing and del
   assert.equal(text().match(/Private/g)?.length, 5);
 });
 
-test("Live captions keep recent speech separate from the draft and expose interrupted capture", async (t) => {
+test("Live captions keep scrollable history separate from drafts and interrupted capture", async (t) => {
   const { h, show, loader, user } = await setup(t);
   const { LiveCapture } = await loader.ssrLoadModule(
     "@work-system/ui/patterns/transcription/live",
@@ -1476,9 +1481,11 @@ test("Live captions keep recent speech separate from the draft and expose interr
     avatar: () => undefined,
   };
   show(h(LiveCapture, props));
-  assert.doesNotMatch(document.body.textContent, /Should we start/);
-  assert.match(document.body.textContent, /Do we have a draft/);
-  assert.match(document.body.textContent, /still tentative/);
+  const preview = document.querySelector('[aria-label="Recent speech"]');
+  assert.match(preview.textContent, /Should we start/);
+  assert.match(preview.textContent, /Do we have a draft/);
+  assert.match(preview.textContent, /still tentative/);
+  assert.equal(preview.querySelector("button, [role=alert]"), null);
   assert.equal(document.querySelector("label").textContent, "Private");
   assert.equal(
     document.querySelector('[role="alert"]').textContent,
@@ -1490,6 +1497,150 @@ test("Live captions keep recent speech separate from the draft and expose interr
   assert.match(document.body.textContent, /Should we start/);
   await user.click(button("Stop", document));
   assert.deepEqual(actions, ["resume", "write", "expand", "stop"]);
+});
+
+test("Compact and expanded speech follow until scrolled away and resume by arrow or manual return", async (t) => {
+  const { h, show, loader, user } = await setup(t);
+  const { LiveCapture } = await loader.ssrLoadModule(
+    "@work-system/ui/patterns/transcription/live",
+  );
+  // Supply the scroll geometry that jsdom cannot lay out.
+  let height = 100;
+  let content = 400;
+  t.mock.getter(Element.prototype, "clientHeight", function () {
+    return this.hasAttribute("data-scroll") ? height : 0;
+  });
+  t.mock.getter(Element.prototype, "scrollHeight", function () {
+    return this.hasAttribute("data-scroll") ? content : 0;
+  });
+  let resize;
+  globalThis.ResizeObserver = class extends ResizeObserver {
+    constructor(callback) {
+      super();
+      this.callback = callback;
+    }
+    observe(node) {
+      if (node.hasAttribute("data-scroll")) resize = this.callback;
+    }
+  };
+  let toggles = 0;
+  const jump = () => button("Jump to latest", document);
+  for (const expanded of [false, true]) {
+    const render = (turns = original, paused = false) =>
+      show(
+        h(LiveCapture, {
+          state: { turns, elapsedMs: 5000, isPrivate: true },
+          expanded,
+          tablet: true,
+          draft: true,
+          size: "standard",
+          paused,
+          avatar: () => undefined,
+          onToggle: () => toggles++,
+        }),
+      );
+    height = 100;
+    content = 400;
+    render();
+    const fold = button(
+      expanded ? "Collapse transcript" : "Expand transcript",
+      document,
+    );
+    assert.equal(fold.getAttribute("aria-expanded"), String(expanded));
+    assert.ok(
+      fold.querySelector(
+        expanded ? ".lucide-chevron-down" : ".lucide-chevron-up",
+      ),
+    );
+    assert.equal(
+      document.querySelectorAll('button[aria-label$=" transcript"]').length,
+      1,
+    );
+    const port = document.querySelector("[data-scroll]");
+    const stop = button("Stop", document);
+    // Automatic speech scrolling in the channel behind a drawer must not retract it.
+    assert.equal(isIgnoredScrollTarget(port), true);
+    assert.equal(
+      port.getAttribute("aria-label"),
+      expanded ? "Transcript history" : "Recent speech",
+    );
+    assert.equal(port.contains(fold) || port.contains(stop), false);
+    assert.equal(port.tabIndex, 0);
+    const edges = async (above, below) => {
+      await until(
+        () =>
+          port.hasAttribute("data-above") === above &&
+          port.hasAttribute("data-below") === below &&
+          !!jump() === below,
+      );
+    };
+    const scroll = (y) => {
+      port.scrollTop = y;
+      port.dispatchEvent(new Event("scroll"));
+    };
+    assert.equal(port.scrollTop, 300);
+    await edges(true, false);
+    scroll(0);
+    await edges(false, true);
+    scroll(295);
+    await edges(true, true);
+    const appended = [
+      ...original,
+      { ...original[0], id: "later", text: "Wait for approval." },
+    ];
+    content = 520;
+    render(appended, true);
+    assert.equal(port.scrollTop, 295);
+    await edges(true, true);
+    assert.equal(jump().textContent, "");
+    assert.ok(jump().querySelector(".lucide-arrow-down"));
+    assert.equal(port.contains(jump()), false);
+    await user.click(jump());
+    assert.equal(port.scrollTop, 420);
+    await edges(true, false);
+    content = 570;
+    render(appended);
+    assert.equal(port.scrollTop, 470);
+    assert.match(port.textContent, /Wait for approval/);
+    scroll(40);
+    await edges(true, true);
+    jump().focus();
+    await user.keyboard("{Enter}");
+    await edges(true, false);
+    assert.equal(document.activeElement, port);
+    scroll(200);
+    await edges(true, true);
+    scroll(470);
+    await edges(true, false);
+    height = 80;
+    resize();
+    assert.equal(port.scrollTop, 490);
+    content = 600;
+    render([...appended, { ...original[1], id: "last" }]);
+    assert.equal(port.scrollTop, 520);
+    // The next speech update may reach React before the browser delivers scroll.
+    port.scrollTop = 350;
+    content = 640;
+    render(appended);
+    await edges(true, true);
+    assert.equal(port.scrollTop, 350);
+    port.scrollTop = 560;
+    content = 660;
+    render(appended);
+    await edges(true, false);
+    assert.equal(port.scrollTop, 580);
+    assert.equal(button("Stop", document), stop);
+    assert.equal(toggles, 0);
+    content = height;
+    port.scrollTop = 0;
+    render([], true);
+    await edges(false, false);
+    assert.equal(port.tabIndex, -1);
+    assert.match(
+      port.textContent,
+      expanded ? /Paused at/ : /Nothing transcribed yet/,
+    );
+  }
 });
 
 test("Compact captions refit both speakers after growth, resize and corrections", async (t) => {
@@ -1512,7 +1663,8 @@ test("Compact captions refit both speakers after growth, resize and corrections"
       this.callback = callback;
     }
     observe(node) {
-      if (node.matches(".ws-live-exchange")) resize = this.callback;
+      if (node.matches(".ws-speech-measure .ws-live-exchange"))
+        resize = this.callback;
     }
   };
   t.mock.getter(Element.prototype, "clientWidth", function () {
@@ -1533,7 +1685,9 @@ test("Compact captions refit both speakers after growth, resize and corrections"
         paused: false,
       }),
     );
-  const words = () => [...document.querySelectorAll("[data-words]")];
+  const words = () => [
+    ...document.querySelectorAll(".ws-speech-measure [data-words]"),
+  ];
   const first = { ...original[0], text: "A".repeat(30) };
   const last = { ...original[1], text: `${"B".repeat(27)}END`, interim: true };
   const tail = `… ${last.text.slice(-18)}`;
@@ -1542,9 +1696,19 @@ test("Compact captions refit both speakers after growth, resize and corrections"
   render({ ...first, text: "Yes" });
   assert.equal(words()[0].textContent, "Yes");
   render(first, last);
+  assert.deepEqual(
+    [...document.querySelectorAll("[data-scroll] [data-words]")].map(
+      (node) => node.textContent,
+    ),
+    [first.text, last.text],
+  );
   assert.equal(words()[0].textContent, `… ${first.text.slice(-8)}`);
   assert.equal(words()[1].textContent, tail);
-  assert.ok(document.querySelector(".ws-interim").textContent.endsWith("END"));
+  assert.ok(
+    document
+      .querySelector("[data-scroll] .ws-interim")
+      .textContent.endsWith("END"),
+  );
   const measured = probes;
   resize();
   assert.equal(probes, measured);
@@ -1693,15 +1857,8 @@ test("Original jumps use the real topic, including topic zero, and reject inacce
   }
 });
 
-async function openMenu(t, row, overrides = {}) {
-  const { feature, h, show, user, loader } = await setup(t);
-  const { MeetingReader, TranscriptMenu } = await feature(
-    "transcription/reader.tsx",
-  );
-  const { ThreadMenuItems } = await loader.ssrLoadModule(
-    "@work-system/ui/patterns/thread/thread-menu-items",
-  );
-  const { Menu } = await import("@base-ui/react/menu");
+async function readerFixture(t, overrides = {}) {
+  const setupResult = await setup(t, overrides.mode);
   const writes = [],
     visits = [],
     reads = [];
@@ -1750,6 +1907,19 @@ async function openMenu(t, row, overrides = {}) {
       return { members };
     },
   };
+  return { ...setupResult, p, visits, writes, reads };
+}
+
+async function openMenu(t, row, overrides = {}) {
+  const { feature, h, show, user, loader, p, visits, writes, reads } =
+    await readerFixture(t, overrides);
+  const { MeetingReader, TranscriptMenu } = await feature(
+    "transcription/reader.tsx",
+  );
+  const { ThreadMenuItems } = await loader.ssrLoadModule(
+    "@work-system/ui/patterns/thread/thread-menu-items",
+  );
+  const { Menu } = await import("@base-ui/react/menu");
   show(
     h(
       MeetingReader,
@@ -1772,6 +1942,7 @@ async function openMenu(t, row, overrides = {}) {
                 canReact: true,
                 canReply: true,
                 canViewContext: true,
+                canCreateIssue: !!row.canCreateIssue,
                 isAuthor: recordingRoot(row),
                 generated: !!row.transcription,
                 transcriptActions: h(TranscriptMenu, { row }),
@@ -1789,6 +1960,103 @@ async function openMenu(t, row, overrides = {}) {
   const labels = entries().map((el) => el.textContent.trim());
   const actions = labels.slice(labels.indexOf("View context") + 1);
   return { user, item, labels, actions, visits, writes, reads };
+}
+
+test("A generated post with no issues keeps the first issue command beside the original menu action", async (t) => {
+  const { item, reads } = await openMenu(t, {
+    ...schedule,
+    canCreateIssue: true,
+  });
+  assert.ok(item("View original transcript"));
+  assert.ok(item("Create new issue"));
+  assert.ok(!reads.includes("transcription.get"));
+});
+
+for (const mode of ["test", "ipad"]) {
+  test(`Original shortcut targets the active post, topic and turn and restores focus (${mode})`, async (t) => {
+    const { feature, loader, h, show, user, p, reads, writes } =
+      await readerFixture(t, {
+        mode,
+        root: { ...rootPost, transcription: { ...meeting, canManage: false } },
+      });
+    const { MeetingReader, TranscriptAction } = await feature(
+      "transcription/reader.tsx",
+    );
+    const { PostedThreadActions } = await feature("posted-thread-actions.tsx");
+    const { RootPost } = await loader.ssrLoadModule(
+      "@work-system/ui/patterns/thread/root-post",
+    );
+    const row = (thread) =>
+      h(PostedThreadActions, {
+        thread: { replyCount: 0, shareCount: 0, ...thread },
+        viewer: session.member,
+        reactions: [],
+        onAction: () => assert.fail("Unexpected thread action"),
+      });
+    const label = "View original transcript";
+    show(
+      h(
+        MeetingReader,
+        { p },
+        h(RootPost, {
+          author: session.member,
+          timestamp: "Today",
+          reactionsDisabled: true,
+          sectionCounts: { replies: 2, issues: 0, files: 0, shares: 0 },
+          transcriptAction: h(TranscriptAction, { row: rootPost }),
+        }),
+        row({
+          ...schedule,
+          linkCounts: {
+            issues: 1,
+            draftPullRequests: 0,
+            openPullRequests: 0,
+            mergedPullRequests: 0,
+          },
+        }),
+        row(turnPost(original[2])),
+        row({ ...rootPost, transcription: undefined }),
+        row({
+          ...rootPost,
+          transcription: { ...meeting, status: "organizing" },
+        }),
+        row({ ...rootPost, deletedAt: rootPost.createdAt }),
+        row({ ...rootPost, isPrivate: true, authorId: "other" }),
+        row({ ...turnPost(original[2]), id: "unrelated" }),
+      ),
+    );
+    const controls = buttons(label, document);
+    assert.equal(controls.length, 3);
+    assert.equal(controls[0].previousElementSibling.ariaLabel, "Add reaction");
+    assert.equal(
+      controls[1].previousElementSibling.ariaLabel,
+      "Share, 0 shares",
+    );
+    assert.equal(controls[1].nextElementSibling.ariaLabel, "1 issue");
+    assert.equal(controls[2].nextElementSibling, null);
+    assert.ok(!reads.includes("transcription.get"));
+    for (const [index, selected] of [null, "00:01", "06:10"].entries()) {
+      const control = controls[index];
+      assert.equal(control.getAttribute("aria-haspopup"), "dialog");
+      assert.ok(control.querySelector("svg.lucide-audio-lines"));
+      control.focus();
+      await user.keyboard(index === 1 ? " " : "{Enter}");
+      await until(() => button("Select 00:01"));
+      if (selected)
+        assert.equal(
+          button(`Select ${selected}`).getAttribute("aria-current"),
+          "true",
+        );
+      else
+        await until(() =>
+          document.activeElement.hasAttribute("data-transcript-search"),
+        );
+      assert.equal(button("Identify"), undefined);
+      await user.keyboard("{Escape}");
+      await until(() => !dialog() && document.activeElement === control);
+    }
+    assert.deepEqual(writes, []);
+  });
 }
 
 test("Root search retains position across Back, corrects only one utterance and supports Undo", async (t) => {
@@ -2049,13 +2317,16 @@ test("Live UI keeps only a three-word tail provisional and flattens the meter on
     onStop: () => calls.push("stop"),
   };
   show(h(LiveCapture, props));
-  assert.equal(document.querySelectorAll(".ws-interim").length, 1);
   assert.equal(
-    document.querySelector(".ws-interim").textContent,
+    document.querySelectorAll("[data-scroll] .ws-interim").length,
+    1,
+  );
+  assert.equal(
+    document.querySelector("[data-scroll] .ws-interim").textContent,
     "ready for review.",
   );
   assert.match(
-    document.querySelector(".ws-interim").parentElement.className,
+    document.querySelector("[data-scroll] .ws-interim").parentElement.className,
     /text-foreground/,
   );
   show(h(LiveCapture, { ...props, expanded: true }));
@@ -2385,6 +2656,67 @@ const waitingRow = {
 const recording = { rootId: "meeting", channelId: "room", isPrivate: true };
 const organizeButton = () => button("Organize", document);
 const trigger = () => document.querySelector('[aria-label="Thread model"]');
+const statusCard = () =>
+  document.querySelector('[aria-label="Recording status"]');
+function checkChoice(name, account, cost) {
+  const picker = trigger();
+  const description = [
+    name,
+    account === "Workspace" ? "North workspace" : account,
+    cost,
+  ]
+    .filter(Boolean)
+    .join(", ");
+  assert.equal(picker.getAttribute("aria-description"), description);
+  assert.ok(
+    organizeButton().getAttribute("aria-description").endsWith(description),
+  );
+  assert.equal(picker.querySelector(".recording-scope").textContent, account);
+  const actions = picker.closest('[data-transcription="organize"]');
+  assert.ok(actions.contains(organizeButton()));
+  if (cost) {
+    const badge = organizeButton().previousElementSibling;
+    assert.equal(badge.textContent, cost);
+    assert.ok(
+      picker.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  }
+  assert.doesNotMatch(
+    statusCard().textContent,
+    /Sends the|left to organize|Transcribed conversation/,
+  );
+}
+
+test("receipt titles are omitted only for non-ready roots with the fixed text", async (t) => {
+  const { feature } = await setup(t);
+  const { isRecordingPlaceholder } = await feature(
+    "transcription/posts-title.ts",
+  );
+  const { threadFirstLine } = await feature("conversation-link-resolver.ts");
+  const body = "Transcribed conversation";
+  for (const status of [
+    "selecting",
+    "receiving",
+    "separating",
+    "organizing",
+    "failed",
+    "ready",
+  ]) {
+    const row = {
+      ...waitingRow,
+      body,
+      transcription: { ...waitingRow.transcription, status },
+    };
+    assert.equal(isRecordingPlaceholder(row), status !== "ready");
+    assert.equal(threadFirstLine(row), status === "ready" ? body : "");
+    assert.equal(
+      threadFirstLine({ ...row, body: "A real title" }),
+      "A real title",
+    );
+    assert.equal(threadFirstLine({ ...row, id: "ordinary-reply" }), body);
+    assert.equal(threadFirstLine({ ...row, transcription: undefined }), body);
+  }
+});
 
 async function decisionFixture(t, { platform = "mac", lookup, state } = {}) {
   const fixture = await recordingFixture(t, platform, {
@@ -2501,16 +2833,23 @@ test("Stop restores the draft and shows one local decision before slow saves, mo
   await user.click(button("Expand transcript", document));
   await user.click(button("Stop", document));
   const body = () => document.body.textContent;
-  await until(() => body().includes("Ready to organize"));
+  await until(() => body().includes("Loading models"));
   assert.equal(button("Stop", document), undefined);
   assert.equal(dialog(), null);
   assert.equal(confirmation(), null);
-  assert.match(body(), /3 s · 21 h left to organize/);
+  assert.match(statusCard().textContent, /3 s/);
+  assert.doesNotMatch(body(), /Transcribed conversation|left to organize/);
   assert.doesNotMatch(body(), /Analyzing|Saving transcript|No model/);
-  assert.equal(organizeButton().disabled, true);
+  assert.equal(organizeButton(), undefined);
+  assert.equal(document.querySelector('[data-slot="thread-body"]'), null);
+  assert.equal(
+    document.querySelectorAll('[aria-label="Recording status"]').length,
+    1,
+  );
   held.resolve(catalog);
   await until(() => trigger()?.textContent.includes("Writer"));
-  assert.match(body(), /Sends the text to your personal model/);
+  assert.match(statusCard().textContent, /Ready to organize3 s/);
+  checkChoice(personal.name, "Personal");
   await user.click(trigger());
   await until(() => trigger().getAttribute("aria-expanded") === "true");
   assert.match(body(), /North workspace.*Higher cost.*Cost unknown.*Personal/);
@@ -2518,8 +2857,7 @@ test("Stop restores the draft and shows one local decision before slow saves, mo
   await until(() => trigger()?.getAttribute("aria-expanded") === "false");
   assert.equal(organize.mock.callCount(), 0);
   await pick(premium.name);
-  assert.match(body(), /Sends the text to North’s model/);
-  assert.match(trigger().textContent, /Higher cost/);
+  checkChoice(premium.name, "Workspace", "Higher cost");
   save.resolve();
   update({ phase: "idle", channelId: undefined, rootId: undefined });
   posted("meeting", "room");
@@ -2634,6 +2972,7 @@ test("A restored selecting root requires both management rights and a local reco
       state: { phase: "idle", channelId: undefined, rootId: undefined },
     });
   render([{ ...waitingRow, authorId: "member" }]);
+  assert.match(statusCard().textContent, /Waiting for the organizer3 s/);
   assert.equal(controller.getSelection.mock.callCount(), 0);
   render([
     {
@@ -2644,6 +2983,9 @@ test("A restored selecting root requires both management rights and a local reco
   assert.equal(controller.getSelection.mock.callCount(), 0);
   render([waitingRow]);
   await until(() => controller.getSelection.mock.callCount() === 1);
+  await until(() =>
+    statusCard()?.textContent.includes("Recording unavailable"),
+  );
   assert.equal(trigger(), null);
   assert.equal(models.mock.callCount(), 0);
   assert.doesNotMatch(
@@ -2656,7 +2998,7 @@ test("A restored selecting root requires both management rights and a local reco
   await until(() => trigger()?.textContent.includes(basic.name));
   assert.doesNotMatch(document.body.textContent, /left to organize/);
   await pick(unknownCost.name);
-  assert.match(trigger().textContent, /Cost unknown/);
+  checkChoice(unknownCost.name, "Workspace", "Cost unknown");
   assert.equal(organize.mock.callCount(), 0);
   await user.click(organizeButton());
   assert.deepEqual(organize.mock.calls[0].arguments, [
@@ -2680,7 +3022,7 @@ test("A no-model recording stays actionable and a rejected choice never silently
   await until(() => button("Try again", document));
   assert.match(
     document.body.textContent,
-    /No model availableAsk an admin to connect a workspace model/,
+    /No model available3 sAsk an admin to connect a workspace model/,
   );
   assert.equal(organizeButton(), undefined);
   available = catalog;
@@ -2771,7 +3113,7 @@ test("Legacy retry confirms only its original model and cancels when access chan
   render([failed]);
   await user.click(button("Try again", document));
   await until(() => trigger());
-  assert.match(trigger().textContent, /Original routeHigher cost/);
+  checkChoice("Original route", "Workspace", "Higher cost");
   assert.ok(
     trigger().disabled || trigger().getAttribute("aria-disabled") === "true",
   );
@@ -2802,7 +3144,7 @@ test("A late private permit requires a fresh Organize with separate cost and pri
   render();
   select({ ...recording, isPrivate: false });
   await until(() => trigger());
-  assert.match(trigger().textContent, /Higher cost/);
+  checkChoice(premium.name, "Workspace", "Higher cost");
   const saved = Promise.withResolvers();
   organize.mock.mockImplementationOnce(() => saved.promise);
   const submit = organizeButton();
@@ -2872,23 +3214,18 @@ test("Only the opaque economical preference survives, scoped to this member, wor
   );
 });
 
-test("Expired recorder choices lose their action and do not authorize work", async (t) => {
-  const { render, organize, select } = await decisionFixture(t);
+test("legacy timestamps never expire a retained recording or authorize a model", async (t) => {
+  const { render, organize, select, user } = await decisionFixture(t);
   render();
-  select({ ...recording, expires: Date.now() + 350 });
+  select({ ...recording, expires: Date.now() - 1 });
   await until(() => trigger());
-  const old = organizeButton();
-  await until(() => !trigger());
-  old.click();
-  assert.match(
-    document.body.textContent,
-    /Recording expiredIt wasn’t organized within 24 hours/,
-  );
+  checkChoice(personal.name, "Personal");
+  assert.equal(organizeButton().disabled, false);
   assert.equal(organize.mock.callCount(), 0);
-  assert.doesNotMatch(
-    document.body.textContent,
-    /left to organize|Ready to organize/,
-  );
+  await user.click(organizeButton());
+  assert.equal(organize.mock.callCount(), 1);
+  assert.equal(organize.mock.calls[0].arguments[0], recording.rootId);
+  assert.equal(organize.mock.calls[0].arguments[1].scope, "personal");
 });
 
 test("Offline pending recovery reopens the same decision and excludes paired iPad controllers", async (t) => {
@@ -2900,7 +3237,7 @@ test("Offline pending recovery reopens the same decision and excludes paired iPa
   local.set("meeting", { ...recording, expires: Date.now() + 1_800_000 });
   render();
   await until(() => trigger());
-  assert.match(document.body.textContent, /1 h left to organize/);
+  checkChoice(basic.name, "Workspace");
   assert.equal(organize.mock.callCount(), 0);
   render([
     {
@@ -2909,6 +3246,10 @@ test("Offline pending recovery reopens the same decision and excludes paired iPa
     },
   ]);
   assert.equal(trigger(), null);
+  assert.match(
+    statusCard().textContent,
+    /Waiting for your Mac3 sChoose a model on the recording Mac/,
+  );
   render([waitingRow]);
   await until(() => trigger());
   await user.click(organizeButton());
@@ -2931,11 +3272,7 @@ test("An unpriced personal model never carries private workspace permission, a c
   render();
   await user.click(button("Stop", document));
   await until(() => trigger());
-  assert.match(trigger().textContent, /WriterCost unknown/);
-  assert.match(
-    document.body.textContent,
-    /Sends the text to your personal model/,
-  );
+  checkChoice(personal.name, "Personal", "Cost unknown");
   assert.equal(organize.mock.callCount(), 0);
   await user.click(organizeButton());
   assert.deepEqual(organize.mock.calls[0].arguments, [
@@ -2955,8 +3292,8 @@ test("An unpriced personal model never carries private workspace permission, a c
   );
 });
 
-test("Only a captured file's local deadline is shown and an old posted event cannot change another recording", async (t) => {
-  const { render, select, posted, local, update, organize } =
+test("A captured file ignores legacy deadlines and another recording’s posted event", async (t) => {
+  const { render, select, posted, local, update, organize, controller } =
     await decisionFixture(t, {
       state: { phase: "starting", source: "file", elapsedMs: 0 },
     });
@@ -2969,11 +3306,16 @@ test("Only a captured file's local deadline is shown and an old posted event can
   );
   local.set("meeting", { ...recording, expires: Date.now() + 2.5 * 3600000 });
   update({ phase: "stopping" });
-  await until(() => document.body.textContent.includes("3 h left to organize"));
+  await until(() =>
+    controller.getSelection.mock.calls.some(
+      (call) => call.arguments[0] === "meeting",
+    ),
+  );
+  checkChoice(personal.name, "Personal");
   update({ phase: "idle", channelId: undefined, rootId: undefined });
   posted("other", "other-room");
   await delay(25);
-  assert.match(document.body.textContent, /3 h left to organize/);
+  checkChoice(personal.name, "Personal");
   assert.equal(organize.mock.callCount(), 0);
 });
 
@@ -2990,8 +3332,13 @@ test("Offline Organize names the route only for the eligible recorder, normal pr
   assert.doesNotMatch(body(), /Waiting for connection/);
   await user.click(organizeButton());
   await until(() => body().includes("Waiting for connection"));
-  assert.match(body(), /3 s · 21 h left to organize/);
-  assert.match(body(), /Organizes with Writer when you’re back online\./);
+  assert.match(statusCard().textContent, /3 s/);
+  assert.doesNotMatch(body(), /Transcribed conversation|left to organize/);
+  assert.match(
+    statusCard().textContent,
+    /Waiting for connection3 sSaved on this device\./,
+  );
+  assert.equal(statusCard().getAttribute("aria-description"), "Writer");
   assert.doesNotMatch(
     body(),
     /Try again|Saving transcript|Analyzing conversation/,
@@ -2999,7 +3346,7 @@ test("Offline Organize names the route only for the eligible recorder, normal pr
   assert.equal(document.querySelector(".animate-spin"), null);
   assert.equal(organizeButton(), undefined);
   render([waitingRow]);
-  assert.match(body(), /Organizes with Writer/);
+  assert.equal(statusCard().getAttribute("aria-description"), "Writer");
   Object.defineProperty(window.navigator, "onLine", {
     configurable: true,
     value: true,
@@ -3019,6 +3366,7 @@ test("Offline Organize names the route only for the eligible recorder, normal pr
     },
   ]);
   assert.doesNotMatch(body(), /Writer|Waiting for connection|left to organize/);
+  assert.equal(statusCard().getAttribute("aria-description"), null);
   render([{ ...waitingRow, authorId: "member" }]);
   assert.doesNotMatch(
     body(),
@@ -3044,9 +3392,7 @@ test("An offline pending vault job with no remaining selection has no retry or g
   });
   render();
   await until(() =>
-    document.body.textContent.includes(
-      "Organizes with the selected model when you’re back online.",
-    ),
+    document.body.textContent.includes("Saved on this device."),
   );
   assert.equal(models.mock.callCount(), 0);
   assert.equal(organize.mock.callCount(), 0);
@@ -3056,7 +3402,7 @@ test("An offline pending vault job with no remaining selection has no retry or g
   );
 });
 
-test("The expired unbound server post never offers retry or model selection", async (t) => {
+test("A failed post without management access never offers retry or model selection", async (t) => {
   const { render, controller, models } = await decisionFixture(t, {
     state: { phase: "idle", channelId: undefined, rootId: undefined },
   });
@@ -3073,7 +3419,7 @@ test("The expired unbound server post never offers retry or model selection", as
   ]);
   assert.match(
     document.body.textContent,
-    /3 sRecording expiredIt wasn’t organized within 24 hours\./,
+    /Couldn’t organize3 sThe recording expired before a model was selected\./,
   );
   assert.doesNotMatch(
     document.body.textContent,
@@ -3099,10 +3445,8 @@ test("The iPad model action and selector use large controls without changing the
   );
   assert.equal(trigger().getAttribute("data-size"), "lg");
   assert.ok(organizeButton().classList.contains("h-9"));
-  assert.match(
-    document.querySelector('[data-transcription="organize"]').className,
-    /@max-\[640px\]:grid/,
-  );
+  assert.equal(trigger().parentElement, organizeButton().parentElement);
+  checkChoice(basic.name, "Workspace");
 });
 
 test("A room interrupted by an invalid app channel at 500 ms stays partial through receipt and paid personal selection", async (t) => {
@@ -3133,10 +3477,7 @@ test("A room interrupted by an invalid app channel at 500 ms stays partial throu
   render();
   await user.click(button("Stop", document));
   await until(() => trigger());
-  assert.match(
-    body(),
-    /<1 s · 21 h left to organizePartial recordingSends the partial text to North’s model\./,
-  );
+  assert.match(body(), /Partial recording<1 sGPT-6 LunaWorkspace/);
   assert.doesNotMatch(body(), /Ready to organize|0 s ·/);
   update({
     phase: "idle",
@@ -3149,11 +3490,8 @@ test("A room interrupted by an invalid app channel at 500 ms stays partial throu
   await pick(personal.name);
   render(null);
   render([partial]);
-  assert.match(
-    body(),
-    /<1 s · 21 h left to organizePartial recordingSends the partial text to your personal model\./,
-  );
-  assert.match(trigger().textContent, /WriterHigher cost/);
+  assert.match(body(), /Partial recording<1 sWriterPersonal/);
+  checkChoice(personal.name, "Personal", "Higher cost");
   assert.equal(organize.mock.callCount(), 0);
   await user.click(organizeButton());
   assert.deepEqual(organize.mock.calls[0].arguments, [
@@ -3188,11 +3526,11 @@ test("A restored iPad post uses the saved incomplete flag, never duration alone"
   }
   show(false);
   await until(() => trigger());
-  assert.match(document.body.textContent, /<1 sReady to organize/);
+  assert.match(document.body.textContent, /Ready to organize<1 s/);
   show(true);
   assert.match(
     document.body.textContent,
-    /<1 sPartial recordingSends the partial text to North’s model\./,
+    /Partial recording<1 sGPT-6 LunaWorkspace/,
   );
   assert.equal(organize.mock.callCount(), 0);
 });

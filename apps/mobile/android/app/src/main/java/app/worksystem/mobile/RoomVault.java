@@ -16,11 +16,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.function.LongSupplier;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
 import javax.crypto.SecretKey;
@@ -31,15 +28,12 @@ import static app.worksystem.mobile.WorkspaceClient.object;
 
 /** App-private, backup-excluded queue. Only ciphertext and indexing fields reach SQLite. */
 final class RoomVault {
-    private static final long DAY = 86_400_000;
+    private static final long MAX_DURATION_MS = 86_400_000;
     private static final String ALIAS = "work-system.recordings.v1";
     private static final String MATCH = "scope=? AND id=?";
     private final File file;
     private final KeySource keys;
-    private final LongSupplier clock;
-    private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
-    private ScheduledFuture<?> cleanup;
-    private long nextCleanup = -1;
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private SQLiteDatabase db;
     private SecretKey deviceKey;
 
@@ -61,14 +55,12 @@ final class RoomVault {
     }
 
     private RoomVault(Context context) {
-        this(new File(context.getNoBackupFilesDir(), "recordings.sqlite"),
-                RoomVault::recordingKey, System::currentTimeMillis);
+        this(new File(context.getNoBackupFilesDir(), "recordings.sqlite"), RoomVault::recordingKey);
     }
 
-    RoomVault(File file, KeySource keys, LongSupplier clock) {
+    RoomVault(File file, KeySource keys) {
         this.file = file;
         this.keys = keys;
-        this.clock = clock;
     }
 
     private static SecretKey recordingKey() throws Exception {
@@ -116,7 +108,8 @@ final class RoomVault {
             try (var cursor = opened.rawQuery("PRAGMA secure_delete=ON", null)) { cursor.moveToFirst(); }
             opened.execSQL("CREATE TABLE IF NOT EXISTS meetings(scope TEXT,id TEXT,expiry INTEGER NOT NULL,"
                     + "body BLOB NOT NULL,PRIMARY KEY(scope,id))");
-            opened.execSQL("CREATE INDEX IF NOT EXISTS deadlines ON meetings(expiry)");
+            opened.execSQL("CREATE TABLE IF NOT EXISTS retention(scope TEXT PRIMARY KEY,body BLOB NOT NULL)");
+            opened.execSQL("CREATE TABLE IF NOT EXISTS forgotten(token BLOB PRIMARY KEY) WITHOUT ROWID");
             opened.execSQL("CREATE TABLE IF NOT EXISTS parts(scope TEXT,id TEXT,track TEXT,start INTEGER,"
                     + "body BLOB NOT NULL,PRIMARY KEY(scope,id,track,start),"
                     + "FOREIGN KEY(scope,id) REFERENCES meetings(scope,id) ON DELETE CASCADE)");
@@ -128,35 +121,9 @@ final class RoomVault {
     }
 
     void execute(Runnable work) { worker.execute(work); }
-    void foreground() { execute(this::sweep); }
-
-    // Expired rows of every account are removed before attempting any key access.
-    void sweep() {
-        if (!file.exists() && db == null) return;
-        connect();
-        db.delete("meetings", "expiry<=?", new String[]{Long.toString(clock.getAsLong())});
-        schedule();
-    }
-
-    private void schedule() {
-        long next;
-        try (var rows = db.rawQuery("SELECT expiry FROM meetings ORDER BY expiry LIMIT 1", null)) {
-            next = rows.moveToFirst() ? rows.getLong(0) : -1;
-        }
-        if (next == nextCleanup) return;
-        if (cleanup != null) cleanup.cancel(false);
-        nextCleanup = next;
-        if (next >= 0) {
-            cleanup = worker.schedule(() -> {
-                nextCleanup = -1;
-                sweep();
-            }, Math.max(1, Math.min(DAY, next - clock.getAsLong())), TimeUnit.MILLISECONDS);
-        }
-    }
 
     void close() {
         execute(() -> {
-            if (cleanup != null) cleanup.cancel(false);
             if (db != null) db.close();
             deviceKey = null;
             worker.shutdown();
@@ -190,10 +157,10 @@ final class RoomVault {
                     || !Arrays.asList("room", "file").contains(fields.opt("source"))
                     || !(fields.opt("isPrivate") instanceof Boolean isPrivate)
                     || !(fields.opt("incomplete") instanceof Boolean)
-                    || duration < 0 || duration > DAY || number(fields, "expires") <= 0
+                    || duration < 0 || duration > MAX_DURATION_MS || number(fields, "expires") <= 0
                     || (fields.has("recordedAt") && !(fields.opt("recordedAt") instanceof String))
                     || !(fields.opt("state") instanceof String state)
-                    || !Arrays.asList("recording", "discarding", "pending", "processing", "failed").contains(state))
+                    || !Arrays.asList("recording", "discarding", "pending", "processing", "failed", "archived").contains(state))
                 throw new IllegalArgumentException();
             var recording = new HashMap<String, Object>();
             for (var names = fields.keys(); names.hasNext();) {
@@ -229,11 +196,14 @@ final class RoomVault {
         }
 
         void validateChange(Metadata old, boolean save) {
+            boolean archiving = "archived".equals(recording.get("state"));
             if (old == null) {
-                if (!save || (choice != Choice.UNSELECTED && choice != Choice.LEGACY)) throw new IllegalArgumentException();
+                if (!save || archiving || (choice != Choice.UNSELECTED && choice != Choice.LEGACY))
+                    throw new IllegalArgumentException();
                 return;
             }
-            for (String field : Arrays.asList("channelId", "language", "source")) {
+            if ("archived".equals(old.recording.get("state"))) throw new IllegalArgumentException();
+            for (String field : Arrays.asList("channelId", "language", "source", "expires")) {
                 if (!recording.get(field).equals(old.recording.get(field))) throw new IllegalArgumentException();
             }
             boolean capturing = "recording".equals(recording.get("state"));
@@ -242,7 +212,7 @@ final class RoomVault {
                     || ("discarding".equals(old.recording.get("state")) && !"discarding".equals(recording.get("state")))
                     || (!recording.get("isPrivate").equals(old.recording.get("isPrivate")) && !(save && capturing)))
                 throw new IllegalArgumentException();
-            if (!wasCapturing) {
+            if (!wasCapturing || archiving) {
                 for (String field : Arrays.asList("durationMs", "recordedAt", "incomplete")) {
                     if (!Objects.equals(recording.get(field), old.recording.get(field))) throw new IllegalArgumentException();
                 }
@@ -261,14 +231,34 @@ final class RoomVault {
         }
     }
 
+    private boolean deleteAfterOrganizing(String scope) throws Exception {
+        try (var row = db.rawQuery("SELECT body FROM retention WHERE scope=?", new String[]{scope})) {
+            if (!row.moveToFirst()) return false;
+            byte[] flag = open(row.getBlob(0), scope + "/retention");
+            if (flag.length != 1 || (flag[0] != 0 && flag[0] != 1)) throw new GeneralSecurityException();
+            return flag[0] == 1;
+        }
+    }
+
+    // Only a digest survives deletion, so a delayed save cannot recreate this ID.
+    private static byte[] tombstone(String scope, String id) throws Exception {
+        String identity = scope + "/" + UUID.fromString(id);
+        return MessageDigest.getInstance("SHA-256").digest(identity.getBytes(StandardCharsets.UTF_8));
+    }
+
     JSONObject apply(JSONObject request, Owner owner) throws Exception {
-        connect();
-        sweep();
         if (owner == null || owner.origin.isEmpty() || owner.workspace.isEmpty() || owner.member.isEmpty()
                 || !owner.workspace.equals(request.opt("workspaceId"))
                 || !owner.member.equals(request.opt("memberId"))) throw new IllegalArgumentException();
+        connect();
         String scope = owner.partition();
         String op = request.getString("op");
+        if ("retention".equals(op)) {
+            if (!(request.opt("deleteAfterOrganizing") instanceof Boolean enabled)) throw new IllegalArgumentException();
+            byte[] body = seal(new byte[]{(byte) (enabled ? 1 : 0)}, scope + "/retention");
+            db.execSQL("INSERT OR REPLACE INTO retention(scope,body) VALUES(?,?)", new Object[]{scope, body});
+            return object("deleteAfterOrganizing", enabled);
+        }
         if ("list".equals(op)) {
             JSONArray result = new JSONArray();
             try (var rows = db.rawQuery("SELECT id,expiry,body FROM meetings WHERE scope=? ORDER BY expiry,id",
@@ -278,14 +268,20 @@ final class RoomVault {
                     result.put(new String(open(rows.getBlob(2), label), StandardCharsets.UTF_8));
                 }
             }
-            return object("rows", result);
+            return object("rows", result, "deleteAfterOrganizing", deleteAfterOrganizing(scope));
         }
         String id = request.getString("id");
         if (!UUID.fromString(id).toString().equalsIgnoreCase(id)) throw new IllegalArgumentException();
         String[] row = {scope, id};
         if ("forget".equals(op)) {
-            db.delete("meetings", MATCH, row);
-            schedule();
+            db.beginTransaction();
+            try {
+                db.execSQL("INSERT OR IGNORE INTO forgotten(token) VALUES(?)", new Object[]{tombstone(scope, id)});
+                db.delete("meetings", MATCH, row);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
             return object();
         }
         String track = request.optString("track");
@@ -316,47 +312,52 @@ final class RoomVault {
             throw new IllegalArgumentException();
         JSONObject fields = new JSONObject(meta);
         Metadata next = Metadata.parse(fields, id, owner);
-        long now = clock.getAsLong();
-        long expires = number(fields, "expires");
-        if (expires <= now) throw new IllegalArgumentException();
+        // The legacy expiry column is part of the authenticated metadata label.
+        long stamp = number(fields, "expires");
         db.beginTransaction();
         try {
-            String label = scope + "/" + id + "/meta/";
+            String label = scope + "/" + id + "/meta/" + stamp;
             Metadata previous = null;
-            long limit = now + DAY;
             try (var current = db.rawQuery("SELECT expiry,body FROM meetings WHERE " + MATCH, row)) {
                 if (current.moveToFirst()) {
-                    limit = current.getLong(0);
-                    byte[] stored = open(current.getBlob(1), label + limit);
+                    if (stamp != current.getLong(0)) throw new IllegalArgumentException();
+                    byte[] stored = open(current.getBlob(1), label);
                     previous = Metadata.parse(new JSONObject(new String(stored, StandardCharsets.UTF_8)), id, owner);
                 }
             }
             next.validateChange(previous, "save".equals(op));
+            if (previous == null) {
+                // Check alternate UUID spellings only on creation. Appends use the exact indexed ID.
+                try (var check = db.compileStatement("SELECT EXISTS(SELECT 1 FROM forgotten WHERE token=?)"
+                        + " OR EXISTS(SELECT 1 FROM meetings WHERE " + MATCH + " COLLATE NOCASE)")) {
+                    check.bindBlob(1, tombstone(scope, id));
+                    check.bindString(2, scope);
+                    check.bindString(3, id);
+                    if (check.simpleQueryForLong() != 0) throw new IllegalArgumentException();
+                }
+            }
             if ("append".equals(op)) {
                 if (!append(request, scope, id, track)) return object();
             }
-            long expiry = Math.min(expires, limit);
-            byte[] raw = fields.put("expires", expiry).toString().getBytes(StandardCharsets.UTF_8);
             ContentValues values = new ContentValues();
-            values.put("expiry", expiry);
-            values.put("body", seal(raw, label + expiry));
+            values.put("body", seal(fields.toString().getBytes(StandardCharsets.UTF_8), label));
             if (previous == null) {
                 values.put("scope", scope);
                 values.put("id", id);
+                values.put("expiry", stamp);
                 db.insertOrThrow("meetings", null, values);
             } else if (db.update("meetings", values, MATCH, row) != 1) throw new IllegalStateException();
             db.setTransactionSuccessful();
         } finally {
             db.endTransaction();
         }
-        schedule();
         return object();
     }
 
     private boolean append(JSONObject request, String scope, String id, String track) throws Exception {
         long start = number(request, "startMs");
         String pcm = request.getString("pcm");
-        if (start < 0 || start >= DAY || pcm.length() > 170668) throw new IllegalArgumentException();
+        if (start < 0 || start >= MAX_DURATION_MS || pcm.length() > 170668) throw new IllegalArgumentException();
         byte[] samples = Base64.getDecoder().decode(pcm);
         if (samples.length == 0 || samples.length > 128000 || samples.length % 2 != 0) throw new IllegalArgumentException();
         String label = scope + "/" + id + "/" + track + "/" + start;

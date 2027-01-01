@@ -30,6 +30,7 @@ import {
   Opening,
   type OpenWorkspace,
   Profile,
+  Recordings,
   restore,
   Settings,
   useSignOut,
@@ -275,6 +276,8 @@ function Screen({ route }: { route: Route }) {
       return <Notices />;
     case "settings":
       return <Settings />;
+    case "recordings":
+      return <Recordings />;
     case "about":
       return <About />;
   }
@@ -593,6 +596,7 @@ function Phone({
           canDismiss: options?.canDismiss,
           large: options?.large,
           fullScreen: options?.fullScreen,
+          grab: options?.grab,
           dialog: options?.dialog,
           subtitle: options?.subtitle,
         },

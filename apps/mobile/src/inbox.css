@@ -453,9 +453,6 @@
   font: 600 9px / 1 var(--m-font);
   letter-spacing: 0;
 }
-.f-post .replies .new {
-  font-weight: 600;
-}
 .f-post .replies .last {
   white-space: nowrap;
   font: var(--t-caption);
@@ -470,20 +467,6 @@
 .f-post .replies .quiet {
   color: var(--m-ink-2);
   font-weight: 400;
-}
-
-.f-post .replies .reply-btn {
-  margin-left: auto;
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 1px solid var(--m-line-strong);
-  font: var(--t-label);
-  color: var(--m-ink);
-  border-radius: var(--m-radius);
 }
 
 .f-post .reply-draft {
@@ -564,13 +547,9 @@ html[data-text="large"] .f-post.sent .where > time {
   inset: 0;
 }
 .f-post .reply-draft,
-.f-post .replies .reply-btn,
 .f-post .done-btn {
   position: relative;
   z-index: 1;
-}
-.f-post .replies .reply-btn:active {
-  background: var(--m-press);
 }
 .f-post .reply-draft:active {
   background: var(--m-press);
@@ -579,7 +558,6 @@ html[data-text="large"] .f-post.sent .where > time {
   background: var(--m-press);
 }
 .f-post .reply-draft::after,
-.f-post .replies .reply-btn::after,
 .f-post .done-btn::after {
   content: "";
   position: absolute;

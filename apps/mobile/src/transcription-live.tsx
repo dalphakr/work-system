@@ -3,8 +3,10 @@ import type {
   TranscriptionState,
 } from "@work-system/protocol/transcription-client";
 import {
-  ChevronDownIcon,
-  ChevronUpIcon,
+  SpeechViewport,
+  TranscriptToggle,
+} from "@work-system/ui/patterns/transcription/speech-viewport";
+import {
   EllipsisIcon,
   LockIcon,
   LockOpenIcon,
@@ -70,7 +72,7 @@ function Words({ turn, text = turn.text }: { turn: LiveTurn; text?: string }) {
   );
 }
 
-function Recent({ state }: { state: TranscriptionState }) {
+function RecentMeasure({ state }: { state: TranscriptionState }) {
   const turns = exchange(state.turns);
   const last = turns.at(-1)?.text;
   const previous = turns.at(-2)?.text;
@@ -279,66 +281,56 @@ function InputLevel({ level, paused }: { level: number; paused: boolean }) {
 function LiveList({ state }: { state: TranscriptionState }) {
   const { people } = usePeople();
   const { me } = useApp();
-  const port = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
   const paused = state.phase === "paused";
-  useLayoutEffect(() => {
-    const list = port.current;
-    if (follow.current && list) list.scrollTop = list.scrollHeight;
-  }, [state.turns, state.incomplete, state.phase]);
   return (
-    <div
-      className="tx-live-list"
-      ref={port}
-      onScroll={(e) => {
-        const list = e.currentTarget;
-        follow.current =
-          list.scrollTop + list.clientHeight >= list.scrollHeight - 8;
-      }}
-    >
-      {state.turns.map((turn) => {
-        const speaker = turn.speaker;
-        const member =
-          speaker.memberId === me.member.id
-            ? me.member
-            : people.get(speaker.memberId ?? "");
-        return (
-          <Fragment key={turn.id}>
-            <div className="tx-live-row">
-              {unidentified(speaker) ||
-              (!speaker.memberId && speaker.id === "unknown") ? (
-                <span className="f-avatar" aria-hidden="true">
-                  <UserRoundIcon size={16} />
-                </span>
-              ) : (
-                <Avatar size={32} name={speaker.name} url={member?.avatar} />
-              )}
-              <div>
+    <SpeechViewport className="tx-live-list">
+      <div className="tx-live-rows">
+        {state.turns.map((turn) => {
+          const speaker = turn.speaker;
+          const member =
+            speaker.memberId === me.member.id
+              ? me.member
+              : people.get(speaker.memberId ?? "");
+          return (
+            <Fragment key={turn.id}>
+              <div className="tx-live-row">
+                {unidentified(speaker) ||
+                (!speaker.memberId && speaker.id === "unknown") ? (
+                  <span className="f-avatar" aria-hidden="true">
+                    <UserRoundIcon size={16} />
+                  </span>
+                ) : (
+                  <Avatar size={32} name={speaker.name} url={member?.avatar} />
+                )}
                 <div>
-                  <b>{speaker.name}</b> <small>{offset(turn.startMs)}</small>
+                  <div>
+                    <b>{speaker.name}</b> <small>{offset(turn.startMs)}</small>
+                  </div>
+                  <Words turn={turn} />
                 </div>
-                <Words turn={turn} />
               </div>
-            </div>
-            {turn.uncertain && (
-              <div className="tx-live-note">
-                <span>
-                  <UsersRoundIcon size={16} aria-hidden />
-                </span>
-                <span>{unclearSpeech(turn.startMs)}</span>
-              </div>
-            )}
-          </Fragment>
-        );
-      })}
-      {state.incomplete && <small>Part of this recording is missing.</small>}
-      {paused ? (
-        <div className="tx-pause-rule">Paused at {offset(state.elapsedMs)}</div>
-      ) : (
-        !state.turns.at(-1)?.interim &&
-        state.phase === "recording" && <small>Listening…</small>
-      )}
-    </div>
+              {turn.uncertain && (
+                <div className="tx-live-note">
+                  <span>
+                    <UsersRoundIcon size={16} aria-hidden />
+                  </span>
+                  <span>{unclearSpeech(turn.startMs)}</span>
+                </div>
+              )}
+            </Fragment>
+          );
+        })}
+        {state.incomplete && <small>Part of this recording is missing.</small>}
+        {paused ? (
+          <div className="tx-pause-rule">
+            Paused at {offset(state.elapsedMs)}
+          </div>
+        ) : (
+          !state.turns.at(-1)?.interim &&
+          state.phase === "recording" && <small>Listening…</small>
+        )}
+      </div>
+    </SpeechViewport>
   );
 }
 
@@ -388,7 +380,9 @@ export function LivePanel({
   const stopMenu = () =>
     ui.show("More options", <StopOptions {...props} />, { nested: expanded });
   const expand = () =>
-    ui.show("Live transcript", <LivePanel {...props} expanded />);
+    ui.show("Live transcript", <LivePanel {...props} expanded />, {
+      grab: <TranscriptToggle expanded onToggle={ui.close} />,
+    });
   const source =
     state.source === "mac"
       ? (state.macName ?? "Meeting on my Mac")
@@ -413,14 +407,6 @@ export function LivePanel({
             {paused && "Paused · "}
             {source}
           </small>
-          <button
-            type="button"
-            className="tx-round"
-            aria-label="Collapse transcript"
-            onClick={ui.close}
-          >
-            <ChevronDownIcon size={20} />
-          </button>
         </div>
         <LiveList state={state} />
         <div className="tx-footer">
@@ -463,15 +449,28 @@ export function LivePanel({
   return (
     <div className="tx-live" data-paused={paused || undefined}>
       <div>
-        <button
-          type="button"
-          className="tx-preview"
-          aria-label="Expand transcript"
-          onClick={expand}
-        >
-          <Recent state={state} />
-          <ChevronUpIcon size={20} />
-        </button>
+        <div className="tx-preview">
+          <TranscriptToggle expanded={false} onToggle={expand} />
+          <SpeechViewport
+            preview={{
+              expand,
+              measure: state.turns.length <= 2 && (
+                <RecentMeasure state={state} />
+              ),
+            }}
+          >
+            <div className="tx-recent">
+              {!state.turns.length &&
+                (paused ? "Nothing transcribed yet" : "Listening…")}
+              {state.turns.map((turn) => (
+                <span className="tx-speech" key={turn.id}>
+                  <b>{turn.speaker.name}</b>
+                  <Words turn={turn} />
+                </span>
+              ))}
+            </div>
+          </SpeechViewport>
+        </div>
         {error && (
           <span role="alert" className="tx-error">
             {error}

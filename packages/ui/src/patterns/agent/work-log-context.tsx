@@ -167,7 +167,7 @@ export function WorkLogContextEntry(props: WorkLogContextEntryProps) {
   return (
     <TraceCollapsible open={open} onOpenChange={changeOpen}>
       <TraceCollapsibleTrigger>
-        <TraceLine data-type="context" className="flex-wrap text-foreground">
+        <TraceLine data-type="context" className="flex-wrap">
           <TraceIcon>
             <BookOpenIcon />
           </TraceIcon>
@@ -190,6 +190,7 @@ export function WorkLogContextEntry(props: WorkLogContextEntryProps) {
       <TraceCollapsibleContent className="text-sm">
         <div data-slot="context-counts" className="flex min-w-0 flex-col gap-2">
           <DetailList
+            muted
             rows={[
               {
                 label: "Channel context",

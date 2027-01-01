@@ -424,6 +424,40 @@ test("vault rejects another workspace, another member and stale reads", async ()
   assert.equal(f.calls.length, 0);
 });
 
+test("vault passes retention and archived metadata only to the active registration", async () => {
+  const f = fixture();
+  f.signIn();
+  const scope = { workspaceId: "workspace", memberId: "one" };
+  const input = { ...scope, op: "retention", deleteAfterOrganizing: true };
+  for (const mismatch of [{ memberId: "two" }, { workspaceId: "other" }]) {
+    await assert.rejects(
+      f.api.vault({ ...input, ...mismatch }),
+      /session changed/,
+    );
+  }
+  const change = f.api.vault(input);
+  const write = f.next("vault");
+  assert.deepEqual(write.options, input);
+  write.resolve({ deleteAfterOrganizing: true });
+  assert.equal((await change).deleteAfterOrganizing, true);
+  const meta = JSON.stringify({ state: "archived", expires: 1600000000000 });
+  const save = f.api.vault({ ...scope, op: "save", id: start.id, meta });
+  const archive = f.next("vault");
+  assert.equal(archive.options.meta, meta);
+  archive.resolve({});
+  await save;
+  const snapshot = { rows: [meta], deleteAfterOrganizing: true };
+  const list = f.api.vault({ ...scope, op: "list" });
+  f.next("vault").resolve(snapshot);
+  assert.deepEqual(await list, snapshot);
+  const pending = f.api.vault({ ...input, deleteAfterOrganizing: false });
+  const stale = f.next("vault");
+  f.signIn("two");
+  stale.resolve({ deleteAfterOrganizing: false });
+  await assert.rejects(pending, /session changed/);
+  assert.equal(f.calls.length, 0);
+});
+
 test("the encrypted Mac queue survives restart and isolates registrations", {
   skip: process.platform !== "darwin",
 }, async (t) => {
@@ -443,7 +477,7 @@ test("the encrypted Mac queue survives restart and isolates registrations", {
     "-o",
     binary,
   ]);
-  for (const phase of ["write", "reload", "expire", "timer"]) {
+  for (const phase of ["write", "reload", "retained", "deleted"]) {
     try {
       const result = execFileSync(binary, [phase, join(dir, "vault")], {
         timeout: 15000,

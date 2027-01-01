@@ -2,6 +2,7 @@ import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { previewText } from "@work-system/markdown/first-line";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { issueCommands, issueStatus } from "@work-system/protocol/projects";
+import { replyIdentities } from "@work-system/protocol/reply-authors";
 import {
   searchCommands,
   searchDate,
@@ -26,6 +27,7 @@ import {
   CircleDotIcon,
   CircleIcon,
   CircleXIcon,
+  CloudIcon,
   CopyIcon,
   CornerDownRightIcon,
   FolderClosedIcon,
@@ -73,7 +75,6 @@ import {
 import {
   lastPublicReply,
   locationLabel,
-  newReplies,
   recentFirst,
 } from "./foundation-state";
 import { useAppleContext } from "./ios";
@@ -88,7 +89,7 @@ import {
   relativeTime,
   threadEntry,
 } from "./navigation";
-import { IssueRow } from "./posts";
+import { IssueRow, RowActions } from "./posts";
 import { useHold } from "./press";
 import { PrivateBadge } from "./private-badge";
 import { readableBranch, visibleTo } from "./private-threads";
@@ -104,6 +105,7 @@ import { sentPreview } from "./sent-files";
 import { tabOffset } from "./timeline-state";
 import { processingRecording } from "./transcription";
 import { SpeakerFace } from "./transcription-dialog";
+import { isRecordingPlaceholder } from "./transcription-model";
 import { TranscriptBadge } from "./transcription-status";
 import {
   Avatar,
@@ -588,9 +590,8 @@ function FeedRow({
   const canReply =
     feed === "Threads" &&
     !post.deletedAt &&
-    channel?.canPost &&
-    !channel.archived;
-  const fresh = feed === "Threads" ? newReplies(post) : 0;
+    !channel?.archived &&
+    (post.subChannel?.canPost ?? channel?.canPost) === true;
   const location = locationLabel(post.location);
   const entry = threadEntry(
     post.id,
@@ -763,12 +764,16 @@ function FeedRow({
           )}
         </HeldRow>,
       ),
-    ".reply-btn,.reply-draft,.done-btn",
+    ".m-row-actions,.reply-draft,.done-btn",
   );
   const where = (
     <span className="where">
       <span>{location}</span>
-      {sent ? <time>{time}</time> : post.unread && <i className="f-dot" />}
+      {sent ? (
+        <time>{time}</time>
+      ) : (
+        later && post.unread && <i className="f-dot" />
+      )}
       {sent && post.isPrivate && <PrivateBadge />}
     </span>
   );
@@ -781,7 +786,10 @@ function FeedRow({
           <span>Reply to “{post.parentFirstLine}”</span>
         </span>
       )}
-      {(body || !hasFiles) && <span className="body">{body}</span>}
+      {(body || !hasFiles) &&
+        (post.deletedAt || !isRecordingPlaceholder(post)) && (
+          <span className="body">{body}</span>
+        )}
     </>
   );
   const item = (
@@ -790,16 +798,24 @@ function FeedRow({
       {post.isIssue && !sent && !post.deletedAt && (
         <FeedIssue id={post.id} visible={visible} />
       )}
-      {(post.replyCount > 0 || sent || later || (canReply && !draft)) && (
+      {feed === "Threads" ? (
+        <RowActions
+          post={post}
+          people={people}
+          writable={canReply}
+          unread={!!post.unread}
+          open={open}
+        />
+      ) : (
         <span className="replies">
           {post.replyCount > 0 ? (
             <>
               <span className="stack">
-                {post.replyAuthors?.slice(0, 3).map((author) => {
+                {replyIdentities(post).map(({ id, local, author }) => {
                   if (author.speaker)
                     return (
                       <SpeakerFace
-                        key={author.speaker.id}
+                        key={id}
                         speaker={author.speaker}
                         url={people.get(author.speaker.memberId ?? "")?.avatar}
                         size={20}
@@ -808,18 +824,22 @@ function FeedRow({
                   const person = author.authorId
                     ? people.get(author.authorId)
                     : undefined;
-                  const key =
-                    author.authorCloudAgent?.id ??
-                    author.authorAgent ??
-                    author.githubAuthor?.login ??
-                    author.authorId;
-                  return author.authorAgent ? (
-                    <span key={key} className="f-avatar agent s20">
-                      <BotIcon size={12} aria-hidden />
+                  return local || author.authorCloudAgent ? (
+                    <span
+                      key={id}
+                      className="f-avatar agent s20"
+                      role="img"
+                      aria-label={author.authorAgent || "Agent"}
+                    >
+                      {local ? (
+                        <BotIcon size={12} aria-hidden />
+                      ) : (
+                        <CloudIcon size={12} aria-hidden />
+                      )}
                     </span>
                   ) : (
                     <Avatar
-                      key={key}
+                      key={id}
                       name={author.githubAuthor?.login ?? person?.name ?? ""}
                       url={person?.avatar}
                       size={20}
@@ -830,25 +850,11 @@ function FeedRow({
               <span>
                 {post.replyCount} {post.replyCount === 1 ? "reply" : "replies"}
               </span>
-              {fresh > 0 && <span className="new">{fresh} new</span>}
               <ReplyTime post={post} visible={visible} />
             </>
           ) : sent ? (
             <span className="quiet">No replies yet</span>
           ) : null}
-          {canReply && !draft && (
-            <button
-              className="reply-btn"
-              type="button"
-              aria-label={`Reply to ${name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                reply();
-              }}
-            >
-              <MessageCircleIcon size={16} aria-hidden /> Reply
-            </button>
-          )}
           {later && post.savedState && (
             <button
               type="button"

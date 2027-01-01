@@ -9,15 +9,7 @@ import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
 import type { ThreadSize } from "@work-system/ui/patterns/thread/thread-parts";
 import { ThreadRow } from "@work-system/ui/patterns/thread/thread-row";
-import { duration } from "@work-system/ui/patterns/transcription/format";
-import {
-  AudioLines,
-  CircleAlert,
-  Clock,
-  CloudOff,
-  LoaderCircle,
-  RotateCw,
-} from "lucide-react";
+import { AudioLines, RotateCw } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ScreenProps } from "../../../feature";
 import { postTimestamp } from "../../timestamps";
@@ -32,6 +24,7 @@ import {
 import { waitingForMacConsent } from "./legacy";
 import { ModelAction, RecordingChoice } from "./models";
 import { recordingRoot } from "./native";
+import { RecordingStatus } from "./posts-status";
 import { type Receipt, recordingDecisions, useDecisions } from "./selection";
 
 type Access = Pick<ScreenProps, "command" | "session">;
@@ -56,10 +49,6 @@ export function TranscriptBadge() {
   );
 }
 
-function savedDuration(ms: number) {
-  return ms > 0 && ms < 1000 ? "<1 s" : duration(ms);
-}
-
 const labels = {
   receiving: "Saving transcript",
   separating: "Grouping speakers",
@@ -70,7 +59,7 @@ function Processing({
   p,
   status,
   durationMs,
-  speakerCount = 0,
+  incomplete,
   rootId,
   error,
   canManage,
@@ -81,7 +70,7 @@ function Processing({
   p: Access;
   status: Exclude<TranscriptionStatus, "selecting">;
   durationMs: number;
-  speakerCount?: number;
+  incomplete?: boolean;
   rootId?: string;
   error?: string;
   canManage: boolean;
@@ -159,94 +148,61 @@ function Processing({
   }
   if (status === "ready") return null;
   const failed = status === "failed";
-  const attention = failed || waitingForMac;
-  const title = waitingForMac
-    ? "Waiting for your Mac"
-    : pending
-      ? "Waiting to post"
-      : failed
-        ? "Couldn’t create the thread from this transcript."
-        : "Analyzing conversation";
-  const description = waitingForMac
-    ? "Allow the workspace model there to create these private threads."
-    : pending
-      ? paired
-        ? error || "Waiting for your Mac."
-        : "Saved on this device. Not posted yet."
-      : failed
-        ? error || "Try again on the device that recorded this conversation."
-        : labels[status];
+  if (confirmation && canManage)
+    return (
+      <ModelAction
+        workspaceName={p.session.workspace.name}
+        selected={confirmation.notice}
+        incomplete={incomplete}
+        durationMs={durationMs}
+        onOrganize={() => confirmation.finish(true)}
+      />
+    );
+  if (waitingForMac)
+    return (
+      <RecordingStatus
+        durationMs={durationMs}
+        title="Waiting for your Mac"
+        reason="Allow the workspace model there to create these private threads."
+      />
+    );
+  if (!failed)
+    return (
+      <RecordingStatus
+        title={labels[status]}
+        durationMs={durationMs}
+        step={step[status]}
+      />
+    );
   return (
-    <div className="relative space-y-4 text-sm">
-      <p className="text-muted-foreground">
-        {savedDuration(durationMs)}
-        {speakerCount > 0 &&
-          ` · ${speakerCount} ${speakerCount === 1 ? "speaker" : "speakers"}`}
-      </p>
-      {confirmation && canManage ? (
-        <ModelAction
-          workspaceName={p.session.workspace.name}
-          selected={confirmation.notice}
-          onOrganize={() => confirmation.finish(true)}
-        />
-      ) : (
-        <div
-          role="status"
-          className="flex flex-wrap items-center gap-2.5 rounded-[10px] border p-3"
+    <RecordingStatus
+      title={pending ? "Waiting to post" : "Couldn’t organize"}
+      icon="error"
+      durationMs={durationMs}
+      reason={
+        pending
+          ? error ||
+            (paired
+              ? "Waiting for your Mac."
+              : "Saved on this device. Not posted yet.")
+          : error
+      }
+      error={failure}
+    >
+      {canManage && (
+        <Button
+          size={capturePlatform() === "ipad" ? "lg" : "default"}
+          className="recording-commit"
+          variant="outline"
+          disabled={busy || blocked}
+          onClick={() => void retry()}
         >
-          {attention ? (
-            <CircleAlert className="size-4 shrink-0 text-destructive" />
-          ) : (
-            <LoaderCircle className="size-4 animate-spin" />
-          )}
-          <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
-            <div className="font-medium">{title}</div>
-            <div className="text-muted-foreground">{description}</div>
-            {(failure || (pending && !paired && error)) && (
-              <p role="alert" className="text-destructive">
-                {failure || error}
-              </p>
-            )}
-          </div>
-          {attention ? (
-            !waitingForMac &&
-            canManage && (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={busy || blocked}
-                onClick={() => void retry()}
-              >
-                <RotateCw />
-                Try again
-              </Button>
-            )
-          ) : (
-            <span className="text-muted-foreground tabular-nums">
-              {step[status]} of 3
-            </span>
-          )}
-        </div>
+          <RotateCw aria-hidden />
+          Try again
+        </Button>
       )}
-    </div>
+    </RecordingStatus>
   );
-}
-
-function useHoursLeft(expires?: number) {
-  const [, update] = useState(0);
-  const remaining = expires === undefined ? undefined : expires - Date.now();
-  const hour = 3_600_000;
-  useEffect(() => {
-    if (remaining === undefined || remaining <= 0) return;
-    const refresh = () => update((n) => n + 1);
-    const timer = window.setTimeout(refresh, remaining % hour || hour);
-    document.addEventListener("visibilitychange", refresh);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener("visibilitychange", refresh);
-    };
-  }, [remaining]);
-  return remaining === undefined ? undefined : Math.ceil(remaining / hour);
 }
 
 function watchConnection(notify: () => void) {
@@ -258,47 +214,21 @@ function watchConnection(notify: () => void) {
   };
 }
 
-function RecordingNotice({
+function OfflineRecording({
   durationMs,
-  expired,
   name,
-  hours,
 }: {
   durationMs: number;
-  expired?: boolean;
   name?: string;
-  hours?: number;
 }) {
-  const Icon = expired ? Clock : CloudOff;
   return (
-    <div className="relative space-y-4 text-sm">
-      {(durationMs > 0 || hours !== undefined) && (
-        <p className="text-muted-foreground">
-          {[
-            durationMs > 0 && savedDuration(durationMs),
-            !expired && hours !== undefined && `${hours} h left to organize`,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-      )}
-      <div
-        role="status"
-        className="flex items-center gap-2.5 rounded-[10px] border bg-background p-3"
-      >
-        <Icon className="size-4 shrink-0" strokeWidth={1.5} />
-        <div className="min-w-0 wrap-anywhere">
-          <div className="font-medium">
-            {expired ? "Recording expired" : "Waiting for connection"}
-          </div>
-          <div className="text-muted-foreground">
-            {expired
-              ? "It wasn’t organized within 24 hours."
-              : `Organizes with ${name || "the selected model"} when you’re back online.`}
-          </div>
-        </div>
-      </div>
-    </div>
+    <RecordingStatus
+      durationMs={durationMs}
+      icon="offline"
+      title="Waiting for connection"
+      reason="Saved on this device."
+      modelName={name}
+    />
   );
 }
 
@@ -325,7 +255,8 @@ function Selecting({
   const client = useCaptureClient(p);
   const store = recordingDecisions(client);
   const decision = useDecisions(client).get(rootId);
-  const hours = useHoursLeft(decision?.expires);
+  const [checked, setChecked] = useState(false);
+  const needsLookup = canManage && !decision;
   const offline = useSyncExternalStore(
     watchConnection,
     () => window.navigator.onLine === false,
@@ -344,19 +275,39 @@ function Selecting({
     () => false,
   );
   useEffect(() => {
-    if (canManage && !store.snapshot().has(rootId))
-      void store.refresh(rootId, channelId);
-  }, [store, rootId, channelId, canManage]);
-  if (!canManage || decision?.channelId !== channelId) return null;
-  if (hours !== undefined && hours <= 0)
-    return <RecordingNotice durationMs={durationMs} expired />;
+    if (!needsLookup || store.snapshot().has(rootId)) return;
+    let active = true;
+    void store.refresh(rootId, channelId).then(() => {
+      if (active) setChecked(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [store, rootId, channelId, needsLookup]);
+  if (!canManage)
+    return (
+      <RecordingStatus
+        durationMs={durationMs}
+        title="Waiting for the organizer"
+      />
+    );
+  if (decision?.channelId !== channelId)
+    return checked || decision ? (
+      <RecordingStatus
+        durationMs={durationMs}
+        title="Recording unavailable"
+        icon="error"
+      />
+    ) : (
+      <RecordingStatus
+        durationMs={durationMs}
+        title="Loading models"
+        icon="loading"
+      />
+    );
   if (decision.queued && (waiting || offline))
     return (
-      <RecordingNotice
-        durationMs={durationMs}
-        name={decision.queuedName}
-        hours={hours}
-      />
+      <OfflineRecording durationMs={durationMs} name={decision.queuedName} />
     );
   if (decision.submitting || decision.queued)
     return (
@@ -369,25 +320,14 @@ function Selecting({
       />
     );
   return (
-    <div className="relative space-y-4 text-sm">
-      {(durationMs > 0 || hours !== undefined) && (
-        <p className="text-muted-foreground">
-          {[
-            durationMs > 0 && savedDuration(durationMs),
-            hours !== undefined && `${hours} h left to organize`,
-          ]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
-      )}
-      <RecordingChoice
-        client={client}
-        recording={decision}
-        incomplete={incomplete}
-        onPicking={onPicking}
-        session={p.session}
-      />
-    </div>
+    <RecordingChoice
+      client={client}
+      recording={decision}
+      durationMs={durationMs}
+      incomplete={incomplete}
+      onPicking={onPicking}
+      session={p.session}
+    />
   );
 }
 
@@ -400,11 +340,6 @@ export function RecordingProgress({
 }) {
   const meta = row.transcription;
   if (!recordingRoot(row) || !meta || meta.status === "ready") return null;
-  if (
-    meta.status === "failed" &&
-    meta.error === "The recording expired before a model was selected."
-  )
-    return <RecordingNotice durationMs={meta.durationMs} expired />;
   const recorder = meta.canManage && row.authorId === p.session.member.id;
   const failure =
     recorder && meta.status === "failed" ? meta.modelFailure : undefined;
@@ -413,6 +348,19 @@ export function RecordingProgress({
     (platform !== "mac" &&
       (meta.source === "mac" || failure?.scope === "personal")) ||
     (platform === "ipad" && meta.source === "call");
+  if (
+    meta.status === "selecting" &&
+    recorder &&
+    otherDevice &&
+    meta.source === "mac"
+  )
+    return (
+      <RecordingStatus
+        title="Waiting for your Mac"
+        reason="Choose a model on the recording Mac."
+        durationMs={meta.durationMs}
+      />
+    );
   if (meta.status === "selecting")
     return (
       <Selecting
@@ -586,7 +534,7 @@ export function PendingRecording({
   const paired = same && state.source === "mac" && platform !== "mac";
   const store = recordingDecisions(client);
   const decision = useDecisions(client).get(receipt.rootId);
-  const [restoredQueue, setRestoredQueue] = useState(false);
+  const [restoredQueue, setRestoredQueue] = useState<boolean>();
   useEffect(() => {
     let active = true;
     if (
@@ -647,7 +595,19 @@ export function PendingRecording({
           !paired &&
           !state.model &&
           state.error === connectionPending ? (
-          restoredQueue && <RecordingNotice durationMs={receipt.durationMs} />
+          restoredQueue ? (
+            <OfflineRecording durationMs={receipt.durationMs} />
+          ) : (
+            <RecordingStatus
+              durationMs={receipt.durationMs}
+              title={
+                restoredQueue === false
+                  ? "Recording unavailable"
+                  : "Loading models"
+              }
+              icon={restoredQueue === false ? "error" : "loading"}
+            />
+          )
         ) : (
           <Processing
             p={p}
@@ -662,8 +622,6 @@ export function PendingRecording({
           />
         )
       }
-    >
-      <span className="font-medium">Transcribed conversation</span>
-    </ThreadRow>
+    />
   );
 }

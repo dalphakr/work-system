@@ -32,13 +32,16 @@ test("EV-08 posted bar, line, and area charts share the table query for each rea
             '{% table data="sales" /%}',
             '{% bar_chart data="sales" x="label" y="sum(id)" title="Orders by category" /%}',
             '{% line_chart data="sales" x="label" y="sum(id)" title="Orders line" /%}',
-            '{% area_chart data="sales" x="label" y="sum(id)" title="Orders area" /%}',
+            "Which categories account for these orders?",
             [
               "```sql sales",
               "select label, id from public.web_input",
               "where label <> 'Empty' [[ and label = {{ category }} ]] order by label, id",
               "```",
             ].join("\n"),
+            '{% area_chart data="sales" x="label" y="sum(id)" title="Orders area" /%}',
+            "The area chart uses the same selection.",
+            "Choose another category to compare.",
             '{% bar_chart data="sales" x="missing_column" y="id" /%}',
           ].join("\n\n"),
         });
@@ -89,6 +92,30 @@ test("EV-08 posted bar, line, and area charts share the table query for each rea
           await expect(bars).toHaveCount(2);
           await expect(line.locator(".recharts-line-curve")).toBeVisible();
           await expect(area.locator(".recharts-area-area")).toBeVisible();
+          const blockGaps = () =>
+            area.evaluate((plot) => {
+              const markdown = plot.closest(".work-markdown-body");
+              const question = markdown?.querySelector(":scope > p");
+              const query = markdown?.querySelector(
+                '[data-slot="query-block"]',
+              );
+              const chart = plot.closest('[data-slot="evidence-component"]');
+              const note = chart?.nextElementSibling;
+              const next = note?.nextElementSibling;
+              if (!question || !query || !note || !next || !chart)
+                throw Error("Missing posted chart or prose");
+              const gap = (a: Element, b: Element) =>
+                b.getBoundingClientRect().top -
+                a.getBoundingClientRect().bottom;
+              return [
+                gap(question, query),
+                gap(query, chart),
+                gap(chart, note),
+                gap(note, next),
+                getComputedStyle(plot).rowGap,
+              ];
+            });
+          await expect.poll(blockGaps).toEqual([14, 14, 14, 8, "8px"]);
           await expect(
             chart.getByText("Existing", { exact: true }),
           ).toBeVisible();

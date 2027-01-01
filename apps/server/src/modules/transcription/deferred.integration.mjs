@@ -17,6 +17,7 @@ import { checkPersonal, personalModel } from "./model.fixture.mjs";
 import { recordingServer } from "./recording-http.fixture.mjs";
 
 const conflict = { code: "conflict" };
+const expiredChoice = "The recording expired before a model was selected.";
 test("Stop creates a durable processing post independently of the model picker", async (t) => {
   const {
     db,
@@ -52,10 +53,13 @@ test("Stop creates a durable processing post independently of the model picker",
         .from(transcriptPosts)
         .where(eq(transcriptPosts.rootId, id))
     )[0];
-  const postEvents = async () =>
-    (await db.select().from(events)).filter(
-      (e) => e.payload.threadId === rootId,
-    );
+  const postEvents = async (id = rootId) =>
+    (await db.select().from(events)).filter((e) => e.payload.threadId === id);
+  const age = (id, changes = {}) =>
+    db
+      .update(transcriptPosts)
+      .set({ progressAt: sql`now() - interval '45 days'`, ...changes })
+      .where(eq(transcriptPosts.rootId, id));
   const turns = [
     {
       speaker: "s1",
@@ -75,7 +79,7 @@ test("Stop creates a durable processing post independently of the model picker",
   });
 
   await t.test(
-    "an authenticated member can capture, stop, and reopen before setup has any model",
+    "a Stop survives 45 days and a restart before setup has any model",
     async () => {
       assert.equal((await db.select().from(models)).length, 0);
       await assert.rejects(
@@ -122,10 +126,7 @@ test("Stop creates a durable processing post independently of the model picker",
         JSON.stringify(first),
         /modelScope|aiModelId|selectionKey|stopPermit/,
       );
-      await db
-        .update(transcriptPosts)
-        .set({ progressAt: sql`now() - interval '10 minutes'` })
-        .where(eq(transcriptPosts.rootId, rootId));
+      await age(rootId);
       const opened = (await row(rootId)).progressAt;
       assert.equal(await interruptMissingDevices(db), 0);
       await restart();
@@ -324,26 +325,113 @@ test("Stop creates a durable processing post independently of the model picker",
     },
   );
   await t.test(
-    "unselected posts expire after 24 hours and cannot be revived",
+    "a legacy timeout reopens only for the same unbound recording and a permitted choice",
     async () => {
-      const item = receipt();
+      const item = { ...receipt(), incomplete: true, source: "call" };
+      const { rootId } = item;
       await create(item);
-      await db
-        .update(transcriptPosts)
-        .set({ progressAt: sql`now() - interval '24 hours'` })
-        .where(eq(transcriptPosts.rootId, item.rootId));
-      await assert.rejects(create({ ...item, model }), conflict);
-      assert.equal(await interruptMissingDevices(db), 1);
-      assert.equal((await create(item)).status, "failed");
-      assert.equal((await row(item.rootId)).modelScope, null);
+      await age(rootId, { status: "failed", error: expiredChoice });
+      const saved = await row(rootId);
+      await restart();
+      const view = (await get(rootId)).transcription;
+      assert.equal(view.status, "selecting");
+      assert.equal(view.canManage, true);
+      assert.equal(view.incomplete, true);
+      assert.equal(view.error, undefined);
+      const list = await run("thread.listInChannel", { channelId });
+      assert.deepEqual(
+        list.threads.find((post) => post.id === rootId).transcription,
+        view,
+      );
+      assert.deepEqual(await create(item), { rootId, status: "selecting" });
+      await assert.rejects(run("transcription.retry", { rootId }), conflict);
       await assert.rejects(
-        run("transcription.retry", { rootId: item.rootId }),
+        run("transcription.advance", { ...who, rootId, status: "organizing" }),
         conflict,
       );
-      await assert.rejects(create({ ...item, model }), conflict);
-      const expired = (await get(item.rootId)).transcription;
-      assert.match(expired.error, /expired/i);
-      assert.equal(expired.canManage, false);
+      for (const change of [
+        { incomplete: false },
+        { durationMs: item.durationMs + 1 },
+        { recordedAt: undefined },
+        { source: "room" },
+        { isPrivate: false },
+      ])
+        await assert.rejects(create({ ...item, model, ...change }), conflict);
+      await assert.rejects(create({ ...item, model: { scope: "workspace" } }), {
+        code: "confirmation_required",
+      });
+      await assert.rejects(
+        create({ ...item, model: { ...model, aiModelId: randomUUID() } }),
+        { code: "model_unavailable" },
+      );
+      assert.deepEqual(await row(rootId), saved);
+      assert.equal((await postEvents(rootId)).length, 1);
+      const selected = { ...item, model };
+      const expected = { rootId, status: "receiving" };
+      assert.deepEqual(
+        await Promise.all([create(selected), create(selected)]),
+        [expected, expected],
+      );
+      assert.deepEqual(await create(item), expected);
+      const accepted = await row(rootId);
+      assert.equal(accepted.error, null);
+      assert.equal(accepted.aiModelId, model.aiModelId);
+      assert.equal(accepted.recordedAt, saved.recordedAt);
+      assert.equal(accepted.incomplete, true);
+      assert.equal(accepted.attempt, 0);
+      assert.equal(accepted.personalCalls, 0);
+      assert.equal(await interruptMissingDevices(db), 0);
+      assert.deepEqual(
+        (await postEvents(rootId)).map((event) => event.type),
+        ["thread.created", "thread.updated"],
+      );
+      await checkPersonal(run, { ...who, rootId }, model);
+      await run("transcription.complete", { ...who, rootId, result });
+      assert.equal((await create(item)).status, "ready");
+      const original = await run("transcription.get", { rootId });
+      assert.equal(original.turns[0].text, turns[0].text);
+    },
+  );
+  await t.test(
+    "the watchdog interrupts only active work and leaves failures paused until explicit retry",
+    async () => {
+      const pending = receipt();
+      const active = { ...receipt(), model };
+      const unrelated = receipt();
+      const bound = { ...receipt(), model };
+      for (const item of [pending, active, unrelated, bound])
+        await create(item);
+      await age(pending.rootId);
+      await age(active.rootId);
+      await age(unrelated.rootId, { status: "failed", error: "Discarded." });
+      await age(bound.rootId, { status: "failed", error: expiredChoice });
+      assert.equal(await interruptMissingDevices(db), 1);
+      const paused = await row(active.rootId);
+      assert.equal(paused.status, "failed");
+      assert.match(paused.error, /disconnected/);
+      await restart();
+      assert.equal((await create(pending)).status, "selecting");
+      assert.equal((await create(active)).status, "failed");
+      assert.deepEqual(await row(active.rootId), paused);
+      assert.equal((await create(unrelated)).status, "failed");
+      assert.equal(
+        (await get(unrelated.rootId)).transcription.canManage,
+        false,
+      );
+      await assert.rejects(create({ ...unrelated, model }), conflict);
+      assert.equal((await create({ ...bound, model: null })).status, "failed");
+      assert.equal(
+        (await get(bound.rootId)).transcription.error,
+        expiredChoice,
+      );
+      const other = await personalModel(db, workspace.id, member.id);
+      await assert.rejects(create({ ...bound, model: other }), conflict);
+      await run("transcription.retry", { rootId: active.rootId });
+      const resumed = await row(active.rootId);
+      assert.equal(resumed.status, "receiving");
+      assert.equal(resumed.attempt, paused.attempt + 1);
+      assert.equal(resumed.aiModelId, paused.aiModelId);
+      assert.equal(resumed.personalCalls, 0);
       assert.equal(await interruptMissingDevices(db), 0);
     },
   );

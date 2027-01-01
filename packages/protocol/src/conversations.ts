@@ -254,6 +254,7 @@ export const conversationThread = z.object({
   shared: z.boolean(),
   sourceDeleted: z.boolean(),
   replyCount: z.number().int(),
+  /** The latest distinct members, including owners of agent replies, for older clients. */
   replyAuthorIds: z.array(id).optional(),
   replyAuthors: z
     .array(
@@ -261,6 +262,8 @@ export const conversationThread = z.object({
         speaker: transcriptionSpeaker.optional(),
         authorId: id.nullable(),
         githubAuthor: githubAuthor.nullable(),
+        /** Only explicit local answers. Older servers can return a name for a member's tool post. */
+        agentPostKind: z.literal("answer").optional(),
         authorAgent: z.string().nullable(),
         authorCloudAgent: cloudAgentAuthor.nullable(),
       }),

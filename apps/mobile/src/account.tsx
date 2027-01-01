@@ -1,7 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { accountCommands as account } from "@work-system/protocol/account";
 import { settingsCommands } from "@work-system/protocol/account-settings";
+import { RecordingSettings } from "@work-system/ui/screens/settings/recording-settings";
 import {
+  AudioLinesIcon,
   CameraIcon,
   CheckIcon,
   ChevronRightIcon,
@@ -53,6 +55,7 @@ import {
   pickFiles,
 } from "./native";
 import { PushSettings } from "./push-settings";
+import { useWorkspaceRecordings } from "./recording-retention";
 import { Avatar, Confirm, Header, Page } from "./ui";
 import { useApp, useTask, useWorkspaceConfirmation } from "./workspace";
 import "./auth-fields.css";
@@ -860,6 +863,20 @@ export function Settings() {
         <PushSettings />
       </section>
       <div className="f-sep" />
+      <button
+        type="button"
+        className="f-row ink"
+        onClick={() => go({ kind: "recordings" })}
+      >
+        <span className="slot">
+          <AudioLinesIcon size={20} strokeWidth={1.75} aria-hidden />
+        </span>
+        <span className="label">Recordings</span>
+        <span className="chev">
+          <ChevronRightIcon size={16} aria-hidden />
+        </span>
+      </button>
+      <div className="f-sep" />
       <section aria-label="Workspace">
         <div className="f-section">
           <h2>Workspace</h2>
@@ -900,6 +917,26 @@ export function Settings() {
     </Page>
   );
 }
+export function Recordings() {
+  const { api } = useApp();
+  const settings = useWorkspaceRecordings();
+  const { state, cancel } = settings;
+  useLayoutEffect(() => {
+    if (!state.selected) return;
+    function dismiss(event: Event) {
+      event.preventDefault();
+      cancel();
+    }
+    window.addEventListener("reader-back", dismiss);
+    return () => window.removeEventListener("reader-back", dismiss);
+  }, [cancel, state.selected]);
+  return (
+    <Page header={<Header title="Recordings" />} className="record-phone">
+      <RecordingSettings platform={api.platform} settings={settings} />
+    </Page>
+  );
+}
+
 async function readPhoto(file: File) {
   if (
     file.size > 5 * 1024 * 1024 ||

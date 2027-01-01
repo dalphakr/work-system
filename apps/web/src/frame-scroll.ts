@@ -19,9 +19,9 @@ export function hasSavedScroll(entry?: SavedScroll) {
   return !!entry && (entry.scrollPath !== undefined || entry.scroll !== 0);
 }
 
-/** Ignores scroll events originating inside a message composer so typing never overwrites frame scroll. */
+/** Typing and live captions must not overwrite frame history or retract an open drawer. */
 export function isIgnoredScrollTarget(target: Element) {
-  return !!target.closest('[data-slot="composer"]');
+  return !!target.closest('[data-slot="composer"], [data-slot="live-speech"]');
 }
 
 export function isScrollKey(key: string) {

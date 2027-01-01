@@ -118,7 +118,7 @@ export function FileTextSurface({
   const anchors = comments.error ? undefined : comments.data?.anchors;
   const canComment =
     canWrite && !comments.error && comments.data?.canPost === true;
-  const highlightStyle = `::highlight(${layer}){background-color:var(--badge-amber);text-decoration:none}::highlight(${layer}private){background-color:var(--badge-amber);text-decoration:underline dotted}::highlight(${layer}focus){background-color:var(--secondary);text-decoration:underline}`;
+  const highlightStyle = `::highlight(${layer}){background-color:color-mix(in srgb, var(--badge-amber) 15%, var(--tint-layer));text-decoration:none}::highlight(${layer}private){background-color:color-mix(in srgb, var(--badge-amber) 15%, var(--tint-layer));text-decoration:underline dotted}::highlight(${layer}focus){background-color:var(--secondary);text-decoration:underline}`;
   const choices =
     hits?.scope === key
       ? anchors?.filter((a) => hits.ids.has(a.threadId))

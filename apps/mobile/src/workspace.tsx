@@ -44,6 +44,7 @@ export interface WorkspaceUI {
       canDismiss?: () => boolean;
       large?: boolean;
       fullScreen?: boolean;
+      grab?: ReactNode;
       dialog?: boolean;
       subtitle?: string;
     },

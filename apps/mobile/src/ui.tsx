@@ -598,6 +598,7 @@ export type SheetContent = {
   canDismiss?: () => boolean;
   title: string;
   body: ReactNode;
+  grab?: ReactNode;
   large?: boolean;
   fullScreen?: boolean;
   dialog?: boolean;
@@ -646,8 +647,15 @@ export function Sheet({
       ".m-sheet-body:not([hidden])",
     );
     if (!dialog || !scroller) return;
-    if (!scroller.contains(document.activeElement))
-      dialog.focus({ preventScroll: true });
+    if (!scroller.contains(document.activeElement)) {
+      // Keep touch focus on the dialog. Refocusing the grab button here
+      // makes WebKit paint a keyboard outline immediately after a tap.
+      const control =
+        sheet?.grab &&
+        document.documentElement.dataset.input === "keyboard" &&
+        dialog.querySelector<HTMLButtonElement>(".m-sheet-grab > button");
+      (control || dialog).focus({ preventScroll: true });
+    }
     const sync = () =>
       scroller.classList.toggle(
         "fade-end",
@@ -669,6 +677,24 @@ export function Sheet({
       ref={layer}
       aria-labelledby="m-sheet-title"
       onKeyDown={(event) => {
+        // WebKit can skip the first button when tabbing from a dialog.
+        if (
+          sheet.grab &&
+          event.key === "Tab" &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          event.target === event.currentTarget
+        ) {
+          const button = event.currentTarget.querySelector<HTMLButtonElement>(
+            ".m-sheet-grab > button",
+          );
+          if (button) {
+            event.preventDefault();
+            button.focus({ preventScroll: true });
+          }
+        }
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
           event.preventDefault();
           back();
@@ -694,7 +720,15 @@ export function Sheet({
           className="m-sheet-grab"
           onPointerDown={(e) => {
             grab.current = e.clientY;
-            e.currentTarget.setPointerCapture(e.pointerId);
+            // Capture on the button itself so a tap still clicks it after release.
+            const target =
+              sheet.grab && e.target instanceof Element
+                ? e.target
+                : e.currentTarget;
+            target.setPointerCapture(e.pointerId);
+          }}
+          onPointerCancel={() => {
+            grab.current = undefined;
           }}
           onPointerUp={(e) => {
             if (grab.current !== undefined && e.clientY - grab.current > 55)
@@ -702,7 +736,7 @@ export function Sheet({
             grab.current = undefined;
           }}
         >
-          <span />
+          {sheet.grab ?? <span />}
         </div>
         <header>
           {sheets.length > 1 && !sheet.dialog && (

@@ -52,12 +52,33 @@ function bodyDigest(body: string) {
   return createHash("sha256").update(body).digest("hex");
 }
 
+// The digest belongs to one bound remote post. Keep generated summaries
+// distinct from authored text, even when the two have identical content.
+const summaryPrefix = "data-review-summary:";
+export function isGeneratedReviewSummary(digest: string | null, body: string) {
+  return (
+    digest?.startsWith(summaryPrefix) &&
+    digest === summaryPrefix + bodyDigest(body)
+  );
+}
+
+function remoteBodyDigest(body: string, generatedSummary?: boolean) {
+  return (generatedSummary ? summaryPrefix : "") + bodyDigest(body);
+}
+
+function contentDigest(digest: string) {
+  return digest.startsWith(summaryPrefix)
+    ? digest.slice(summaryPrefix.length)
+    : digest;
+}
+
 async function updateComment(
   ctx: CommandContext,
   saved: Binding,
   row: z.infer<typeof remoteComment>,
+  generatedSummary?: boolean,
 ) {
-  const remoteDigest = bodyDigest(row.body);
+  const remoteDigest = remoteBodyDigest(row.body, generatedSummary);
   if (
     saved.deleted ||
     saved.githubAuthorId !== String(row.user.id) ||
@@ -66,7 +87,7 @@ async function updateComment(
       remoteDigest === saved.remoteDigest)
   )
     return;
-  if (remoteDigest !== saved.remoteDigest)
+  if (contentDigest(remoteDigest) !== contentDigest(saved.remoteDigest))
     await applyGitHubReplyChange(ctx, {
       threadId: saved.threadId,
       parentThreadId: saved.parentThreadId,
@@ -106,6 +127,7 @@ export async function saveDiscussionPost(
     row: z.infer<typeof remoteComment>;
     native?: typeof threads.$inferSelect;
     recoveredId?: string;
+    generatedSummary?: boolean;
     remoteParentId?: string;
   },
 ) {
@@ -122,7 +144,7 @@ export async function saveDiscussionPost(
         existing.remoteParentId !== input.remoteParentId)
     )
       return;
-    await updateComment(ctx, existing, row);
+    await updateComment(ctx, existing, row, input.generatedSummary);
     return existing;
   }
   const memberId = await memberFor(ctx, github.id);
@@ -157,13 +179,16 @@ export async function saveDiscussionPost(
       remoteParentId: input.remoteParentId,
       githubAuthorId: github.id,
       memberId: native?.authorId ?? memberId,
-      remoteDigest: bodyDigest(native?.body ?? row.body),
+      remoteDigest: remoteBodyDigest(
+        native?.body ?? row.body,
+        !native && input.generatedSummary,
+      ),
       remoteUpdatedAt: row.updated_at,
     })
     .returning();
   if (!binding) throw Error("Missing GitHub discussion binding");
   bindings.set(githubId, binding);
-  if (native) await updateComment(ctx, binding, row);
+  if (native) await updateComment(ctx, binding, row, input.generatedSummary);
   return binding;
 }
 
@@ -214,13 +239,14 @@ export async function bindPublishedPost(
     githubAuthorId: string;
     remoteParentId?: string;
     body: string;
+    generatedSummary?: boolean;
   },
 ) {
-  const { body, ...ids } = input;
+  const { body, generatedSummary, ...ids } = input;
   await ctx.db.insert(githubDiscussionPosts).values({
     ...ids,
     memberId: ctx.actor.memberId,
-    remoteDigest: bodyDigest(body),
+    remoteDigest: remoteBodyDigest(body, generatedSummary),
     remoteUpdatedAt: new Date(0).toISOString(),
   });
 }

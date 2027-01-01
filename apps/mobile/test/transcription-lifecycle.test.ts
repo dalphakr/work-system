@@ -11,6 +11,7 @@ import {
 import { microphoneConstraints } from "@work-system/protocol/transcription-media";
 import { parseOrganizerPrompt } from "@work-system/protocol/transcription-organizer";
 import { storageScope } from "@work-system/protocol/transcription-publisher";
+import type { LocalMeeting } from "@work-system/protocol/transcription-vault";
 import {
   type TranscriptionModel,
   transcriptionCommands,
@@ -29,6 +30,87 @@ const personal = {
   aiModelId: crypto.randomUUID(),
   modelId: "test/model",
 } as const;
+
+type VaultInput = Pick<typeof identity, "workspaceId" | "memberId"> &
+  (
+    | { op: "list" }
+    | { op: "retention"; deleteAfterOrganizing: boolean }
+    | { op: "read"; id: string }
+    | { op: "forget"; id: string }
+    | { op: "save"; id: string; meta: string }
+    | {
+        op: "append";
+        id: string;
+        meta: string;
+        track: string;
+        startMs: number;
+        pcm: string;
+      }
+  );
+
+// The native vault outlives the client. Archived rows keep their audio but
+// cannot return to the work queue, including after a delayed write.
+function nativeVault(eraseBlocked = () => false) {
+  const rows = new Map<
+    string,
+    { meta: string; chunks: { track: string; startMs: number; pcm: string }[] }
+  >();
+  let deleteAfterOrganizing = false;
+  const metadata = (id: string): LocalMeeting => {
+    const entry = rows.get(id);
+    assert.ok(entry);
+    return JSON.parse(entry.meta);
+  };
+  async function vault(input: VaultInput) {
+    assert.equal(input.workspaceId, identity.workspaceId);
+    assert.equal(input.memberId, identity.memberId);
+    if (input.op === "list")
+      return {
+        rows: [...rows.values()].map((r) => r.meta),
+        deleteAfterOrganizing,
+      };
+    if (input.op === "retention") {
+      assert.equal(typeof input.deleteAfterOrganizing, "boolean");
+      deleteAfterOrganizing = input.deleteAfterOrganizing;
+      return { deleteAfterOrganizing };
+    }
+    const { id } = input;
+    const entry = rows.get(id);
+    if (input.op === "forget") {
+      if (eraseBlocked()) throw new Error("Disk error");
+      rows.delete(id);
+      return {};
+    }
+    if (input.op === "read") {
+      assert.ok(entry);
+      return { chunks: entry.chunks };
+    }
+    const next: LocalMeeting = JSON.parse(input.meta);
+    assert.equal(next.id, id);
+    if (entry) {
+      const previous = metadata(id);
+      assert.notEqual(previous.state, "archived");
+      assert.equal(next.scope, previous.scope);
+      assert.equal(next.expires, previous.expires);
+      if (next.state === "archived") {
+        assert.deepEqual(next.model, previous.model);
+        assert.equal(next.isPrivate, previous.isPrivate);
+      }
+    } else {
+      assert.equal(input.op, "save");
+      assert.equal(next.state, "recording");
+    }
+    const chunks = entry?.chunks ?? [];
+    if (input.op === "append") {
+      const { track, startMs, pcm } = input;
+      chunks.push({ track, startMs, pcm });
+    }
+    rows.set(id, { meta: input.meta, chunks });
+    return {};
+  }
+  return { rows, metadata, vault };
+}
+
 const line = (speaker: string, startMs: number, text: string) => ({
   id: String(startMs),
   startMs,
@@ -58,10 +140,7 @@ test("the live view keeps the previous speaker and just one provisional answer",
 });
 test("Android recording and file import wait for explicit Organize, including offline and after relaunch", async (t) => {
   const page = new EventTarget();
-  const vault = new Map<
-    string,
-    { meta: string; chunks: Record<string, unknown>[] }
-  >();
+  const { rows: vault, metadata, vault: requestVault } = nativeVault();
   const calls: string[] = [];
   const creates: Create[] = [];
   const prompts: RecordingSelection[] = [];
@@ -75,7 +154,8 @@ test("Android recording and file import wait for explicit Organize, including of
   let refusal = 0;
   let modelCalls = 0;
   let loseCompletion = false;
-  let storedStatus = "receiving";
+  let receiptId: string | undefined;
+  let storedStatus = "selecting";
   let id = "";
   const host = {
     async prepareSpeech() {
@@ -98,37 +178,7 @@ test("Android recording and file import wait for explicit Organize, including of
     },
     async pause() {},
     async resume() {},
-    async vault(input: {
-      op: string;
-      id: string;
-      meta: string;
-      track: string;
-      startMs: number;
-      pcm: string;
-      from: number;
-      to: number;
-    }) {
-      const { op, id, meta, pcm, track, startMs } = input;
-      if (op === "list")
-        return { rows: [...vault.values()].map((r) => r.meta) };
-      if (op === "forget") {
-        vault.delete(id);
-        return {};
-      }
-      if (op === "save") {
-        vault.set(id, { meta, chunks: vault.get(id)?.chunks ?? [] });
-        return {};
-      }
-      const entry = vault.get(id);
-      assert.ok(entry);
-      if (op === "append") {
-        entry.meta = meta;
-        entry.chunks.push({ track, startMs, pcm });
-        return {};
-      }
-      assert.equal(op, "read");
-      return { chunks: entry.chunks };
-    },
+    vault: requestVault,
   };
   Object.defineProperty(globalThis, "window", {
     value: page,
@@ -174,16 +224,18 @@ test("Android recording and file import wait for explicit Organize, including of
       const request = transcriptionCommands.create.input.parse(input);
       creates.push(request);
       assert.equal(request.isPrivate, true);
-      if (request.model === null) {
-        await postGate;
-        storedStatus = "receiving";
-      } else assert.deepEqual(request.model, confirmed);
+      if (request.model === null) await postGate;
+      else assert.deepEqual(request.model, confirmed);
       if (!connected || refusal)
         throw Object.assign(new Error("Not ready"), { status: refusal });
-      return {
-        rootId: request.rootId,
-        status: request.model === null ? "selecting" : storedStatus,
-      };
+      if (request.rootId !== receiptId) {
+        assert.equal(request.model, null);
+        receiptId = request.rootId;
+        storedStatus = "selecting";
+      }
+      if (request.model && storedStatus === "selecting")
+        storedStatus = "receiving";
+      return { rootId: request.rootId, status: storedStatus };
     }
     if (name === "transcription.retry") {
       storedStatus = "receiving";
@@ -213,7 +265,8 @@ test("Android recording and file import wait for explicit Organize, including of
     assert.equal(result.turns[0]?.topicTitle, "Release");
     assert.equal(result.turns[0]?.text, "Please keep the old release.");
     if (loseCompletion) throw new TypeError("Disconnected");
-    return { rootId: input.rootId, status: "ready" };
+    storedStatus = "ready";
+    return { rootId: input.rootId, status: storedStatus };
   };
   const options: TranscriptionOptions = {
     ...identity,
@@ -260,11 +313,6 @@ test("Android recording and file import wait for explicit Organize, including of
     for (let i = 0; i < 180 && !predicate(); i++) await setImmediate();
     assert(predicate(), calls.join(","));
   };
-  const metadata = (rootId: string) => {
-    const row = vault.get(rootId);
-    assert.ok(row);
-    return JSON.parse(row.meta);
-  };
   const unchosen = (rootId: string) => {
     const saved = metadata(rootId);
     assert.equal(saved.modelSelectionVersion, 1);
@@ -300,7 +348,6 @@ test("Android recording and file import wait for explicit Organize, including of
       rootId: slow,
       channelId: room.channelId,
       isPrivate: true,
-      expires: metadata(slow).expires,
     },
   ]);
   assert.equal(stops, 2);
@@ -327,19 +374,43 @@ test("Android recording and file import wait for explicit Organize, including of
   assert.equal(calls.includes("transcription.advance"), false);
   releasePost();
   postGate = undefined;
-  await settle(() => !vault.has(slow));
+  await settle(() => metadata(slow).state === "archived");
+  const kept = await client.getRecordingRetention();
+  assert.deepEqual(kept, {
+    deleteAfterOrganizing: false,
+    originals: [
+      {
+        rootId: slow,
+        channelId: room.channelId,
+        source: "room",
+        durationMs: 1000,
+        isPrivate: true,
+        incomplete: false,
+        ...(creates[0]?.recordedAt && { recordedAt: creates[0].recordedAt }),
+      },
+    ],
+  });
+  assert.equal(vault.get(slow)?.chunks[0]?.pcm, pcm);
+  assert.equal(await client.getSelection(slow), undefined);
   assert.deepEqual(creates[1], { ...creates[0], model: confirmed });
   assert.equal(prompts.length, 1);
   assert.ok(posted.includes(slow));
   assert.equal(finalPasses, 1);
   assert.equal(modelCalls, 1);
 
+  // Opt-in applies to future successful deliveries, never to existing originals.
+  await client.setDeleteAfterOrganizing(true);
+  assert.deepEqual(await client.getRecordingRetention(), {
+    ...kept,
+    deleteAfterOrganizing: true,
+  });
   const offline = await start();
   const preparedAtStop = preparations;
   connected = false;
   await client.stop();
   await settle(() => client.snapshot().phase === "pending");
   unchosen(offline);
+  await assert.rejects(client.deleteOriginal(offline), /not available/);
   assert.equal(finalPasses, 1);
   assert.equal(modelCalls, 1);
   await client.organize(offline, confirmed);
@@ -352,6 +423,13 @@ test("Android recording and file import wait for explicit Organize, including of
   await client.retry(offline);
   assert.equal(finalPasses, 2);
   assert.equal(modelCalls, 2);
+  assert.equal(vault.has(offline), false);
+  assert.deepEqual(
+    (await client.getRecordingRetention()).originals,
+    kept.originals,
+  );
+  await client.deleteOriginal(slow);
+  await assert.rejects(client.deleteOriginal(slow), /not available/);
   assert.equal(vault.size, 0);
   assert.deepEqual(creates.at(-1), { ...creates.at(-2), model: confirmed });
 
@@ -367,20 +445,25 @@ test("Android recording and file import wait for explicit Organize, including of
   storedStatus = "failed";
   await client.organize(unavailable, confirmed);
   await settle(() => metadata(unavailable).state === "failed");
+  await assert.rejects(client.deleteOriginal(unavailable), /not available/);
   await client.retry(unavailable);
   assert.equal(calls.includes("transcription.retry"), true);
   assert.equal(vault.size, 0);
 
-  await start();
+  const denied = await start();
   refusal = 403;
   await client.stop();
   await settle(() => client.snapshot().phase === "error");
+  assert.equal(metadata(denied).state, "archived");
+  assert.equal(vault.get(denied)?.chunks[0]?.pcm, pcm);
+  await client.deleteOriginal(denied);
   assert.equal(vault.size, 0);
   assert.equal(starts, 5);
   assert.equal(stops, 5);
   assert.equal(modelCalls, 3);
 
   client.resetError();
+  await client.setDeleteAfterOrganizing(false);
   await client.start({ ...room, isPrivate: false });
   await client.setPrivate(true);
   assert.equal(client.snapshot().model, undefined);
@@ -403,9 +486,17 @@ test("Android recording and file import wait for explicit Organize, including of
   assert.doesNotMatch(vault.get(root)?.meta ?? "", /release|INPUT=/);
   const beforeRetry = modelCalls;
   loseCompletion = false;
+  await client.setDeleteAfterOrganizing(true);
   await client.retry(root);
   assert.equal(modelCalls, beforeRetry);
-  assert.equal(vault.size, 0);
+  assert.equal(metadata(root).state, "archived");
+  const retained = await client.getRecordingRetention();
+  assert.equal(retained.deleteAfterOrganizing, true);
+  assert.deepEqual(
+    retained.originals.map((item) => item.rootId),
+    [root],
+  );
+  assert.equal(vault.size, 1);
   assert.equal(calls.filter((c) => c === "transcription.complete").length, 5);
 
   // Dismiss the picker at the file action. Close the offline client, then
@@ -446,15 +537,20 @@ test("Android recording and file import wait for explicit Organize, including of
   await settle(() => client.snapshot().phase === "pending");
   assert.equal(decoded, true);
   unchosen(file.rootId);
-  const expires = metadata(file.rootId).expires;
+  const created = metadata(file.rootId).expires;
   client.dispose();
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  t.mock.timers.tick(31 * 24 * 60 * 60 * 1000);
   connected = true;
   client = open();
   await settle(() => posted.includes(file.rootId));
-  assert.deepEqual(await client.getSelection(file.rootId), {
-    ...file,
-    expires,
-  });
+  // A published receipt may wait for a choice as long as the device has the audio.
+  t.mock.timers.tick(31 * 24 * 60 * 60 * 1000);
+  assert.equal(metadata(file.rootId).expires, created);
+  assert.deepEqual(await client.getSelection(file.rootId), file);
+  assert.deepEqual(await client.getRecordingRetention(), retained);
+  assert.equal(await client.getSelection(root), undefined);
+  await assert.rejects(client.deleteOriginal(file.rootId), /not available/);
   assert.equal(prompts.length, beforePrompt + 1);
   assert.equal(finalPasses, beforeImport);
   assert.equal(modelCalls, beforeRetry);
@@ -475,6 +571,11 @@ test("Android recording and file import wait for explicit Organize, including of
   unchosen(file.rootId);
   await client.organize(file.rootId, confirmed);
   await settle(() => !vault.has(file.rootId));
+  assert.deepEqual(await client.getRecordingRetention(), retained);
+  assert.equal(vault.get(root)?.chunks[0]?.pcm, pcm);
+  await client.deleteOriginal(root);
+  assert.equal(vault.size, 0);
+  assert.deepEqual((await client.getRecordingRetention()).originals, []);
   assert.deepEqual(creates.at(-1), { ...receipt, model: confirmed });
   assert.equal(finalPasses, beforeImport + 1);
   assert.equal(modelCalls, beforeRetry + 1);
@@ -490,8 +591,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     identity.memberId,
     "mac",
   ]);
-  let stored = "",
-    phase = "requesting",
+  let phase = "requesting",
     cancelAtPrepare = false,
     linkedPrivate = false,
     remoteStop = false,
@@ -505,6 +605,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   const choices: Create[] = [];
   const macPrompts: RecordingSelection[] = [];
   const phonePrompts: RecordingSelection[] = [];
+  const { rows, metadata, vault } = nativeVault(() => cannotErase);
   const host = {
     async devices() {
       return { microphones: [], apps: [], permission: "granted" };
@@ -524,15 +625,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     async stop() {
       stops++;
     },
-    async vault(input: { op: string; meta?: string; track?: string }) {
-      if (input.op === "list") return { rows: stored ? [stored] : [] };
-      if (input.op === "forget") {
-        if (cannotErase) throw new Error("Disk error");
-        stored = "";
-      } else if (input.op === "read") return { chunks: [] };
-      else if (input.meta) stored = input.meta;
-      return {};
-    },
+    vault,
   };
   Object.defineProperty(globalThis, "window", {
     value: page,
@@ -587,7 +680,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
           phase = "discarding";
           break;
         case "discarded":
-          assert.equal(stored, "");
+          assert.equal(rows.size, 0);
           phase = "discarded";
           acks++;
           break;
@@ -619,20 +712,31 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     assert.equal(receipt?.rootId, id);
     assert.equal(receipt?.model, null);
     assert.equal(receipt?.isPrivate, true);
-    assert.equal(JSON.parse(stored).model, undefined);
-    assert.equal(JSON.parse(stored).queuedModel, undefined);
+    const saved = metadata(rootId);
+    assert.equal(saved.model, undefined);
+    assert.equal(saved.queuedModel, undefined);
     assert.deepEqual(await client.getSelection(id), {
       rootId: id,
       channelId,
       isPrivate: true,
       ...(receipt?.incomplete && { incomplete: true }),
-      expires: JSON.parse(stored).expires,
     });
     await assert.rejects(client.organize(id, workspace), /private recording/);
     await client.organize(id, confirmed);
     await setImmediate();
     assert.deepEqual(choices.at(-1), { ...receipt, model: confirmed });
-    assert.equal(stored, "");
+    assert.equal(metadata(rootId).state, "archived");
+    assert.equal(metadata(rootId).expires, saved.expires);
+    const { originals } = await client.getRecordingRetention();
+    assert.equal(originals.length, 1);
+    assert.equal(originals[0]?.rootId, id);
+    assert.equal(originals[0]?.source, receipt?.source);
+    assert.equal(originals[0]?.isPrivate, true);
+    assert.equal(await client.getSelection(id), undefined);
+    if (id !== rootId)
+      await assert.rejects(client.deleteOriginal(rootId), /not available/);
+    await client.deleteOriginal(id);
+    assert.equal(rows.size, 0);
   };
   t.after(() => {
     client.dispose();
@@ -665,7 +769,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   cancelAtPrepare = true;
   await assert.rejects(start(), /canceled/);
   assert.equal(starts, 0);
-  assert.equal(stored, "");
+  assert.equal(rows.size, 0);
   client.resetError();
 
   cancelAtPrepare = false;
@@ -675,11 +779,11 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   assert.equal(acks, 0);
   assert.equal(stops, 1);
   assert.equal(client.snapshot().cannotResume, true);
-  assert.equal(JSON.parse(stored).state, "discarding");
+  assert.equal(metadata(rootId).state, "discarding");
   cannotErase = false;
   await client.discard();
   assert.equal(acks, 1);
-  assert.equal(stored, "");
+  assert.equal(rows.size, 0);
 
   await start();
   expired = true;
@@ -713,7 +817,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
     expires: Date.now() + 100000,
     incomplete: false,
   });
-  stored = interrupted;
+  rows.set(rootId, { meta: interrupted, chunks: [] });
   client = openMac();
   await setImmediate();
   assert.equal(client.snapshot().phase, "paused");
@@ -729,17 +833,17 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
 
   client.dispose();
   phase = "discarding";
-  stored = interrupted;
+  rows.set(rootId, { meta: interrupted, chunks: [] });
   client = openMac();
   await setImmediate();
   assert.equal(acks, 2);
-  assert.equal(stored, "");
+  assert.equal(rows.size, 0);
   assert.equal(posts.length, 2);
   assert.equal(starts, 2);
   assert.equal(stops, 2);
   client.dispose();
   phase = "public-stop";
-  stored = interrupted;
+  rows.set(rootId, { meta: interrupted, chunks: [] });
   client = openMac();
   await setImmediate();
   assert.equal(client.snapshot().phase, "paused");
@@ -759,7 +863,7 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
   assert.equal(client.snapshot().model, undefined);
   await assert.rejects(client.setPrivate(false));
   await client.discard();
-  assert.equal(stored, "");
+  assert.equal(rows.size, 0);
   linkedPrivate = false;
   rootId = crypto.randomUUID();
   await start();
@@ -851,7 +955,6 @@ test("linked Mac capture, cancellation, erasure and private recovery", async (t)
       rootId,
       channelId,
       isPrivate: true,
-      expires: JSON.parse(stored).expires,
     });
     assert.equal(choices.length, submitted);
     assert.equal(await phone.getSelection(rootId), undefined);

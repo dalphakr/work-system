@@ -87,9 +87,8 @@ private final class TestPage: RoomPage {
         precondition(device.requests == 0)
         page.authorized = true
         let recording = UUID().uuidString
-        let expiry = Int64(Date().timeIntervalSince1970 * 1000) + 600_000
         let metadata: RoomTranscription.Packet = [
-            "id": recording, "expires": expiry, "scope": #"["workspace","member","server"]"#,
+            "id": recording, "expires": 1_500_000_000_000, "scope": #"["workspace","member","server"]"#,
             "channelId": "channel", "language": "en", "source": "room", "isPrivate": true,
             "durationMs": 0, "incomplete": false, "state": "recording", "modelSelectionVersion": 1
         ]
@@ -102,6 +101,27 @@ private final class TestPage: RoomPage {
         try await reply()
         let list = page.packets.last?["value"] as? RoomTranscription.Packet
         precondition((list?["rows"] as? [String])?.count == 1)
+        precondition(list?["deleteAfterOrganizing"] as? Bool == false)
+        var preference: RoomTranscription.Packet = ["op": "retention", "workspaceId": "workspace", "memberId": "member"]
+        for invalid: Any in [NSNull(), "true", 0, 1] {
+            preference["deleteAfterOrganizing"] = invalid
+            request("vault", preference)
+            try await reply(error: true)
+        }
+        preference["deleteAfterOrganizing"] = true
+        page.authorized = false
+        request("vault", preference)
+        try await reply(error: true)
+        page.authorized = true
+        request("vault", preference)
+        try await reply()
+        let stored = page.packets.last?["value"] as? RoomTranscription.Packet
+        precondition(stored?["deleteAfterOrganizing"] as? Bool == true)
+        request("vault", scope)
+        try await reply()
+        let current = page.packets.last?["value"] as? RoomTranscription.Packet
+        precondition(current?["deleteAfterOrganizing"] as? Bool == true)
+        precondition(current?["rows"] as? [String] == list?["rows"] as? [String])
         scope["memberId"] = "stranger"
         request("vault", scope)
         try await reply(error: true)

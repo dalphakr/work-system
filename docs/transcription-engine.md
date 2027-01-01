@@ -16,7 +16,7 @@ Choose a source and select **Private** if only you should be able to read the th
 
 When you stop, the channel shows a new thread and restores your message draft. Check the suggested model on the thread or select another one. Choose **Organize** to start the final speech pass and send text to that model. Progress appears on the same thread while you continue chatting.
 
-You can leave the choice for later. Return to the thread on the recording device within 24 hours. If capture was interrupted, **Partial recording** shows how much audio was saved. You can still organize the captured portion. People who can see the thread can see its status while it waits. They cannot choose a model for your recording.
+There is no deadline to choose a model. Return to the thread on the recording device when you are ready. If capture was interrupted, **Partial recording** shows how much audio was saved. You can still organize the captured portion. People who can see the thread can see its status while it waits. They cannot choose a model for your recording.
 
 Open the completed thread to see one reply for each topic. For example, a conversation about a release date and a customer notice has two direct replies. Open **Customer notice** to see what each speaker said, starting with the first exchange. If the conversation returns to the release date, that comment belongs under **Release date**.
 
@@ -38,7 +38,13 @@ The recording device can run the portable speech engine on its CPU. The workspac
 
 ## Storage and recovery
 
-The recording device keeps an encrypted queue scoped to the signed-in user, workspace and server. A completed post or confirmed discard removes the queued recording. Unfinished recordings expire after 24 hours. While offline, the device can retain a stopped recording and a choice made from available options. Publication and text processing wait for connectivity, fresh channel access and confirmation that the selected model is still available. A receipt with the same ID prevents duplicated posts when a response is lost. Retry on the recording device. If the selected provider is unavailable, restore that connection and retry. A recording cannot silently move to another provider, a more expensive model or a different account. When retrying a recording saved before model confirmation was introduced, you may need to confirm the destination on the recording device. A rules-only transcript cannot mark a thread as complete.
+The recording device keeps encrypted originals separately for each account, workspace and server. Pending and archived recordings have no age limit. By default, the original stays on the device after the thread is organized. The workspace server never receives the audio or speaker features.
+
+In **Settings**, you can delete an archived original or turn on automatic deletion for this account and workspace on this device. Automatic deletion is off by default. It applies only when a subsequent organization succeeds. Turning it on leaves existing archives intact. A failure, starting a retry, restarting the app or switching accounts never triggers deletion. Active, pending and retryable recordings stay out of the archive list. Deleting the device copy leaves the published posts and original transcript intact. A confirmed discard cannot be undone.
+
+While offline, the device can retain a stopped recording and a choice made from available options. Publication and text processing wait for connectivity, fresh channel access and confirmation that the selected model is still available. A receipt with the same ID prevents duplicated posts when a response is lost. A paired Mac must first register its signed Stop within 24 hours. Once registered, the same Mac session can present the original confirmation to choose a model later. An older thread marked expired before model selection can accept a choice if the device still holds the matching recording and the recorder still has access.
+
+Retry on the recording device. If the selected provider is unavailable, restore that connection and retry. A recording cannot silently move to another provider, a more expensive model or a different account. When retrying a recording saved before model confirmation was introduced, you may need to confirm the destination on the recording device. A rules-only transcript cannot mark a thread as complete.
 
 An interrupted recording requires an explicit choice to post the captured part or discard it. A disconnected Mac pauses when the controller stops checking in. If the link expires, the recorder can keep a private copy with a new post ID or discard it. Never upload audio as a fallback when local recognition is unavailable.
 

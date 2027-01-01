@@ -7,6 +7,7 @@ import {
   type TranscriptionSpeaker,
   type TranscriptTurn,
 } from "@work-system/protocol/transcriptions";
+import { hasOriginalTranscript } from "@work-system/ui/patterns/transcription/original-action";
 import {
   AudioLinesIcon,
   ChevronDownIcon,
@@ -34,7 +35,7 @@ import {
   type Thread,
   unavailable,
 } from "./api";
-import { readableBranch } from "./private-threads";
+import { readableBranch, visibleTo } from "./private-threads";
 import {
   countLabel,
   duration,
@@ -166,8 +167,9 @@ export function showTranscript(
 ) {
   const record = post.transcription;
   if (
-    post.deletedAt ||
-    record?.status !== "ready" ||
+    !record ||
+    !hasOriginalTranscript(post) ||
+    !visibleTo(post, ui.me.member.id) ||
     (mode === "search" && !isRecordingRoot(post)) ||
     (mode === "identify" &&
       (!record.turn || !record.canManage || post.authorId !== ui.me.member.id))

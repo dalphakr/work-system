@@ -71,11 +71,42 @@ test("mobile uses the workspace protocol for posts, replies and reactions", asyn
     await expect(
       ownPrivate.getByRole("img", { name: "Private, only you" }),
     ).toBeVisible();
+    const actions = '[data-slot="thread-actions"]';
+    const zero = ownPrivate.locator(actions).getByRole("button");
+    await expect(zero).toHaveCount(3);
+    await expect(zero.nth(0)).toHaveAccessibleName("Add reaction");
+    await expect(zero.nth(1)).toHaveAccessibleName("Reply");
+    await expect(zero.nth(2)).toHaveAccessibleName("Share, 0 shares");
+    await expect(zero.nth(2)).toBeDisabled();
+    await expect(page.locator(".m-day button").first()).toBeVisible();
     await shot("channel");
+    const shared = page
+      .getByRole("article")
+      .filter({ hasText: "Planning the June release" });
+    await shared
+      .getByRole("button", { name: "Share, 0 shares", exact: true })
+      .click();
+    await expect(
+      page.getByRole("dialog", { name: "Share thread" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
     await page.getByRole("button", { name: "1 reply", exact: true }).click();
     await expect(
       page.getByText("The summary is ready to share."),
     ).toBeVisible();
+    const direct = page
+      .getByRole("article")
+      .filter({ hasText: "The summary is ready to share." });
+    await expect(direct.locator(actions).getByRole("button")).toHaveCount(3);
+    await direct
+      .getByRole("button", { name: "Add reaction", exact: true })
+      .click();
+    await page.getByPlaceholder("Search emoji").fill("thumbsup");
+    await page.getByRole("button", { name: "👍", exact: true }).first().click();
+    await expect(direct.locator('[data-slot="reaction-stack"]')).toHaveText(
+      "👍",
+    );
     await shot("thread");
     const editor = page.locator("[contenteditable=true][role=textbox]").last();
     await editor.fill("Hello from mobile");

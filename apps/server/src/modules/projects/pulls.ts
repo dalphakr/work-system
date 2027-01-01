@@ -2221,6 +2221,7 @@ export async function submitReview(
     parentThreadId: pull.threadId,
     githubAuthorId: author.githubId,
     body: post.body,
+    generatedSummary: !!dataComments.suffix && !input.body,
   });
   const reviewEventThreads = [post.id];
   for (const [index, item] of input.comments.entries()) {

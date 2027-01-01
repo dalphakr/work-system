@@ -21,6 +21,7 @@ import {
   SessionsSettings,
   SignInSettings,
 } from "@work-system/ui/screens/settings/account-settings";
+import { RecordingSettings } from "@work-system/ui/screens/settings/recording-settings";
 import type { SettingsSection } from "@work-system/ui/screens/settings/settings-dialog";
 import { WorkspaceGeneralSettings } from "@work-system/ui/screens/settings/workspace-settings";
 import { type ReactNode, useState } from "react";
@@ -28,6 +29,7 @@ import { notifyFailure } from "../../action-failure";
 import type { ScreenProps } from "../../feature";
 import { canManageIntegratedServer } from "../../registered-workspaces";
 import { key as conversationKey } from "../conversations/data";
+import { capturePlatform } from "../conversations/transcription/client";
 import { projectKey } from "../projects/data";
 import { GitHubSettings } from "../projects/github";
 import { searchScope } from "../search/queries";
@@ -45,6 +47,7 @@ import { ReadFailure, retryingRead } from "./fields";
 import { GitHubAccount } from "./github";
 import { useAccountEvents } from "./live";
 import { Notifications } from "./notifications";
+import { useWorkspaceRecordings } from "./recording-retention";
 import { ServerSettings } from "./server-settings";
 
 type Peer = Pick<ScreenProps, "session" | "command" | "navigate">;
@@ -56,6 +59,7 @@ export type AccountSection = Extract<
   | "sessions"
   | "github"
   | "notifications"
+  | "recordings"
   | "workspace-general"
   | "workspace-server"
   | "workspace-github"
@@ -69,6 +73,7 @@ export function isAccountSection(s: unknown): s is AccountSection {
     s === "sessions" ||
     s === "github" ||
     s === "notifications" ||
+    s === "recordings" ||
     s === "workspace-general" ||
     s === "workspace-server" ||
     s === "workspace-github" ||
@@ -336,9 +341,15 @@ function Devices({ session, command }: Peer) {
     />
   );
 }
+function LocalRecordings(props: Peer) {
+  const settings = useWorkspaceRecordings(props);
+  return <RecordingSettings platform={capturePlatform()} settings={settings} />;
+}
+
 export function AccountSettingsSection(
   props: Peer & { section: AccountSection },
 ) {
+  if (props.section === "recordings") return <LocalRecordings {...props} />;
   if (props.section === "about") return <WorkspaceAbout />;
   if (props.section === "archived-databases")
     return <WorkspaceArchivedDatabases {...props} />;
@@ -349,7 +360,10 @@ function MemberSettingsSection({
   section,
   ...props
 }: Peer & {
-  section: Exclude<AccountSection, "about" | "archived-databases">;
+  section: Exclude<
+    AccountSection,
+    "about" | "archived-databases" | "recordings"
+  >;
 }) {
   const { session, command } = props;
   const [manager] = useState(() => createToastManager());

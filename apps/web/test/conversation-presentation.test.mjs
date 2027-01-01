@@ -46,6 +46,127 @@ test("Only project threads expose Issues and its count, even with a stale sectio
   );
 });
 
+test("zero issues leave no pill or gap and never hide the PR group or Issues tab", async () => {
+  const { ThreadActions } = await ui("thread/thread-actions");
+  const { RootPost } = await ui("thread/root-post");
+  const labels = ["Add reaction", "Reply", "Share, 0 shares"];
+  for (const issues of [0, 1, 2]) {
+    for (const openPullRequests of [0, 1]) {
+      const links = {
+        issues,
+        draftPullRequests: 0,
+        openPullRequests,
+        mergedPullRequests: 0,
+      };
+      const row = render(ThreadActions, { links }).firstElementChild;
+      const expected = [...labels];
+      if (issues) expected.push(issues === 1 ? "1 issue" : "2 issues");
+      if (openPullRequests)
+        expected.push(
+          "0 draft pull requests",
+          "1 open pull requests",
+          "0 merged pull requests",
+        );
+      assert.deepEqual(
+        [...row.querySelectorAll("button")].map((b) => b.ariaLabel),
+        expected,
+      );
+      assert.equal(
+        row.childElementCount,
+        3 + Number(!!(issues || openPullRequests)),
+      );
+      assert.equal(
+        row.querySelectorAll('[data-slot="thread-links"]').length,
+        openPullRequests,
+      );
+    }
+  }
+  const detail = render(RootPost, {
+    author: { name: "Mina" },
+    timestamp: "Today",
+    sectionCounts: { replies: 1, shares: 0, issues: 0, files: 0 },
+  });
+  assert.ok(
+    [...detail.querySelectorAll('[role="tab"]')].some(
+      (tab) => tab.textContent.trim() === "Issues0",
+    ),
+  );
+});
+
+test("a posted recording keeps its ordinary controls throughout organization", async () => {
+  const { PostedThreadActions } = await conversation(
+    "posted-thread-actions.tsx",
+  );
+  const thread = { id: "root", type: "thread", replyCount: 0, shareCount: 0 };
+  const controls = (post, reactions = []) =>
+    render(PostedThreadActions, {
+      thread: post,
+      viewer: { id: "m", name: "Mina" },
+      reactions,
+      showLinks: false,
+    }).querySelectorAll("button");
+  for (const status of [
+    "selecting",
+    "receiving",
+    "separating",
+    "organizing",
+    "failed",
+    "ready",
+  ]) {
+    const post = { ...thread, transcription: { rootId: thread.id, status } };
+    const labels = [...controls(post)].map((button) =>
+      button.getAttribute("aria-label"),
+    );
+    assert.deepEqual(labels, ["Add reaction", "Reply", "Share, 0 shares"]);
+    assert.equal(
+      controls({ ...post, isPrivate: true })[2].getAttribute("aria-disabled"),
+      "true",
+    );
+  }
+  for (const count of [1, 2]) {
+    const [reaction] = controls(thread, [{ emoji: "👍", count }]);
+    assert.equal(
+      reaction.getAttribute("aria-label"),
+      count === 1 ? "1 reaction" : "2 reactions",
+    );
+  }
+  assert.equal(controls({ ...thread, deletedAt: "2026-12-26" }).length, 0);
+  assert.equal(controls({ ...thread, type: "activity" }).length, 0);
+});
+
+test("a date and New occupy separate rows and announce one unread boundary", async () => {
+  const { ConversationDay, UnreadBoundary } = await conversation(
+    "conversation-dividers.tsx",
+  );
+  const { DateDivider } = await ui("thread/date-divider");
+  for (const size of ["standard", "compact", "floating"]) {
+    const day = h(
+      ConversationDay,
+      { size, key: "date" },
+      h(DateDivider, { label: "Today", onClick() {} }),
+    );
+    const tree = render("div", {
+      children: [
+        day,
+        h(UnreadBoundary, { size, key: "new", afterDay: true, detail: false }),
+      ],
+    });
+    const row = tree.querySelector('[data-slot="conversation-day"]');
+    assert.equal(row.querySelector("button").textContent, "Today");
+    assert.ok(row.querySelector('[data-slot="separator"]'));
+    assert.equal(row.nextElementSibling.dataset.slot, "unread-boundary");
+    assert.equal(tree.querySelectorAll('hr[aria-label="New"]').length, 1);
+    assert.equal(row.nextElementSibling.textContent, "New");
+    const detail = render(UnreadBoundary, {
+      size,
+      afterDay: false,
+      detail: true,
+    });
+    assert.ok(detail.querySelector('hr[aria-label="New"]'));
+    assert.equal(detail.querySelector("button"), null);
+  }
+});
+
 test("only the reply button carries unread state and Share starts counting at one", async () => {
   const { ThreadActions } = await ui("thread/thread-actions");
   for (const context of ["channel", "thread"]) {
@@ -257,6 +378,84 @@ test("Composer keeps the body, announces the last failure before the tools, and 
   const send = tree.querySelector('button[aria-busy="true"]');
   assert.ok(send.disabled || send.getAttribute("aria-disabled") === "true");
 });
+test("a blocked AI draft keeps its tools, one lookup alert and unrelated errors", async () => {
+  const { Composer } = await ui("composer/composer");
+  const draft = (agentLookup, error) =>
+    render(Composer, {
+      contextBar: {
+        context: "channel",
+        writingMode: {
+          value: "write-with-ai",
+          transcription: { onSelect() {} },
+          agentLookup,
+        },
+      },
+      sendDisabled: true,
+      inputText: "Keep the notes",
+      error,
+    });
+  const loading = draft({ state: "loading" });
+  assert.ok(
+    loading.querySelector('[role="status"][aria-label="Loading agents"]'),
+  );
+  assert.equal(loading.querySelector('[role="alert"]'), null);
+  const failure = { state: "failed", reason: "Access denied." };
+  const blocked = draft(failure);
+  assert.equal(blocked.querySelectorAll('[role="alert"]').length, 1);
+  assert.match(blocked.textContent, /Couldn't load agents\.Access denied\./);
+  for (const tree of [loading, blocked]) {
+    assert.match(tree.textContent, /Keep the notes/);
+    assert.doesNotMatch(tree.textContent, /Set up agent|Try again|Full access/);
+    assert.equal(tree.querySelector('[role="checkbox"]'), null);
+    for (const name of ["Attach", "Mention", "Send options", "Send"]) {
+      const action = tree.querySelector(`button[aria-label="${name}"]`);
+      assert.equal(action.disabled, name === "Send");
+    }
+  }
+  const retry = draft({ ...failure, onRetry() {} }, "Failed to save draft.");
+  assert.ok(retry.querySelector('button[aria-label="Try again"]'));
+  assert.match(retry.textContent, /Failed to save draft/);
+});
+
+test("agent permissions, usage and delivery are independent of each other", async () => {
+  const { Composer } = await ui("composer/composer");
+  const prompt = (props) =>
+    render(Composer, {
+      contextBar: { context: "thread" },
+      isPrivate: true,
+      agentRun: { state: "running" },
+      agentPrompt: {
+        permissionMode: "ask",
+        planMode: false,
+        delivery: { value: "queue", onValueChange() {} },
+        ...props,
+      },
+    });
+  const context = 'button[aria-label^="Context,"]';
+  const permission = 'button[aria-label^="Thread permissions"]';
+  const fresh = prompt({});
+  assert.ok(fresh.querySelector(permission));
+  assert.equal(fresh.querySelector(context), null);
+  assert.doesNotMatch(fresh.textContent, /Full access is unavailable/);
+  assert.match(
+    prompt({ fullAccessUnavailable: true }).textContent,
+    /Full access is unavailable/,
+  );
+  for (const contextUsage of [
+    { lastTotalTokens: 0 },
+    { modelContextWindow: 100000 },
+    { limits: [{ id: "hour", label: "Hourly" }] },
+    { warnings: [{ id: "near", message: "Approaching limit" }] },
+    { onCompact() {} },
+  ]) {
+    const tree = prompt({ hidePermissions: true, contextUsage });
+    assert.ok(tree.querySelector(context));
+    assert.equal(tree.querySelector(permission), null);
+    assert.equal(tree.querySelector('[role="checkbox"]'), null);
+    assert.ok(tree.querySelector('button[aria-label="Queue next"]'));
+  }
+});
+
 test("Focused desktop and tablet composers reserve space for recording controls and alerts", async () => {
   const { Composer } = await ui("composer/composer");
   for (const tablet of [false, true]) {

@@ -83,7 +83,6 @@ html[data-platform="ipad"] {
     gap: 0;
   }
   :is(
-      [data-slot="app-list"],
       [data-slot="app-menu"],
       [data-slot="menu-header"],
       [data-slot="tab-header"],
@@ -91,6 +90,7 @@ html[data-platform="ipad"] {
       [data-slot="sidebar-group-label"]
     )
     button,
+  [data-slot="app-list"] button:where(:not([data-app-id])),
   [data-tab-end],
   [data-slot="dialog-close"],
   [data-slot="notifications-menu-header"] button {
@@ -110,12 +110,19 @@ html[data-platform="ipad"] {
   [data-slot="app-list"] {
     padding-bottom: 4px;
   }
-  [data-slot="app-list"] > div:where(:first-child) {
+  [data-slot="app-list"] > div:first-child.grid {
     padding: 4px;
     gap: 4px;
   }
-  [data-slot="app-list"] > :where(div:first-child) > div {
-    gap: 4px;
+  /* The shared rail uses a 36px face and 8px gap. Include the border
+     and half of each gap in the touch target. */
+  [data-slot="app-list"] [data-app-id] {
+    position: relative;
+    &::before {
+      content: "";
+      position: absolute;
+      inset: -5px;
+    }
   }
   [data-slot="app-list"] > button:where(:not([data-app-id])) {
     display: grid;
@@ -212,14 +219,14 @@ html[data-platform="ipad"] {
       color: var(--foreground);
     }
   }
-  [data-slot="sidebar-items"] {
+  [data-slot="sidebar-items"]:not([data-slot="home-menu"] *) {
     gap: 0;
     padding-bottom: 6px;
+    &:has(> [data-slot="sidebar-group-label"]) {
+      padding-bottom: 0;
+    }
   }
-  [data-slot="sidebar-items"]:has(> [data-slot="sidebar-group-label"]) {
-    padding-bottom: 0;
-  }
-  [data-slot="sidebar-items-separator"] {
+  [data-slot="sidebar-items-separator"]:not([data-slot="home-menu"] *) {
     margin-block: 4px;
   }
   [data-slot="sidebar-items-separator"] > * {
@@ -247,6 +254,43 @@ html[data-platform="ipad"] {
     flex: none;
     order: 2;
     opacity: 1;
+  }
+  /* Home shares the desktop row pitch. Divide each gap between its
+     neighbors without covering the nested channel guide. */
+  [data-slot="home-menu"] {
+    :is(
+        [data-slot="sidebar-menu-item"],
+        [data-slot="sidebar-group-label"],
+        [data-slot="sidebar-group-label"] button,
+        [data-slot="sidebar-folder-label"],
+        [data-slot="sidebar-items-skeleton"]
+      ) {
+      min-height: calc(8 * var(--spacing));
+    }
+    :is(
+        [data-slot="sidebar-menu-item"],
+        [data-slot="sidebar-group-label"] button,
+        [data-slot="sidebar-sub-menu-item"] > button
+      ) {
+      position: relative;
+      &::before {
+        content: "";
+        position: absolute;
+        inset: -1px 0;
+      }
+    }
+    [data-slot="sidebar-sub-menu-item"] {
+      min-height: calc(7.5 * var(--spacing));
+      > span[aria-hidden] {
+        z-index: 1;
+      }
+      > :where(button) {
+        min-height: calc(7 * var(--spacing));
+      }
+      > button::before {
+        inset-block: -2px;
+      }
+    }
   }
   [data-slot="sidebar-group-label"]:has(button[aria-label^="More actions"]) {
     padding-right: 4px;
@@ -399,29 +443,57 @@ html[data-platform="ipad"] {
   }
   [data-slot="tab"] > :where(div:not([data-slot="separator"])) {
     max-width: 100%;
-    gap: 0;
-    padding-right: 0;
-    height: 38px;
   }
   [data-slot="tab"] button:first-child {
     flex: 1;
-    font-size: 13px;
+  }
+  [data-slot="tab"] button[aria-label^="Close "] {
+    opacity: 1;
+  }
+  [data-slot="tab"]:not([data-type="horizontal"]) {
+    > div:not([data-slot="separator"]) {
+      gap: 0;
+      padding-right: 0;
+      height: 38px;
+    }
+    :where(button:first-child) {
+      font-size: 13px;
+    }
+    button[aria-label^="Close "] {
+      width: 40px;
+      height: 38px;
+      svg {
+        width: 14px;
+        height: 14px;
+      }
+    }
   }
   [data-tablet-single] [data-focused] [data-slot="tab"] button:first-child {
     font-weight: 500;
   }
-  [data-slot="tab"] button[aria-label^="Close "] {
-    width: 40px;
-    height: 38px;
-    opacity: 1;
-  }
-  [data-slot="tab"] button[aria-label^="Close "] svg {
-    width: 14px;
-    height: 14px;
-  }
   [data-slot="tab"]
     button[aria-label^="Close "]:has(.rounded-full):not(:focus-visible) {
     pointer-events: none;
+  }
+  /* Extend both targets through the 44px strip. Until the unread dot
+     becomes Close, tapping its position must select the document. */
+  [data-tab-scroll] [data-slot="tab"][data-type="horizontal"] {
+    > div:not([data-slot="separator"]) {
+      overflow: visible;
+    }
+    button:first-child::after {
+      inset: -6px 39px -6px -1px;
+    }
+    button:first-child:has(
+        + button[aria-label^="Close "]:not(:focus-visible) > .rounded-full
+      )::after {
+      right: -1px;
+    }
+    button[aria-label^="Close "]::before {
+      content: "";
+      position: absolute;
+      inset: -11px -10px -11px -8px;
+    }
   }
   .ws-floating-bounds {
     top: 44px;
@@ -526,7 +598,8 @@ html[data-platform="ipad"] {
     [data-slot="tab"] > :where(div:not([data-slot="separator"])) {
       padding-inline-start: 6px;
     }
-    [data-slot="tab"] button[aria-label^="Close "] {
+    [data-slot="tab"]:not([data-type="horizontal"])
+      button[aria-label^="Close "] {
       width: 36px;
     }
   }

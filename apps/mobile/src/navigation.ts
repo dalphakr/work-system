@@ -9,6 +9,7 @@ export type Route =
         | "dm"
         | "notes"
         | "settings"
+        | "recordings"
         | "profile"
         | "notices"
         | "about"

@@ -6,6 +6,7 @@ import {
   type TranscriptTurn,
   transcriptionCommands,
 } from "@work-system/protocol/transcriptions";
+import { hasOriginalTranscript } from "@work-system/ui/patterns/transcription/original-action";
 import { draft } from "../src/drafts.ts";
 import { canEdit } from "../src/message-menu.ts";
 import {
@@ -76,7 +77,7 @@ test("only writable workspace and project composers can create a meeting", () =>
   assert.ok(!canTranscribe(null));
 });
 
-test("the preview retains only the last exchange, replacing tentative words without duplicating a speaker", () => {
+test("the preview height probe uses the last exchange without duplicating tentative words", () => {
   const old = line("a", 1, "Start", 10);
   const prior = line("b", 1, "Question?", 200);
   const initial = { ...line("c", 1, "Yes", 3000), interim: true };
@@ -253,6 +254,51 @@ test("the recorder owns a private turn even when its speaker is linked to a diff
   assert.equal(reply.body, "Answer");
   assert.equal(reply.isPrivate, true);
   assert.equal(reply.mirror, false);
+});
+
+test("original actions require a ready recording, topic or matching turn, without management rights", () => {
+  const source = { ...ready, canManage: false };
+  const root = {
+    id: source.rootId,
+    type: "thread",
+    deletedAt: null,
+    transcription: source,
+  };
+  const topic = {
+    ...root,
+    id: "topic-0",
+    transcription: { ...source, topic: 0 },
+  };
+  const turn = line("turn", 0, "Keep the draft private.", 1000);
+  const speech = {
+    ...root,
+    id: turn.threadId,
+    transcription: { ...source, turn },
+  };
+  for (const row of [root, topic, speech]) {
+    assert.ok(hasOriginalTranscript(row));
+    assert.ok(
+      !hasOriginalTranscript({ ...row, deletedAt: "2026-12-31T00:00:00Z" }),
+    );
+    for (const status of [
+      "selecting",
+      "receiving",
+      "separating",
+      "organizing",
+      "failed",
+    ]) {
+      assert.ok(
+        !hasOriginalTranscript({
+          ...row,
+          transcription: { ...row.transcription, status },
+        }),
+      );
+    }
+  }
+  assert.ok(!hasOriginalTranscript({ ...root, transcription: undefined }));
+  assert.ok(!hasOriginalTranscript({ ...root, id: "later-reply" }));
+  assert.ok(!hasOriginalTranscript({ ...speech, id: "other-turn" }));
+  assert.ok(!hasOriginalTranscript({ ...topic, type: "activity" }));
 });
 
 test("only the recording root shows processing, including when the first topic has index zero", () => {

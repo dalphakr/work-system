@@ -351,7 +351,9 @@ export function registerPairing(
     };
   });
 
-  return (input: z.infer<typeof commands.create.input>) => {
+  return (
+    input: z.infer<typeof commands.create.input>,
+  ): "create" | "receipt-only" => {
     const link = pairs.get(input.rootId);
     if (input.source !== "mac") {
       if (link || input.stopPermit !== undefined)
@@ -360,7 +362,7 @@ export function registerPairing(
           "Use the linked recording on your Mac.",
           409,
         );
-      return;
+      return "create";
     }
     if (link && (link.phase === "discarded" || link.phase === "discarding"))
       denied("This recording was discarded.");
@@ -368,12 +370,12 @@ export function registerPairing(
     // It contains no captions, user names or bearer credentials.
     const [timestamp, signature, rest] = input.stopPermit?.split(".") ?? [];
     const issued = Number(timestamp);
+    const now = Date.now();
     if (
       !signature ||
       rest !== undefined ||
       !Number.isSafeInteger(issued) ||
-      issued > Date.now() ||
-      Date.now() - issued > 86_400_000
+      issued > now
     )
       denied("Confirm Stop on the connected Mac.");
     const wanted = issuePermit(input, input.rootId, issued);
@@ -383,6 +385,9 @@ export function registerPairing(
       !timingSafeEqual(actual, Buffer.from(wanted))
     )
       denied("The recording or its audience changed.");
+    // The first claim is time limited. A later choice must also match the
+    // digest on the receipt accepted from this same signed-in Mac.
+    return now - issued > 86_400_000 ? "receipt-only" : "create";
   };
 }
 function issuePermit(
