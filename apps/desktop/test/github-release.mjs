@@ -10,16 +10,29 @@ import {
   sourceArchive,
 } from "../../../ops/compliance/distribution.mjs";
 import {
+  allTargets,
+  checksums,
   checkTarget,
   dockerArchive,
   dockerContext,
+  downloadUrl,
   installers,
   manifest,
   publish,
   requirePublisher,
+  targetFiles,
+  targetsFile,
   verifyUpdateSource,
 } from "../../../ops/release-assets.mjs";
-import { checkReleasePolicy } from "../../../ops/release-github.mjs";
+import {
+  preparePrevious,
+  releaseOptions,
+} from "../../../ops/release-bundle.mjs";
+import {
+  checkReleasePolicy,
+  releaseNotes,
+  verifyDownloads,
+} from "../../../ops/release-github.mjs";
 import { releaseVersion } from "../../../ops/release-version.mjs";
 import {
   desktopInstallerUrl,
@@ -29,6 +42,7 @@ import {
   integratedInstaller,
   integratedInstallerUrl,
   integratedUpdateFile,
+  signedRelease,
 } from "../native/updates/manifest.mjs";
 
 const commit = "1".repeat(40);
@@ -165,10 +179,43 @@ test("only publish apps with the right product, protocol and GitHub feed", () =>
   }
 });
 
+async function dockerFixture(dir, { tag, commit }) {
+  await writeFile(
+    join(dir, "Dockerfile"),
+    `ARG WORK_SYSTEM_RELEASE_VERSION="${tag.slice(1)}"\nARG WORK_SYSTEM_RELEASE_COMMIT="${commit}"\n`,
+  );
+  execFileSync("tar", [
+    "-czf",
+    join(dir, dockerArchive),
+    "-C",
+    dir,
+    "./Dockerfile",
+  ]);
+}
+
+function signedFixture(app, { tag, commit }, dmg, privateKey, overrides = {}) {
+  const data = Buffer.from(
+    JSON.stringify({
+      version: tag.slice(1),
+      build: commit.slice(0, 12),
+      product: app.product,
+      installer: app.file,
+      target: "darwin-arm64",
+      size: dmg.length,
+      sha256: createHash("sha256").update(dmg).digest("hex"),
+      ...overrides,
+    }),
+  );
+  return JSON.stringify({
+    payload: data.toString("base64"),
+    signature: sign(null, data, privateKey).toString("base64"),
+  });
+}
+
 test("publication binds each signed feed to its product, DMG and commit", async (t) => {
   const dir = await temp(t);
+  await dockerFixture(dir, candidate);
   for (const file of [
-    dockerArchive,
     ...publicNotices,
     sourceArchive,
     ...installers.map((item) => item.file),
@@ -176,27 +223,17 @@ test("publication binds each signed feed to its product, DMG and commit", async 
     await writeFile(join(dir, file), file);
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
   const update = { ...candidate, publicKey };
-  const signMetadata = async (app, overrides = {}) => {
-    const data = Buffer.from(
-      JSON.stringify({
-        version: candidate.tag.slice(1),
-        build: commit.slice(0, 12),
-        product: app.product,
-        installer: app.file,
-        target: "darwin-arm64",
-        size: Buffer.byteLength(app.file),
-        sha256: createHash("sha256").update(app.file).digest("hex"),
-        ...overrides,
-      }),
-    );
-    await writeFile(
+  const signMetadata = (app, overrides = {}) =>
+    writeFile(
       join(dir, app.updateFile),
-      JSON.stringify({
-        payload: data.toString("base64"),
-        signature: sign(null, data, privateKey).toString("base64"),
-      }),
+      signedFixture(
+        app,
+        candidate,
+        Buffer.from(app.file),
+        privateKey,
+        overrides,
+      ),
     );
-  };
   for (const app of installers) {
     await assert.rejects(manifest(dir, update), { code: "ENOENT" });
     await signMetadata(app);
@@ -259,6 +296,7 @@ const assets = [
   desktopUpdateFile,
   integratedUpdateFile,
   sourceArchive,
+  "release-targets.json",
   "SHA256SUMS",
 ].map((name, i) => ({
   name,
@@ -323,14 +361,17 @@ function fakeGitHub() {
   };
   return { events, record, github };
 }
-test("missing either signed update prevents draft creation", async () => {
+test("missing a signed update or the target index prevents draft creation", async () => {
   const { events, github } = fakeGitHub();
-  for (const app of installers) {
+  for (const file of [
+    ...installers.map((app) => app.updateFile),
+    targetsFile,
+  ]) {
     await assert.rejects(
       publish(
         github,
         candidate,
-        assets.filter(({ name }) => name !== app.updateFile),
+        assets.filter(({ name }) => name !== file),
       ),
       /Incomplete public distribution/,
     );
@@ -504,4 +545,424 @@ test("verify actual immutability after publication even with ordinary write acce
   const { github, record } = fakeGitHub();
   github.latest = () => ({ ...record, immutable: false });
   await assert.rejects(publish(github, candidate, assets), /Inspect GitHub/);
+});
+
+test("release selection defaults to a plan for all products and rejects accidental publications", () => {
+  assert.deepEqual(releaseOptions([]), {
+    mode: "--plan",
+    selected: ["desktop", "integrated", "docker"],
+  });
+  for (const mode of ["--plan", "--build-only", "--publish"]) {
+    assert.deepEqual(releaseOptions([mode]).selected, allTargets);
+    assert.deepEqual(releaseOptions([mode, "--targets=docker,desktop"]), {
+      mode,
+      selected: ["desktop", "docker"],
+    });
+  }
+  assert.equal(releaseOptions(["--targets=integrated"]).mode, "--plan");
+  for (const bad of [
+    ["--targets="],
+    ["--targets=desktop,"],
+    ["--targets=desktop,desktop"],
+    ["--targets=Desktop"],
+    ["--targets=integrated,android"],
+    ["--targets=iphone"],
+    ["--targets=ipad"],
+    ["--targets=docker", "--targets=desktop"],
+    ["--plan"],
+    ["--build-only"],
+    ["--publish"],
+    ["--force"],
+  ])
+    assert.throws(() => releaseOptions(["--publish", ...bad]), /Use pnpm/);
+});
+
+const hash = (data) => createHash("sha256").update(data).digest("hex");
+
+// Build a local immutable release history. Only the Mac signature inspection is
+// stubbed. The feeds use a throwaway test key and the real updater verifier.
+function historyFixture(t) {
+  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+  const releases = new Map();
+  let latest;
+  const github = {
+    latest: () => latest,
+    byTag: (tag) => releases.get(tag),
+    tagCommit: (tag) => releases.get(tag).target_commitish,
+  };
+  const requests = [];
+  const request = (url) => {
+    requests.push(url);
+    const [, tag, name] = url.match(
+      /^https:\/\/github\.com\/dalphakr\/work-system\/releases\/(?:download\/(v0\.1\.\d+)|latest\/download)\/([^/]+)$/,
+    );
+    const bytes = (tag ? releases.get(tag) : latest).files.get(name);
+    assert.ok(bytes, url);
+    return new Response(bytes);
+  };
+  async function prepare(selected, overrides = {}) {
+    const stage = await temp(t);
+    const output = join(stage, "assets");
+    await mkdir(output);
+    const result = await preparePrevious({
+      github,
+      stage,
+      output,
+      baseTag: latest.tag_name,
+      selected,
+      publishing: true,
+      request,
+      publicKey,
+      async inspectInstaller(path, app, entry) {
+        assert.deepEqual(
+          await readFile(path),
+          releases.get(entry.tag).files.get(app.file),
+        );
+        return app.product;
+      },
+      ...overrides,
+    });
+    return { output, ...result };
+  }
+  async function advance(selected = allTargets) {
+    const legacy = !latest;
+    const identity = {
+      tag: "v0.1." + (1711 + releases.size),
+      commit: String(releases.size + 1).repeat(40),
+    };
+    const { output, carried } = legacy
+      ? { output: await temp(t), carried: {} }
+      : await prepare(selected);
+    for (const name of [...publicNotices, sourceArchive])
+      await writeFile(join(output, name), name + identity.commit);
+    if (selected.includes("docker")) await dockerFixture(output, identity);
+    for (const app of installers) {
+      if (!selected.includes(app.target)) continue;
+      const bytes = Buffer.from(app.file + identity.commit);
+      await writeFile(join(output, app.file), bytes);
+      await writeFile(
+        join(output, app.updateFile),
+        signedFixture(app, identity, bytes, privateKey),
+      );
+    }
+    const assets = await manifest(
+      output,
+      { ...identity, publicKey, carried },
+      selected,
+    );
+    const files = new Map();
+    for (const { name } of assets)
+      files.set(name, await readFile(join(output, name)));
+    if (legacy) {
+      files.delete(targetsFile);
+      assets.splice(
+        assets.findIndex((asset) => asset.name === targetsFile),
+        1,
+      );
+    }
+    latest = {
+      id: releases.size + 1,
+      name: `Work System ${identity.tag.slice(1)}`,
+      published_at: "2026-12-01T00:00:00Z",
+      immutable: true,
+      draft: false,
+      prerelease: false,
+      tag_name: identity.tag,
+      target_commitish: identity.commit,
+      assets: assets.map((asset) => ({
+        ...asset,
+        state: "uploaded",
+        browser_download_url: downloadUrl(identity.tag, asset.name),
+      })),
+      files,
+      carried,
+    };
+    if (legacy) refreshChecksums(latest);
+    releases.set(identity.tag, latest);
+    return latest;
+  }
+  return { advance, prepare, publicKey, requests, request, github };
+}
+
+// Simulate a bad release whose GitHub digests and SHA256SUMS agree. These
+// cases must still fail signed feed, origin or target metadata validation.
+function refreshChecksums({ files, assets }) {
+  const lines = [];
+  for (const asset of assets) {
+    if (asset.name === checksums)
+      files.set(checksums, Buffer.from(lines.join("\n") + "\n"));
+    const bytes = files.get(asset.name);
+    asset.size = bytes.length;
+    asset.digest = "sha256:" + hash(bytes);
+    lines.push(asset.digest.slice(7) + "  " + asset.name);
+  }
+}
+
+test("independent releases keep original downloads and signed Mac builds across successive bundles", async (t) => {
+  const fixture = historyFixture(t);
+  const legacy = await fixture.advance();
+  const origins = { desktop: legacy, integrated: legacy, docker: legacy };
+  for (const selected of [
+    ["desktop"],
+    ["docker"],
+    ["integrated"],
+    ["desktop", "integrated"],
+    ["integrated", "docker"],
+    ["desktop", "docker"],
+    allTargets,
+  ]) {
+    const bundle = await fixture.advance(selected);
+    const index = JSON.parse(bundle.files.get(targetsFile));
+    const sums = bundle.files.get(checksums).toString();
+    assert.equal(bundle.files.size, 12);
+    assert.equal(index.schemaVersion, 1);
+    assert.deepEqual(Object.keys(index.targets), allTargets);
+    assert.equal(sums.trim().split("\n").length, 11);
+    for (const [name, bytes] of bundle.files)
+      if (name !== checksums)
+        assert.ok(sums.includes(hash(bytes) + "  " + name + "\n"));
+    const notes = releaseNotes(bundle.tag_name, bundle.carried);
+    for (const target of allTargets) {
+      if (selected.includes(target)) origins[target] = bundle;
+      const origin = origins[target];
+      const name = targetFiles[target];
+      const version = origin.tag_name.slice(1);
+      const entry = index.targets[target];
+      assert.deepEqual(entry, {
+        version,
+        tag: origin.tag_name,
+        url: downloadUrl(origin.tag_name, name),
+        sha256: hash(origin.files.get(name)),
+        commit: origin.target_commitish,
+      });
+      assert.deepEqual(bundle.files.get(name), origin.files.get(name));
+      assert.ok(notes.includes(version + "](" + entry.url + ")"));
+      const app = installers.find((item) => item.target === target);
+      if (!app) continue;
+      const envelope = bundle.files.get(app.updateFile);
+      assert.deepEqual(envelope, origin.files.get(app.updateFile));
+      const release = signedRelease(
+        JSON.parse(envelope),
+        fixture.publicKey,
+        app.product,
+      );
+      assert.equal(release.version, version);
+      assert.equal(release.build, entry.commit.slice(0, 12));
+      assert.equal(release.sha256, entry.sha256);
+      assert.equal(
+        entry.url,
+        target === "desktop"
+          ? desktopInstallerUrl(release.version)
+          : integratedInstallerUrl(app.feed, release.version),
+      );
+    }
+
+    // With three different source tags, check every public URL using the
+    // same verification code that runs after promotion.
+    if (selected.length === 1 && selected[0] === "integrated") {
+      fixture.requests.length = 0;
+      await verifyDownloads(
+        bundle.assets,
+        bundle.tag_name,
+        bundle.carried,
+        fixture.request,
+      );
+      assert.equal(fixture.requests.length, 15);
+      for (const app of installers)
+        assert.ok(fixture.requests.includes(app.feed));
+      for (const entry of Object.values(index.targets))
+        assert.ok(fixture.requests.includes(entry.url));
+    }
+  }
+});
+
+test("build-only inspects the selected Mac without copying or signing any other product", async (t) => {
+  const fixture = historyFixture(t);
+  await fixture.advance();
+  const { output, signatures, carried } = await fixture.prepare(["desktop"], {
+    publishing: false,
+  });
+  assert.deepEqual(signatures, { desktop: installers[0].product });
+  assert.deepEqual(carried, {});
+  assert.ok(
+    !fixture.requests.some(
+      (url) => url.endsWith(integratedInstaller) || url.endsWith(dockerArchive),
+    ),
+  );
+  for (const name of [installers[0].file, ...publicNotices])
+    await writeFile(join(output, name), name);
+  const assets = await manifest(output, undefined, ["desktop"]);
+  assert.deepEqual(
+    assets.map((a) => a.name),
+    [installers[0].file, ...publicNotices, checksums],
+  );
+});
+
+test("a mutable, unpublished, misidentified or corrupt base cannot supply previous files", async (t) => {
+  const fixture = historyFixture(t);
+  const legacy = await fixture.advance();
+  for (const change of [
+    { immutable: false },
+    { published_at: null },
+    { published_at: "2099-01-01T00:00:00Z" },
+    { name: "Unrelated release" },
+    { draft: true },
+    { prerelease: true },
+    { target_commitish: "main" },
+    { tag_name: "v0.1.1712" },
+  ]) {
+    await assert.rejects(
+      fixture.prepare(["docker"], {
+        github: { ...fixture.github, latest: () => ({ ...legacy, ...change }) },
+      }),
+      /immutable public release/,
+    );
+  }
+  await assert.rejects(
+    fixture.prepare(["docker"], {
+      github: { ...fixture.github, tagCommit: () => "b".repeat(40) },
+    }),
+    /immutable public release/,
+  );
+  await assert.rejects(
+    fixture.prepare(["docker"], {
+      inspectInstaller: () => {
+        throw Error("Developer ID team changed");
+      },
+    }),
+    /Developer ID/,
+  );
+  const bytes = legacy.files.get(installers[0].file);
+  legacy.files.set(installers[0].file, Buffer.from("x".repeat(bytes.length)));
+  await assert.rejects(fixture.prepare(["docker"]), /checksum mismatch/);
+  refreshChecksums(legacy);
+  await assert.rejects(fixture.prepare(["docker"]), /Signed update/);
+  legacy.files.set(installers[0].file, bytes);
+  const envelope = JSON.parse(legacy.files.get(desktopUpdateFile));
+  envelope.signature = Buffer.alloc(64).toString("base64");
+  legacy.files.set(desktopUpdateFile, Buffer.from(JSON.stringify(envelope)));
+  refreshChecksums(legacy);
+  await assert.rejects(
+    fixture.prepare(["docker"]),
+    /Invalid release signature/,
+  );
+});
+
+test("a matching checksum cannot relabel Docker or replace an original signed envelope", async (t) => {
+  const fixture = historyFixture(t);
+  const legacy = await fixture.advance();
+  const bundle = await fixture.advance(["desktop"]);
+  const previous = bundle.files.get(integratedUpdateFile);
+  bundle.files.set(
+    integratedUpdateFile,
+    Buffer.concat([previous, Buffer.from("\n")]),
+  );
+  refreshChecksums(bundle);
+  await assert.rejects(fixture.prepare(["docker"]), /Latest differs/);
+  bundle.files.set(integratedUpdateFile, previous);
+  refreshChecksums(bundle);
+  legacy.immutable = false;
+  await assert.rejects(
+    fixture.prepare(["desktop"]),
+    /immutable public release/,
+  );
+  legacy.immutable = true;
+  const dir = await temp(t);
+  await dockerFixture(dir, candidate);
+  legacy.files.set(dockerArchive, await readFile(join(dir, dockerArchive)));
+  refreshChecksums(legacy);
+  await assert.rejects(
+    fixture.prepare(["desktop"], {
+      github: { ...fixture.github, latest: () => legacy },
+      baseTag: legacy.tag_name,
+    }),
+    /Docker release stamp mismatch/,
+  );
+});
+
+test("invalid checksums, schemas, versions, URLs and target commits fail closed", async (t) => {
+  const fixture = historyFixture(t);
+  await fixture.advance();
+  const bundle = await fixture.advance(["docker"]);
+  const initial = JSON.parse(bundle.files.get(targetsFile));
+  for (const change of [
+    { tag: "v0.1.9999", version: "0.1.9999" },
+    { commit: "abcdef123456" },
+    { commit: "f".repeat(40) },
+    { version: "0.1.1712" },
+    { url: "https://example.invalid/redirect" },
+    { sha256: "a".repeat(64) },
+  ]) {
+    const index = structuredClone(initial);
+    Object.assign(index.targets.desktop, change);
+    bundle.files.set(targetsFile, Buffer.from(JSON.stringify(index)));
+    refreshChecksums(bundle);
+    await assert.rejects(fixture.prepare(["docker"]), /Invalid|does not match/);
+  }
+  for (const index of [
+    { ...initial, schemaVersion: 2 },
+    {
+      ...initial,
+      targets: { ...initial.targets, iphone: initial.targets.desktop },
+    },
+    { ...initial, targets: { ...initial.targets, integrated: undefined } },
+  ]) {
+    bundle.files.set(targetsFile, Buffer.from(JSON.stringify(index)));
+    refreshChecksums(bundle);
+    await assert.rejects(fixture.prepare(["docker"]), /Invalid/);
+  }
+  bundle.files.set(checksums, Buffer.from("invalid"));
+  const sums = bundle.assets.find((item) => item.name === checksums);
+  sums.size = 7;
+  sums.digest = "sha256:" + hash("invalid");
+  await assert.rejects(fixture.prepare(["desktop"]), /SHA256SUMS/);
+  bundle.assets = bundle.assets.filter((item) => item.name !== targetsFile);
+  await assert.rejects(fixture.prepare(["docker"]), /Unexpected previous/);
+});
+
+test("a different Latest below the planned version still blocks a stale bundle", async () => {
+  for (const changedBeforeDraft of [true, false]) {
+    const { github, events, record } = fakeGitHub();
+    const newer = { ...candidate, tag: "v0.1.1667", baseTag: current.latest };
+    record.tag_name = newer.tag;
+    github.target = (id) =>
+      changedBeforeDraft || id
+        ? { ...current, latest: candidate.tag }
+        : current;
+    await assert.rejects(publish(github, newer, assets), /Latest changed/);
+    assert.equal(events.includes("create"), !changedBeforeDraft);
+    assert.equal(events.includes("promote"), false);
+  }
+});
+
+test("the final manifest rejects changes to staged unselected files even if the signature is valid", async (t) => {
+  const fixture = historyFixture(t);
+  const legacy = await fixture.advance();
+  const selected = ["docker"];
+  const { output, carried } = await fixture.prepare(selected);
+  const next = {
+    tag: "v0.1.1712",
+    commit: "2".repeat(40),
+    publicKey: fixture.publicKey,
+    carried,
+  };
+  for (const file of [...publicNotices, sourceArchive])
+    await writeFile(join(output, file), legacy.files.get(file));
+  await dockerFixture(output, next);
+  await assert.rejects(
+    manifest(output, next, allTargets),
+    /Unexpected release selection/,
+  );
+  for (const file of [desktopUpdateFile, integratedInstaller]) {
+    const original = legacy.files.get(file);
+    await writeFile(
+      join(output, file),
+      Buffer.concat([original, Buffer.from("\n")]),
+    );
+    await assert.rejects(
+      manifest(output, next, selected),
+      /Carried asset changed/,
+    );
+    await writeFile(join(output, file), original);
+  }
 });
