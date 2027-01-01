@@ -11,7 +11,10 @@ import {
 } from "../../registry.ts";
 import { transcriptionOptions } from "../account/model.ts";
 import { denied, missing, requireChannel } from "../conversations/access.ts";
-import { personalSession } from "../conversations/transcript-views.ts";
+import {
+  personalSession,
+  recordingStatus,
+} from "../conversations/transcript-views.ts";
 import {
   completeTranscriptionPost,
   createTranscriptionPost,
@@ -68,7 +71,10 @@ async function progress(
     .select({
       status: transcriptPosts.status,
       channelId: threads.channelId,
-      scope: transcriptPosts.modelScope,
+      modelScope: transcriptPosts.modelScope,
+      error: transcriptPosts.error,
+      source: transcriptPosts.source,
+      stopPermitHash: transcriptPosts.stopPermitHash,
     })
     .from(threads)
     .innerJoin(transcriptPosts, eq(transcriptPosts.rootId, threads.id))
@@ -81,13 +87,13 @@ async function progress(
     );
   if (!row) missing();
   await checkChannel(ctx, row.channelId);
-  if (requireModel && !row.scope)
+  if (requireModel && !row.modelScope)
     throw new CommandError(
       "conflict",
       "Choose a model on the recording device first.",
       409,
     );
-  return { rootId, status: row.status };
+  return { rootId, status: recordingStatus(row) };
 }
 async function serialize(ctx: CommandContext, rootId: string) {
   await ctx.db.execute(
@@ -139,9 +145,8 @@ export function registerTranscriptions(registry: Registry) {
   registry.register(commands.create, async (input, ctx) => {
     checkAccount(ctx, input);
     await serialize(ctx, input.rootId);
-    confirmPair(input);
     await checkModelSession(ctx);
-    await createTranscriptionPost(ctx, input);
+    await createTranscriptionPost(ctx, input, confirmPair(input));
     return progress(ctx, input.rootId);
   });
   registry.register(commands.advance, async (input, ctx) => {

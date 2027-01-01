@@ -1,3 +1,106 @@
+/* Measure offscreen without duplicating controls or moving focus. */
+[data-slot="composer-writing-mode"][data-measure-modes] {
+  position: absolute;
+  inset-inline-end: 100%;
+  width: max-content;
+  opacity: 0;
+}
+[data-slot="composer-writing-mode"]:not([data-measure-modes])
+  [data-icons-only]
+  [data-slot="composer-mode-label"] {
+  display: none;
+}
+@container composer-context (width < 422px) {
+  [data-slot="composer-channel-writing-controls"],
+  [data-channel-modes] [data-slot="composer-writing-mode"] {
+    gap: calc(var(--spacing) * 1.5);
+  }
+}
+/* Always reserve the complete path when deciding if the mode labels fit. */
+[data-measure-modes] [data-slot="composer-model-picker"] {
+  flex: none;
+  width: max-content;
+}
+[data-measure-modes] [data-compact-model] {
+  position: absolute;
+}
+[data-measure-model] [data-model-short] {
+  display: none;
+}
+[data-slot="composer-model-picker"]:not([data-measure-model]) {
+  &[data-fit="path"] [data-compact-model],
+  &[data-fit="short"] [data-model-alias],
+  &:not([data-fit="short"]) [data-model-short] {
+    display: none;
+  }
+}
+[data-slot="composer-writing-mode"]:not([data-measure-modes])
+  [data-slot="composer-model-picker"]:not([data-measure-model]):not(
+    [data-fit="path"]
+  )
+  [data-slot="breadcrumb"] {
+  display: none;
+}
+[data-measure-model] > * {
+  position: absolute;
+}
+
+@container composer (width < 358px) {
+  [data-agent-composer]
+    :is([data-slot="composer-context"], [data-slot="composer-toolbar"]) {
+    padding-inline: calc(var(--spacing) * 4);
+  }
+  [data-agent-composer] [data-slot="composer-editor"] {
+    padding-right: calc(var(--spacing) * 4);
+  }
+}
+
+@container composer (width < 372px) {
+  /* Reserve the 6px gap, 28px setup button and 8px inset below the switches.
+   * Keep the same button in the tab order and in intrinsic mode measurements. */
+  [data-channel-modes="write-with-ai"]:has([data-agent-setup]) {
+    padding-bottom: calc(var(--spacing) * 10.5);
+    box-shadow: none;
+
+    [data-slot="composer-context-controls"] {
+      position: relative;
+    }
+    [data-slot="composer-writing-mode"]:not([data-measure-modes])
+      > [data-agent-setup] {
+      position: absolute;
+      inset-inline-start: 0;
+      top: calc(100% + var(--spacing) * 1.5);
+      margin: 0;
+    }
+  }
+
+  /* Only the project row with a folded Current issue needs tighter gaps. */
+  [data-slot="composer-context"]:has([data-folded-issue]),
+  [data-slot="composer-context"]:has([data-folded-issue])
+    :is(
+      [data-slot="composer-context-controls"],
+      [data-slot="composer-channel-writing-controls"],
+      [data-slot="composer-writing-mode"]
+    ) {
+    column-gap: var(--spacing);
+  }
+}
+@container composer (width < 330px) {
+  [data-slot="composer-context"]:has([data-folded-issue]) {
+    padding-inline: calc(var(--spacing) * 2);
+  }
+}
+[data-slot="composer-issue-tooltip"] {
+  max-width: min(calc(var(--spacing) * 65.5), 100vw - var(--spacing) * 12);
+}
+
+/* Button sizes change synchronously as the toolbar measures successive densities. */
+[data-agent-composer] [data-slot="composer-toolbar"] button {
+  transition-property:
+    color, background-color, border-color, box-shadow, opacity, transform,
+    translate;
+}
+
 /* Exception to the single-line hint when the composer is narrower than a
  * comment label and the editor still needs its block-handle gutter. */
 @container composer (inline-size < 14rem) {
@@ -11,4 +114,11 @@
     overflow-wrap: anywhere;
     white-space: normal;
   }
+}
+
+[data-slot="composer-model-choice"] {
+  grid-template-columns: calc(var(--spacing) * 16) minmax(0, 1fr) auto;
+}
+[data-slot="composer-agent-notice"] [role="alert"] {
+  grid-template-columns: calc(var(--spacing) * 7) minmax(0, 1fr);
 }

@@ -19,10 +19,7 @@ import {
 } from "@work-system/protocol/projects";
 import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
-import {
-  DataChanges,
-  HiddenDataComments,
-} from "@work-system/ui/patterns/pr/data-changes";
+import { DataChanges } from "@work-system/ui/patterns/pr/data-changes";
 import { MergeFailure } from "@work-system/ui/patterns/pr/merge-button";
 import { PRPost } from "@work-system/ui/patterns/pr/pr-post";
 import type {
@@ -88,7 +85,6 @@ import {
   displayValue,
   draftDataComment,
   PendingDataComment,
-  SavedReviewDataComment,
 } from "./data-review-comments";
 import { DataUpdateActivity } from "./data-update-activity";
 import {
@@ -104,10 +100,16 @@ import { refreshProjectChanges } from "./live";
 import { PrivateReviewRow } from "./private-review";
 import { PullDatabaseSummary } from "./pull-database-summary";
 import { ReviewComposer } from "./review-composer";
+import {
+  DataDiffNote,
+  ReviewDataContent,
+  reviewDataNotes,
+} from "./review-data-context";
 import { ReviewParentPosts } from "./review-file-body";
 import { ReviewMenu } from "./review-menu";
 import { PullShares } from "./shares";
 import { TabletReview, useTabletOnline } from "./tablet-review";
+import { type DataDiffJump, useDataDiffJump } from "./use-data-diff-jump";
 
 // Old servers enforce strict input objects for both queries.
 function lacksConflictInput(error: unknown) {
@@ -202,6 +204,7 @@ export function DataPullThread({
   setFailure: (message: string) => void;
   versionAction: ReturnType<typeof useDataVersionAction>;
 }) {
+  const dataJump = useDataDiffJump(section === "diff");
   const { body } = thread;
   const people = usePeople(p);
   const client = useQueryClient();
@@ -298,9 +301,24 @@ export function DataPullThread({
     threadId: pullId,
   });
   // Servers without data review comments on data-only pulls show none.
-  const savedComments = useData(p, dataPullCommands.reviewComments, {
+  const contextual = useData(p, dataPullCommands.reviewComments, {
     pullRequestId: pullId,
+    includeDataContext: true,
   });
+  const lacksContext =
+    contextual.error instanceof CommandError &&
+    contextual.error.status === 400 &&
+    contextual.error.code === "invalid_input" &&
+    refusedInput(contextual.error) === 'Unrecognized key: "includeDataContext"';
+  const legacyComments = useData(
+    p,
+    dataPullCommands.reviewComments,
+    {
+      pullRequestId: pullId,
+    },
+    lacksContext,
+  );
+  const savedComments = lacksContext ? legacyComments : contextual;
   const files = useData(p, conversationCommands.listFiles, {
     threadId: pullId,
   });
@@ -491,11 +509,27 @@ export function DataPullThread({
     if (notes) notes.push(node);
     else reviewNotes.set(changeId, [node]);
   }
-  for (const note of savedComments.data?.dataComments ?? [])
-    if (!note.outdated && readableData.has(note.data_anchor.rdb))
+  const saved =
+    savedComments.isSuccess &&
+    savedComments.fetchStatus === "idle" &&
+    replies.isSuccess &&
+    replies.fetchStatus === "idle"
+      ? savedComments.data
+      : undefined;
+  const savedNotes = reviewDataNotes(
+    pullId,
+    summary.data,
+    saved?.dataComments,
+    {
+      replies: replies.data?.threads,
+      person,
+    },
+  );
+  for (const { comment: note, targetId, byline } of savedNotes)
+    if (targetId)
       addReviewNote(
         note.data_anchor.changeId,
-        <SavedReviewDataComment key={note.threadId} comment={note} />,
+        <DataDiffNote key={note.threadId} comment={note} byline={byline} />,
       );
   for (const note of visibleNotes)
     if (note.version === dataVersion && !submit.isPending)
@@ -587,14 +621,16 @@ export function DataPullThread({
       commentOnlyReason={commentOnlyReason}
     />
   );
+  function openDataTarget(id: string, noteId?: string) {
+    dataJump.request(id, noteId);
+    setFailure("");
+    select(id);
+    setSection("diff");
+  }
   const changeList = (
     <DataChanges
       {...rows}
-      onTargetSelect={(id) => {
-        setFailure("");
-        select(id);
-        setSection("diff");
-      }}
+      onTargetSelect={openDataTarget}
       onCheckAgain={() => check.mutate()}
       checking={check.isPending}
     />
@@ -654,7 +690,7 @@ export function DataPullThread({
     <div className="@container/data-pull min-h-0 flex-1" data-device-pull>
       <ThreadScreen
         className={[
-          "overflow-hidden",
+          "overflow-clip",
           "@max-sm/data-pull:[&_[data-slot=data-target]]:grid @max-sm/data-pull:[&_[data-slot=data-target]]:grid-cols-[auto_minmax(0,1fr)] @max-sm/data-pull:[&_[data-slot=data-target]]:gap-y-1",
           "@max-sm/data-pull:[&_[data-slot=item-content]]:grid @max-sm/data-pull:[&_[data-slot=item-content]]:gap-0",
           "@max-sm/data-pull:[&_[data-slot=item-title]]:block @max-sm/data-pull:[&_[data-slot=item-title]]:w-auto @max-sm/data-pull:[&_[data-slot=item-title]]:wrap-anywhere",
@@ -886,33 +922,26 @@ export function DataPullThread({
                           · Data version {latest.dataVersion}
                         </span>
                       )}
-                      <PostedConversationBody
-                        {...p}
-                        thread={reply}
-                        stored={reply}
-                        projectId={channel.data?.projectId}
-                        members={people.data?.members}
-                      />
-                      {savedComments.data?.dataComments
-                        .filter(
-                          (comment) =>
-                            comment.reviewId === reply.id &&
-                            readableData.has(comment.data_anchor.rdb),
-                        )
-                        .map((comment) => (
-                          <SavedReviewDataComment
-                            key={comment.threadId}
-                            comment={comment}
-                          />
-                        ))}
-                      {savedComments.data?.hiddenDataComments
-                        .filter((hidden) => hidden.reviewId === reply.id)
-                        .map((hidden) => (
-                          <HiddenDataComments
-                            key={hidden.reviewId}
-                            count={hidden.count}
-                          />
-                        ))}
+                      <ReviewDataContent
+                        reviewId={reply.id}
+                        data={
+                          reply.deletedAt || reply.isPrivate
+                            ? undefined
+                            : {
+                                notes: savedNotes,
+                                hidden: saved?.hiddenDataComments,
+                                select: openDataTarget,
+                              }
+                        }
+                      >
+                        <PostedConversationBody
+                          {...p}
+                          thread={reply}
+                          stored={reply}
+                          projectId={channel.data?.projectId}
+                          members={people.data?.members}
+                        />
+                      </ReviewDataContent>
                     </ThreadRow>
                   </div>
                 );
@@ -980,6 +1009,7 @@ export function DataPullThread({
                 actions={null}
                 includeConflicts={!legacyConflicts}
                 reviewNotes={reviewNotes}
+                jump={dataJump.jump}
                 inlineDraft={{
                   value:
                     editing?.rdb === db.rdbId &&
@@ -1028,6 +1058,7 @@ export function RecordedDiff({
   includeConflicts,
   onDataComment,
   reviewNotes,
+  jump,
   inlineDraft,
   refresh,
   setFailure,
@@ -1048,6 +1079,7 @@ export function RecordedDiff({
     location: string,
   ) => void;
   reviewNotes?: ReadonlyMap<string, ReactNode[]>;
+  jump?: DataDiffJump;
   inlineDraft?: {
     value?: InlineReviewDraft;
     onChange: (next: InlineReviewDraft | undefined) => void;
@@ -1318,7 +1350,12 @@ export function RecordedDiff({
   return (
     group && (
       <>
-        <p className="text-sm font-medium">Data version {version}</p>
+        <p
+          ref={jump?.targetId === targetId ? jump.ready : undefined}
+          className="text-sm font-medium"
+        >
+          Data version {version}
+        </p>
         <DataDiff
           filterLoaded={isIPad()}
           key={targetId}

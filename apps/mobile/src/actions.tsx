@@ -1,6 +1,10 @@
 import { accountCommands } from "@work-system/protocol/account";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { issueCommands, projectCommands } from "@work-system/protocol/projects";
+import {
+  hasOriginalTranscript,
+  originalTranscriptLabel,
+} from "@work-system/ui/patterns/transcription/original-action";
 import { gemoji } from "gemoji";
 import {
   BellIcon,
@@ -541,6 +545,23 @@ function IssueActions({ threadId }: { threadId: string }) {
 }
 
 type PostCommand = MenuEntry & { icon: LucideIcon };
+export function useShareThread(post: Thread) {
+  const ui = useApp();
+  return () => {
+    if (
+      post.isPrivate ||
+      post.dataReviewDiscussion ||
+      post.deletedAt ||
+      post.type === "activity"
+    )
+      return;
+    ui.show("Share thread", <MessageShareDialog post={post} />, {
+      large: true,
+      fullScreen: ui.api.platform === "android",
+    });
+  };
+}
+
 export function useMessageMenu(
   post: Thread,
   channel?: Channel,
@@ -549,6 +570,7 @@ export function useMessageMenu(
   issueIdentifier?: string,
   onEdit?: (post: Thread) => void,
 ) {
+  const share = useShareThread(post);
   const ui = useApp(),
     copy = useCopy(),
     task = useCommand(),
@@ -612,13 +634,7 @@ export function useMessageMenu(
       subtitle: post.isPrivate
         ? "Make this thread public to share it."
         : "To a channel or DM",
-      run: () => {
-        if (post.isPrivate) return;
-        ui.show("Share thread", <MessageShareDialog post={post} />, {
-          large: true,
-          fullScreen: ui.api.platform === "android",
-        });
-      },
+      run: share,
     });
   const copyLink: PostCommand = {
     title: "Copy link",
@@ -660,9 +676,9 @@ export function useMessageMenu(
       run: () => ui.go({ kind: "context", id: threadId }),
     });
   const record = post.transcription;
-  if (active && record?.status === "ready") {
+  if (active && record && hasOriginalTranscript(post)) {
     context.push({
-      title: "View original transcript",
+      title: originalTranscriptLabel,
       image: "doc.text",
       icon: FileTextIcon,
       run: () => showTranscript(ui, post),

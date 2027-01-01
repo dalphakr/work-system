@@ -1,0 +1,253 @@
+/* The content column, including a split or drawer, determines the layout. */
+.recording-post {
+  container: recording / inline-size;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--foreground);
+}
+.recording-surface,
+.recording-identity,
+.recording-actions,
+.recording-step,
+.recording-option {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+.recording-surface {
+  position: relative;
+  justify-content: space-between;
+  gap: 1rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-lg, 10px);
+  padding: 0.75rem;
+  background: var(--background);
+}
+.recording-identity {
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+}
+.recording-identity svg {
+  width: 1rem;
+  height: 1rem;
+}
+.recording-duration,
+.recording-step {
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.recording-duration {
+  margin-left: 0.125rem;
+  padding-left: 0.625rem;
+  position: relative;
+}
+.recording-duration::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 0.875rem;
+  background: var(--input);
+}
+.recording-actions {
+  flex: none;
+  max-width: calc(100% - 16.5rem);
+  gap: 0.5rem;
+}
+.recording-pick {
+  position: relative;
+  gap: 0.5rem;
+  min-width: 0;
+  max-width: 19rem;
+  background: var(--background);
+}
+.recording-pick:hover,
+.recording-pick[aria-expanded="true"] {
+  background: var(--accent);
+}
+.recording-pick [data-slot="select-value"] {
+  min-width: 0;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+.recording-label,
+.recording-name {
+  display: flex;
+  min-width: 0;
+  align-items: baseline;
+  gap: 0.5rem;
+  line-height: 1.25rem;
+}
+.recording-name {
+  overflow: hidden;
+  gap: 0.25rem;
+  font-weight: 500;
+}
+.recording-scope {
+  flex: none;
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+.recording-option {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  justify-content: space-between;
+}
+.recording-option > span:first-child {
+  flex: 1 1 max-content;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.recording-commit {
+  position: relative;
+  min-width: 6rem;
+  flex: none;
+}
+.recording-pick[data-size="lg"]::after,
+.recording-commit.h-9::after {
+  content: "";
+  position: absolute;
+  inset: -4px;
+}
+.recording-step {
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+  gap: 0.75rem;
+}
+.recording-step > span:first-child {
+  min-width: 8.5rem;
+}
+@container recording (max-width: 43.5rem) {
+  .recording-surface {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.75rem;
+  }
+  .recording-duration {
+    margin-left: auto;
+    padding: 0;
+  }
+  .recording-duration::before {
+    display: none;
+  }
+  .recording-actions {
+    max-width: 100%;
+  }
+  .recording-pick {
+    flex: 1 1 0%;
+    width: 0;
+    max-width: 100%;
+  }
+  .recording-surface > .recording-commit {
+    align-self: flex-end;
+  }
+}
+@container recording (min-width: 35rem) and (max-width: 43.5rem) {
+  .recording-surface:has(.recording-actions:not([data-cost])) {
+    flex-direction: row;
+    align-items: center;
+    & .recording-duration {
+      margin-left: 0.125rem;
+      padding-left: 0.625rem;
+    }
+    & .recording-duration::before {
+      display: block;
+    }
+    & .recording-pick {
+      width: auto;
+      flex: auto;
+      max-width: 19rem;
+    }
+    & .recording-actions {
+      max-width: calc(100% - 16.5rem);
+    }
+  }
+}
+@container recording (max-width: 26rem) {
+  .recording-actions[data-cost] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    justify-items: start;
+  }
+  .recording-actions[data-cost] .recording-pick {
+    width: 100%;
+    grid-column: 1 / -1;
+  }
+}
+@container recording (max-width: 21rem) {
+  .recording-pick,
+  .recording-label {
+    gap: 0.375rem;
+  }
+  .recording-scope {
+    font-size: 0.75rem;
+  }
+  .recording-actions .recording-commit {
+    min-width: 5.5rem;
+  }
+}
+@container recording (max-width: 19.5rem) {
+  .recording-pick,
+  .recording-label {
+    gap: 0.25rem;
+  }
+}
+@container recording (max-width: 19rem) {
+  .recording-actions[data-scope="workspace"]:not([data-cost]) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .recording-actions[data-scope="workspace"]:not([data-cost]) .recording-pick {
+    width: 100%;
+    flex: none;
+  }
+  .recording-surface > .recording-commit {
+    align-self: stretch;
+  }
+}
+@container recording (max-width: 17.75rem) {
+  .recording-duration {
+    font-size: 0.8125rem;
+  }
+  .recording-identity:has(svg) {
+    display: grid;
+    grid-template-columns: 1rem minmax(0, 1fr);
+    row-gap: 0;
+  }
+  .recording-identity:has(svg) .recording-duration {
+    grid-column: 2;
+    margin: 0;
+  }
+  .recording-actions:not([data-cost]) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .recording-actions:not([data-cost]) .recording-pick {
+    width: 100%;
+    flex: none;
+  }
+}
+@container recording (max-width: 14.25rem) {
+  .recording-actions[data-cost] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .recording-commit {
+    justify-self: stretch;
+  }
+  .recording-surface {
+    padding: 0.625rem;
+    gap: 0.625rem;
+  }
+  .recording-duration {
+    margin-left: 0;
+  }
+  .recording-step > span:first-child {
+    min-width: 0;
+  }
+}

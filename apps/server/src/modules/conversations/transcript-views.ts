@@ -35,6 +35,25 @@ type Turn = typeof transcriptTurns.$inferSelect;
 export const transcriptionReceipt = "Transcribed conversation";
 export const unknownSpeaker = "Unknown speaker";
 
+// Older watchdogs failed unbound Stops after a day. Project only that exact
+// failure as pending until the recorder supplies a valid choice. The database
+// binding constraint ensures a null scope has no model or prior consent.
+export function recordingStatus(
+  post: Pick<
+    typeof transcriptPosts.$inferSelect,
+    "status" | "error" | "modelScope" | "source" | "stopPermitHash"
+  >,
+) {
+  if (
+    post.status === "failed" &&
+    post.modelScope === null &&
+    post.error === "The recording expired before a model was selected." &&
+    (post.source !== "mac" || post.stopPermitHash !== null)
+  )
+    return "selecting";
+  return post.status;
+}
+
 // Marker rows, never the author or ancestry, distinguish generated replies.
 export const notTranscriptReply = sql<boolean>`(not exists (
   select from ${transcriptTopics} where ${transcriptTopics.threadId} = ${threads.id}
@@ -209,14 +228,15 @@ export async function transcriptionViews(
     if (turn?.topicTitle && hasAddress(turn.topicTitle)) turn.topicTitle = null;
     if (authorId === ctx.actor.memberId && personal && !writable.has(channelId))
       writable.set(channelId, await canWrite(ctx, channelId));
+    const status = recordingStatus(post);
     const canManage =
       authorId === ctx.actor.memberId &&
       !!writable.get(channelId) &&
-      !(post.status === "failed" && !post.modelScope);
+      !(status === "failed" && !post.modelScope);
     views.set(id, {
       rootId: post.rootId,
       source: post.source,
-      status: post.status,
+      status,
       durationMs: post.durationMs,
       ...(post.recordedAt && {
         recordedAt: new Date(post.recordedAt).toISOString(),
@@ -225,7 +245,7 @@ export async function transcriptionViews(
       ...(topic !== null && { topic }),
       revision: post.revision,
       canManage,
-      ...(post.error && { error: post.error }),
+      ...(status === "failed" && post.error && { error: post.error }),
       ...(post.incomplete && { incomplete: true }),
       ...(turn?.threadId &&
         parentId && { turn: originalTurn(turn, parentId, personal) }),

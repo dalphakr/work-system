@@ -35,6 +35,7 @@ import { prepareExternalTransfers } from "../structured-data/external-owner.ts";
 import { auth, cookies, hash } from "./auth.js";
 import { lockEmail } from "./invitations.js";
 import { resetLink } from "./mail.js";
+import { lockPromotion } from "./ownership.ts";
 import { avatar, confirmPassword } from "./profile.js";
 import { currentRequest, requests } from "./request.js";
 export const fields = {
@@ -331,6 +332,7 @@ export function registerMembers(r: Registry) {
     return updated(ctx, ctx.actor.memberId);
   });
   r.register(s.transfer, async ({ memberId, password }, ctx) => {
+    await lockPromotion(ctx.db, memberId);
     if (ctx.actor.role === "owner")
       await lockRdbNotifications(ctx, ctx.actor.workspaceId, {
         kind: "member",

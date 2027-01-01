@@ -11,10 +11,15 @@ import {
   storageScope,
 } from "../src/transcription-publisher.ts";
 import {
+  appendPart,
   endRecording,
+  forgetMeeting,
   openMeeting,
+  readClip,
+  recordingArchive,
   savedMeetings,
   saveMeeting,
+  setRecordingPreference,
 } from "../src/transcription-vault.ts";
 import { transcriptionCommands as commands } from "../src/transcriptions.ts";
 
@@ -63,9 +68,15 @@ async function fixture(t, model = personal) {
   const errors = [];
   const events = [];
   let status = "receiving";
+  let enabled = false;
   const host = {
-    async vault({ op, id, meta }) {
-      if (op === "list") return { rows: [...rows.values()] };
+    async vault({ op, id, meta, deleteAfterOrganizing }) {
+      if (op === "list")
+        return { rows: [...rows.values()], deleteAfterOrganizing: enabled };
+      if (op === "retention") {
+        enabled = deleteAfterOrganizing;
+        return { deleteAfterOrganizing: enabled };
+      }
       if (op === "forget") rows.delete(id);
       else if (op === "save") rows.set(id, meta);
       else if (op === "read") return { chunks: [] };
@@ -259,7 +270,7 @@ test("personal composition keeps the exact Mac selection and delivers only the m
     ),
     source,
   );
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
 });
 
 test("model failure never publishes local guesses and retries the same route after reauthorization", async (t) => {
@@ -282,7 +293,7 @@ test("model failure never publishes local guesses and retries the same route aft
       batch: parseOrganizerPrompt(input.batch),
     });
   }
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
 });
 
 test("a missing personal adapter never falls back to the workspace", async (t) => {
@@ -295,7 +306,7 @@ test("a missing personal adapter never falls back to the workspace", async (t) =
   assert.deepEqual(JSON.parse(f.rows.get(f.row.id)).model, personal);
 });
 
-test("revocation during a slow model request aborts it and removes the recording", async (t) => {
+test("revocation during a slow model request aborts it and archives the recording", async (t) => {
   const f = await fixture(t);
   let pulse;
   t.mock.method(globalThis, "setInterval", (fn, ms) => {
@@ -317,7 +328,7 @@ test("revocation during a slow model request aborts it and removes the recording
   assert.equal(signal.aborted, true);
   assert.equal(f.sent(commands.advance).at(-1).status, "organizing");
   assert.equal(f.sent(commands.complete).length, 0);
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
 });
 
 test("disposing during a model call cancels late delivery and keeps the sealed job for recovery", async (t) => {
@@ -378,6 +389,22 @@ test("a lost personal completion retries delivery once and cannot reuse a result
   assert.equal(f.calls.length, 1);
   assert.equal(f.sent(commands.complete).length, 1);
   const saved = JSON.parse(f.rows.get(f.row.id));
+  // Prior clients already have a billable reply bound to these exact bytes.
+  const originalBinding = JSON.stringify([
+    saved.scope,
+    saved.channelId,
+    saved.id,
+    saved.isPrivate,
+    saved.model,
+    saved.stopPermit,
+    saved.expires,
+    saved.durationMs,
+    saved.source,
+    saved.language,
+    saved.recordedAt,
+    saved.incomplete,
+  ]);
+  assert.equal(f.publisher.waiting.get(saved.id).binding, originalBinding);
   await assert.rejects(
     f.publisher.publish({ ...saved, model: workspace }),
     /recording changed/,
@@ -389,7 +416,7 @@ test("a lost personal completion retries delivery once and cannot reuse a result
   const attempts = f.sent(commands.complete);
   assert.equal(attempts.length, 2);
   assert.deepEqual(attempts[1], attempts[0]);
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
 });
 
 // Deterministic device text and adapter replies exercise real batch selection,
@@ -402,6 +429,7 @@ function meeting(f, count = 80) {
     endMs: index * 4500 + 3000,
   }));
   f.row.durationMs = count * 4500;
+  f.rows.set(f.row.id, JSON.stringify(f.row));
   f.engine.recognize = async (_, clip, from) =>
     turns.filter(
       (t) => t.startMs >= from && t.startMs < from + clip.length / 16,
@@ -466,7 +494,7 @@ test("an hour of speech resumes at batch 19 and reuses an earlier validated seco
     result.turns.map((t) => t.text),
     turns.map((t) => t.text),
   );
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
 });
 
 for (const status of ["failed", "receiving"]) {
@@ -483,7 +511,7 @@ for (const status of ["failed", "receiving"]) {
     await f.publisher.retry(f.row.id);
     assert.deepEqual(attempts(), [0, 40, 40]);
     assert.equal(f.sent(commands.retry).length, status === "failed" ? 1 : 0);
-    assert.equal(f.rows.size, 0);
+    assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
   });
 }
 
@@ -502,7 +530,7 @@ test("a revoked root cannot reuse the prefix or invoke the remaining personal ba
   await assert.rejects(f.publisher.retry(f.row.id), /access changed/);
   assert.deepEqual(attempts(), [0, 40]);
   assert.equal(f.sent(commands.complete).length, 0);
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
 });
 
 test("a Mac authorization error with no HTTP status removes the prefix and cannot publish", async (t) => {
@@ -516,7 +544,7 @@ test("a Mac authorization error with no HTTP status removes the prefix and canno
   await f.publish();
   assert.deepEqual(attempts(), [0, 40]);
   assert.equal(f.sent(commands.complete).length, 0);
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
   await assert.rejects(f.publisher.retry(f.row.id), /Retry on the device/);
 });
 
@@ -551,7 +579,7 @@ test("a reply arriving after the watchdog reset cannot finish the new attempt", 
   assert.equal(f.sent(commands.complete).length, 1);
 });
 
-test("expired personal batches cannot reopen a root or invoke another model", async (t) => {
+test("expired personal batches are cleared without removing a failed original", async (t) => {
   const f = await fixture(t);
   const { reply, attempts } = meeting(f);
   f.controls.model = async (input) => {
@@ -560,11 +588,14 @@ test("expired personal batches cannot reopen a root or invoke another model", as
     return reply(input);
   };
   await f.publish();
-  t.mock.method(Date, "now", () => f.row.expires);
-  await assert.rejects(f.publisher.retry(f.row.id), /Retry on the device/);
+  const checkpoint = f.publisher.waiting.get(f.row.id);
+  assert.ok(checkpoint.prefix.batches.length);
+  t.mock.method(Date, "now", () => checkpoint.until + 1);
+  assert.equal(await f.publisher.getSelection(f.row.id), undefined);
   assert.deepEqual(attempts(), [0, 40]);
-  assert.equal(f.sent(commands.create).length, 1);
-  assert.equal(f.rows.size, 0);
+  assert.equal(f.publisher.waiting.size, 0);
+  assert.equal(checkpoint.prefix, undefined);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "failed");
 });
 
 for (const kind of ["workspace", "replacement adapter", "new registration"]) {
@@ -586,7 +617,7 @@ for (const kind of ["workspace", "replacement adapter", "new registration"]) {
     await f.publisher.retry(f.row.id);
     assert.deepEqual(attempts(), [0, 40, 0, 40]);
     assert.equal(f.sent(commands.complete).length, 1);
-    assert.equal(f.rows.size, 0);
+    assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
   });
 }
 
@@ -650,7 +681,7 @@ test("a concurrent publisher yields the root and observes completion without dis
   assert.equal(updates.length, before + 1);
   assert.deepEqual(attempts(), [0, 40, 80]);
   assert.equal(f.sent(commands.complete).length, 1);
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
 });
 
 test("busy observers use bounded receipt checks without heartbeats or automatic retries", async (t) => {
@@ -684,7 +715,7 @@ test("busy observers use bounded receipt checks without heartbeats or automatic 
   f.controls.reopen = async () => {};
   f.controls.reset("ready");
   await f.publisher.retry(f.row.id);
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
   assert.equal(f.calls.length, 1);
 });
 
@@ -713,7 +744,7 @@ test("a pending personal grant cannot be invalidated by another client", async (
   await f.publisher.retry(f.row.id);
   assert.equal(f.sent(commands.retry).length, 1);
   assert.deepEqual(attempts(), [0, 40, 40]);
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
 });
 
 test("a genuine model rejection with the same HTTP status still reports failure", async (t) => {
@@ -731,7 +762,7 @@ test("a genuine model rejection with the same HTTP status still reports failure"
   assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "failed");
 });
 
-test("a busy observer removes revoked work and stops checking", async (t) => {
+test("a busy observer archives revoked work and stops checking", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = await fixture(t);
   f.controls.model = async () => {
@@ -743,7 +774,7 @@ test("a busy observer removes revoked work and stops checking", async (t) => {
   };
   t.mock.timers.tick(2000);
   await setImmediate();
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
   assert.equal(f.sent(commands.create).length, 2);
   t.mock.timers.tick(300_000);
   await setImmediate();
@@ -765,28 +796,52 @@ test("disposing a busy observer cancels checks and leaves the job on the recorde
 });
 
 test("browser storage keeps model consent sealed and restores it only in the original scope", async (t) => {
-  // Exercise the real Web Crypto and structured-clone paths with an in-memory
-  // stand-in for the two metadata store operations used here.
+  // Use real Web Crypto and structured clones with isolated in-memory stores.
   const store = new Map();
+  const tables = {
+    meetings: store,
+    archives: new Map(),
+    retention: new Map(),
+    audio: new Map(),
+  };
   const request = (result) => {
     const operation = { result };
     queueMicrotask(() => operation.onsuccess());
     return operation;
   };
-  const write = (row) => store.set(row.id, structuredClone(row));
   const db = {
     transaction() {
+      let aborted = false;
       const transaction = {
-        objectStore: () => ({
-          add: write,
-          put: write,
-          getAll: () => request(structuredClone([...store.values()])),
-        }),
+        abort() {
+          aborted = true;
+        },
+        objectStore(name) {
+          const rows = tables[name];
+          const write = (row, key = row.id) =>
+            rows.set(key, structuredClone(row));
+          return {
+            add: write,
+            put: write,
+            delete: (key) => rows.delete(key),
+            get: (key) => request(structuredClone(rows.get(key))),
+            getAll: () => request(structuredClone([...rows.values()])),
+          };
+        },
       };
-      queueMicrotask(() => transaction.oncomplete?.());
+      queueMicrotask(() =>
+        queueMicrotask(() => {
+          if (aborted) transaction.onabort?.();
+          else transaction.oncomplete?.();
+        }),
+      );
       return transaction;
     },
   };
+  Object.defineProperty(globalThis, "IDBKeyRange", {
+    value: { bound: ([id]) => id },
+    configurable: true,
+  });
   Object.defineProperty(globalThis, "indexedDB", {
     value: { open: () => request(db) },
     configurable: true,
@@ -794,6 +849,7 @@ test("browser storage keeps model consent sealed and restores it only in the ori
   t.after(() => {
     db.onclose();
     Reflect.deleteProperty(globalThis, "indexedDB");
+    Reflect.deleteProperty(globalThis, "IDBKeyRange");
   });
   const scope = storageScope({
     ...account,
@@ -811,8 +867,14 @@ test("browser storage keeps model consent sealed and restores it only in the ori
     id: crypto.randomUUID(),
     isPrivate: true,
   });
+  const part = { track: "mic", startMs: 0, pcm: new Int16Array(16).fill(7) };
+  await appendPart(row, part);
   await endRecording(row);
+  // An old sealed envelope authenticates its numeric field even when the
+  // wall clock is far beyond it.
+  t.mock.method(Date, "now", () => row.expires + 90 * 86400000);
   const [pending] = await savedMeetings(scope);
+  assert.equal(pending.expires, row.expires);
   assert.equal(pending.modelSelectionVersion, 1);
   assert.equal("model" in pending, false);
   assert.equal("queuedModel" in pending, false);
@@ -832,6 +894,33 @@ test("browser storage keeps model consent sealed and restores it only in the ori
   assert.deepEqual(saved.model, workspace);
   assert.equal(saved.isPrivate, true);
   assert.equal(saved.state, "pending");
+  await assert.rejects(saveMeeting({ ...saved, expires: saved.expires + 1 }));
+  await saveMeeting({ ...saved, state: "archived" });
+  assert.equal(store.has(row.id), false);
+  assert.deepEqual(await savedMeetings(scope), []);
+  assert.equal((await recordingArchive(scope)).enabled, false);
+  await setRecordingPreference(scope, true);
+  const archive = await recordingArchive(scope);
+  assert.equal(archive.enabled, true);
+  assert.deepEqual(await recordingArchive("other"), {
+    enabled: false,
+    rows: [],
+  });
+  assert.equal(archive.rows[0].expires, row.expires);
+  assert.equal(archive.rows[0].state, "archived");
+  assert.equal(tables.archives.get(row.id).model, undefined);
+  assert.equal(tables.archives.get(row.id).key.extractable, false);
+  assert.ok(tables.audio.get(row.id).data instanceof ArrayBuffer);
+  assert.deepEqual(await readClip(archive.rows[0], "mic", 0, 1), part.pcm);
+  await assert.rejects(saveMeeting(saved));
+  await forgetMeeting(row.id, "other", true);
+  assert.equal(tables.audio.size, 1);
+  await forgetMeeting(row.id, scope, true);
+  assert.equal(tables.audio.size, 0);
+  assert.deepEqual((await recordingArchive(scope)).rows, []);
+  await assert.rejects(saveMeeting(saved));
+  await assert.rejects(appendPart({ ...saved, state: "recording" }, part));
+  assert.equal(tables.audio.size, 0);
 });
 
 const consentError = () =>
@@ -925,7 +1014,7 @@ test("explicit recovery uses the same root, preserves offline speech and pays on
   assert.deepEqual(f.sent(commands.create).at(-1).model, saved.model);
   f.controls.complete = async () => "ready";
   await retry();
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
   assert.equal(prompts, 1);
   assert.equal(f.calls.length, 1);
   assert.equal(recognize.mock.callCount(), 1);
@@ -969,7 +1058,7 @@ test("a legacy personal retry accepts only the exact personal model from the Mac
     ...personal,
     confirmedCost: true,
   });
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
   assert.equal(f.calls.length, 0);
 });
 
@@ -1024,7 +1113,7 @@ test("new, completed and unrelated failed jobs never ask for a replacement route
   f.controls.reset("ready");
   await f.publisher.retry(id, confirm);
   assert.equal(confirm.mock.callCount(), 0);
-  assert.equal(f.rows.size, 0);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
   assert.equal(f.calls.length, 0);
 });
 
@@ -1045,4 +1134,89 @@ test("the recorder retry callback cannot grant private permission or change a ca
   await assert.rejects(client.retry(id, decline), /private recording/);
   assert.equal(decline.mock.callCount(), 1);
   assert.equal(f.calls.length, 0);
+});
+
+test("a lost delivery acknowledgement recovers once without retroactive deletion", async (t) => {
+  const f = await fixture(t);
+  f.controls.complete = async () => {
+    throw new TypeError("Acknowledgement lost");
+  };
+  await f.publish();
+  assert.equal(f.calls.length, 1);
+  await f.publisher.setDeleteAfterOrganizing(true);
+  f.controls.reset("ready");
+  await f.publisher.retry(f.row.id);
+  const [kept] = (await f.publisher.getRecordingRetention()).originals;
+  assert.equal(kept.rootId, f.row.id);
+  await f.publisher.deleteOriginal(kept.rootId);
+  await f.publish();
+  await assert.rejects(f.publisher.retry(kept.rootId), /recording/);
+  assert.equal(f.rows.size, 0);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.sent(commands.complete).length, 1);
+  assert.equal(f.sent(commands.create).length, 2);
+});
+
+test("a pending delivery must not erase audio after opt-out or account change", async (t) => {
+  const f = await fixture(t);
+  const started = Promise.withResolvers();
+  const complete = Promise.withResolvers();
+  f.controls.complete = () => {
+    started.resolve();
+    return complete.promise;
+  };
+  await f.publisher.setDeleteAfterOrganizing(true);
+  const pending = f.publish();
+  await started.promise;
+  await assert.rejects(f.publisher.deleteOriginal(f.row.id), /not available/);
+  await f.publisher.setDeleteAfterOrganizing(false);
+  complete.resolve("ready");
+  await pending;
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
+  assert.equal(f.publisher.waiting.size, 0);
+});
+
+test("a later completion cannot resurrect an original already removed by the recorder", async (t) => {
+  const f = await fixture(t, workspace);
+  const started = Promise.withResolvers();
+  const done = Promise.withResolvers();
+  f.controls.complete = () => {
+    started.resolve();
+    return done.promise;
+  };
+  const pending = f.publish();
+  await started.promise;
+  f.controls.reset("ready");
+  const second = new DevicePublisher(
+    f.options,
+    () => {},
+    () => {},
+  );
+  t.after(() => second.dispose());
+  await setImmediate();
+  await second.deleteOriginal(f.row.id);
+  done.resolve("ready");
+  await pending;
+  assert.equal(f.rows.size, 0);
+  assert.equal(f.publisher.waiting.size, 0);
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.sent(commands.complete).length, 1);
+});
+
+test("opt-in keeps failed and revoked originals on the recording device", async (t) => {
+  const f = await fixture(t);
+  await f.publisher.setDeleteAfterOrganizing(true);
+  f.controls.model = async () => {
+    throw new Error("Offline");
+  };
+  await f.publish();
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "failed");
+  await assert.rejects(f.publisher.deleteOriginal(f.row.id), /not available/);
+  f.controls.reopen = async () => {
+    throw Object.assign(new Error("Access lost"), { code: "forbidden" });
+  };
+  await assert.rejects(f.publisher.retry(f.row.id), /access changed/);
+  assert.equal(JSON.parse(f.rows.get(f.row.id)).state, "archived");
+  assert.equal(f.calls.length, 1);
+  assert.equal(f.sent(commands.complete).length, 0);
 });

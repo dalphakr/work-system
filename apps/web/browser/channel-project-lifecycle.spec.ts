@@ -836,7 +836,9 @@ test("an archived project channel keeps only reading, account actions, and shari
     // Verify existing reaction cannot be removed and new reaction cannot be added on thread detail.
     await peerPage.goto(`/#/channel/${docsChannel.id}`);
     await expect(peerPublicRow).toBeVisible();
-    await peerPublicRow.getByRole("button", { name: "1 reactions" }).click();
+    await peerPublicRow
+      .getByRole("button", { name: "1 reaction", exact: true })
+      .click();
     const rootPost = peerThreadPane.locator('[data-slot="root-post"]');
     await expect(rootPost).toContainText("Peer spec notes");
     await expect(

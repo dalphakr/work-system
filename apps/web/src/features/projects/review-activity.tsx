@@ -5,7 +5,6 @@ import {
   type ActivityKind,
   ActivityRow,
 } from "@work-system/ui/patterns/pr/activity-row";
-import { HiddenDataComments } from "@work-system/ui/patterns/pr/data-changes";
 import { splitFilePath } from "@work-system/ui/patterns/pr/pr-types";
 import { NestedReply } from "@work-system/ui/patterns/thread/nested-reply";
 import { ReplyListEmpty } from "@work-system/ui/patterns/thread/reply-list";
@@ -23,8 +22,8 @@ import {
   editedAfterPublication,
   postTimestamp,
 } from "../timestamps";
-import { SavedReviewDataComment } from "./data-review-comments";
 import { projectAuthor } from "./github-author";
+import { type ReviewData, ReviewDataContent } from "./review-data-context";
 import { type LocatedComment, reviewPosition } from "./review-diff";
 import {
   InlineReviewBody,
@@ -173,6 +172,7 @@ export function ReviewActivity({
   canAct,
   onAction,
   timeline,
+  reviewData,
   threads,
   privateReviews = [],
   person,
@@ -188,6 +188,7 @@ export function ReviewActivity({
   canAct: boolean;
   onAction: ReviewRowAction;
   timeline: Timeline;
+  reviewData?: ReviewData;
   threads: ConversationThread[];
   privateReviews?: { id: string; at: string; row: ReactNode }[];
   person: (id: string) => ThreadPerson;
@@ -279,7 +280,12 @@ export function ReviewActivity({
         onAction={onAction}
       />
     );
-    const body = <ReviewFileBody {...fileScope} thread={thread} />;
+    // A reply and its review may refresh separately. Preserve a newer edit.
+    const generatedSummary =
+      review?.generatedDataSummary &&
+      review.body === thread.body &&
+      !thread.deletedAt &&
+      !thread.isPrivate;
     const comments = timeline.comments.filter((c) => c.reviewId === thread.id);
     rows.push({
       at: posted,
@@ -375,23 +381,16 @@ export function ReviewActivity({
                 : undefined
             }
           >
-            {body}
-            {timeline.dataComments
-              ?.filter((comment) => comment.reviewId === thread.id)
-              .map((comment, i) => (
-                <SavedReviewDataComment
-                  key={comment.threadId ?? i}
-                  comment={comment}
-                />
-              ))}
-            {timeline.hiddenDataComments
-              ?.filter((hidden) => hidden.reviewId === thread.id)
-              .map((hidden) => (
-                <HiddenDataComments
-                  key={hidden.reviewId}
-                  count={hidden.count}
-                />
-              ))}
+            <ReviewDataContent
+              reviewId={thread.id}
+              data={
+                thread.deletedAt || thread.isPrivate ? undefined : reviewData
+              }
+            >
+              {!generatedSummary && (
+                <ReviewFileBody {...fileScope} thread={thread} />
+              )}
+            </ReviewDataContent>
           </ThreadRow>
         </div>
       ),

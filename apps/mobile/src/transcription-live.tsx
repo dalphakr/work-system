@@ -3,9 +3,10 @@ import type {
   TranscriptionState,
 } from "@work-system/protocol/transcription-client";
 import {
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
+  SpeechViewport,
+  TranscriptToggle,
+} from "@work-system/ui/patterns/transcription/speech-viewport";
+import {
   EllipsisIcon,
   LockIcon,
   LockOpenIcon,
@@ -21,7 +22,7 @@ import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { messageOf } from "./api";
 import {
   exchange,
-  fitSpeech,
+  fitExchange,
   inputLevel,
   liveCapture,
   offset,
@@ -71,38 +72,47 @@ function Words({ turn, text = turn.text }: { turn: LiveTurn; text?: string }) {
   );
 }
 
-function Recent({ state }: { state: TranscriptionState }) {
+function RecentMeasure({ state }: { state: TranscriptionState }) {
   const turns = exchange(state.turns);
-  const last = turns.at(-1);
-  const previous = turns.at(-2);
+  const last = turns.at(-1)?.text;
+  const previous = turns.at(-2)?.text;
   const box = useRef<HTMLSpanElement>(null);
   const measure = useRef<HTMLSpanElement>(null);
   const [lines, setLines] = useState<string[]>([]);
   useLayoutEffect(() => {
     const area = box.current;
     const probe = measure.current;
-    if (!area || !probe) return;
-    function resize() {
-      if (!area || !probe || !last || !area.clientWidth) return;
-      const lh = Number.parseFloat(getComputedStyle(area).lineHeight);
-      const total = Math.round(area.clientHeight / lh) - (previous ? 2 : 1);
-      function fit(text: string, rows: number) {
-        if (!probe) return text;
-        return fitSpeech(text, (trial) => {
+    if (!area || !probe || !last) return;
+    const resize = () => {
+      if (!area.clientWidth) return;
+      // Content changes the visible height. Only the CSS ceiling limits speech.
+      const style = getComputedStyle(area);
+      const next = fitExchange(
+        last,
+        previous,
+        {
+          maxHeight: Number.parseFloat(style.maxHeight),
+          lineHeight: Number.parseFloat(style.lineHeight),
+          gap: Number.parseFloat(style.getPropertyValue("--turn-gap")),
+        },
+        (trial) => {
           probe.textContent = trial;
-          return probe.offsetHeight <= lh * rows + 1;
-        });
-      }
-      const newest = fit(last.text, total - (previous ? 1 : 0));
-      probe.textContent = newest;
-      const left = Math.max(1, total - Math.round(probe.offsetHeight / lh));
-      setLines(previous ? [fit(previous.text, left), newest] : [newest]);
-    }
+          return probe.offsetHeight;
+        },
+      );
+      probe.textContent = "";
+      setLines((current) =>
+        current.length === next.length &&
+        current.every((text, index) => text === next[index])
+          ? current
+          : next,
+      );
+    };
     const observer = new ResizeObserver(resize);
     observer.observe(area);
     resize();
     return () => observer.disconnect();
-  }, [last?.text, previous?.text]);
+  }, [last, previous]);
   return (
     <span ref={box} className="tx-recent">
       <span ref={measure} aria-hidden="true" className="tx-probe" />
@@ -169,7 +179,7 @@ function useRecordingActions(state: TranscriptionState) {
   return { task, request, stop, consent };
 }
 
-function StopOptions({ channel, project }: Destination) {
+function StopOptions({ channel }: Destination) {
   const client = useClient();
   const state = useCapture();
   const ui = useApp();
@@ -178,37 +188,31 @@ function StopOptions({ channel, project }: Destination) {
   useLayoutEffect(() => {
     if (!liveCapture(state) || state.channelId !== channel.id) ui.close();
   }, [channel.id, state, ui]);
-  const locked = state.isPrivate;
+  const locked = privacyLocked(state);
+  const AudienceIcon = locked || !state.isPrivate ? LockIcon : LockOpenIcon;
+  const audienceLabel = locked
+    ? "Private"
+    : state.isPrivate
+      ? "Make public"
+      : "Make private";
   return (
     <div className="tx-stop tx-sheet">
       <button type="button" disabled={discarding} onClick={stop}>
-        <SquareIcon fill="currentColor" />
-        <span>
-          Stop and post thread
-          <small>
-            {locked
-              ? `Private thread in # ${channel.name}. Only you can read it.`
-              : `To # ${channel.name}${project ? ` in ${project}` : ""}. Everyone with access can read it.`}
-          </small>
-        </span>
+        <SquareIcon fill="currentColor" aria-hidden />
+        <span>Stop and post thread</span>
       </button>
       <hr />
       <button
         type="button"
-        aria-pressed={locked}
-        disabled={task.pending || privacyLocked(state)}
-        onClick={() => request(locked ? "public" : "private")}
+        data-fixed={locked || undefined}
+        disabled={task.pending || locked}
+        aria-description={
+          locked ? "Privacy cannot be changed for this recording." : undefined
+        }
+        onClick={() => request(state.isPrivate ? "public" : "private")}
       >
-        {locked ? <LockIcon /> : <LockOpenIcon />}
-        <span>
-          Post as private
-          <small>
-            {locked
-              ? "On. Only you can read the thread."
-              : "Only you can read it"}
-          </small>
-        </span>
-        {locked && <CheckIcon size={20} />}
+        <AudienceIcon aria-hidden />
+        <span>{audienceLabel}</span>
       </button>
       <hr />
       <button
@@ -234,7 +238,7 @@ function StopOptions({ channel, project }: Destination) {
           })
         }
       >
-        <Trash2Icon />
+        <Trash2Icon aria-hidden />
         <span>
           Discard transcript
           <small>
@@ -277,66 +281,56 @@ function InputLevel({ level, paused }: { level: number; paused: boolean }) {
 function LiveList({ state }: { state: TranscriptionState }) {
   const { people } = usePeople();
   const { me } = useApp();
-  const port = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
   const paused = state.phase === "paused";
-  useLayoutEffect(() => {
-    const list = port.current;
-    if (follow.current && list) list.scrollTop = list.scrollHeight;
-  }, [state.turns, state.incomplete, state.phase]);
   return (
-    <div
-      className="tx-live-list"
-      ref={port}
-      onScroll={(e) => {
-        const list = e.currentTarget;
-        follow.current =
-          list.scrollTop + list.clientHeight >= list.scrollHeight - 8;
-      }}
-    >
-      {state.turns.map((turn) => {
-        const speaker = turn.speaker;
-        const member =
-          speaker.memberId === me.member.id
-            ? me.member
-            : people.get(speaker.memberId ?? "");
-        return (
-          <Fragment key={turn.id}>
-            <div className="tx-live-row">
-              {unidentified(speaker) ||
-              (!speaker.memberId && speaker.id === "unknown") ? (
-                <span className="f-avatar" aria-hidden="true">
-                  <UserRoundIcon size={16} />
-                </span>
-              ) : (
-                <Avatar size={32} name={speaker.name} url={member?.avatar} />
-              )}
-              <div>
+    <SpeechViewport className="tx-live-list">
+      <div className="tx-live-rows">
+        {state.turns.map((turn) => {
+          const speaker = turn.speaker;
+          const member =
+            speaker.memberId === me.member.id
+              ? me.member
+              : people.get(speaker.memberId ?? "");
+          return (
+            <Fragment key={turn.id}>
+              <div className="tx-live-row">
+                {unidentified(speaker) ||
+                (!speaker.memberId && speaker.id === "unknown") ? (
+                  <span className="f-avatar" aria-hidden="true">
+                    <UserRoundIcon size={16} />
+                  </span>
+                ) : (
+                  <Avatar size={32} name={speaker.name} url={member?.avatar} />
+                )}
                 <div>
-                  <b>{speaker.name}</b> <small>{offset(turn.startMs)}</small>
+                  <div>
+                    <b>{speaker.name}</b> <small>{offset(turn.startMs)}</small>
+                  </div>
+                  <Words turn={turn} />
                 </div>
-                <Words turn={turn} />
               </div>
-            </div>
-            {turn.uncertain && (
-              <div className="tx-live-note">
-                <span>
-                  <UsersRoundIcon size={16} aria-hidden />
-                </span>
-                <span>{unclearSpeech(turn.startMs)}</span>
-              </div>
-            )}
-          </Fragment>
-        );
-      })}
-      {state.incomplete && <small>Part of this recording is missing.</small>}
-      {paused ? (
-        <div className="tx-pause-rule">Paused at {offset(state.elapsedMs)}</div>
-      ) : (
-        !state.turns.at(-1)?.interim &&
-        state.phase === "recording" && <small>Listening…</small>
-      )}
-    </div>
+              {turn.uncertain && (
+                <div className="tx-live-note">
+                  <span>
+                    <UsersRoundIcon size={16} aria-hidden />
+                  </span>
+                  <span>{unclearSpeech(turn.startMs)}</span>
+                </div>
+              )}
+            </Fragment>
+          );
+        })}
+        {state.incomplete && <small>Part of this recording is missing.</small>}
+        {paused ? (
+          <div className="tx-pause-rule">
+            Paused at {offset(state.elapsedMs)}
+          </div>
+        ) : (
+          !state.turns.at(-1)?.interim &&
+          state.phase === "recording" && <small>Listening…</small>
+        )}
+      </div>
+    </SpeechViewport>
   );
 }
 
@@ -348,7 +342,7 @@ export function LivePanel({
   const client = useClient();
   const state = useCapture();
   const { task, stop, consent } = useRecordingActions(state);
-  const { channel, project, hasDraft, write } = props;
+  const { channel, hasDraft, write } = props;
   const paused = state.phase === "paused";
   const eligible = state.channelId === channel.id && liveCapture(state);
   useLayoutEffect(() => {
@@ -386,7 +380,9 @@ export function LivePanel({
   const stopMenu = () =>
     ui.show("More options", <StopOptions {...props} />, { nested: expanded });
   const expand = () =>
-    ui.show("Live transcript", <LivePanel {...props} expanded />);
+    ui.show("Live transcript", <LivePanel {...props} expanded />, {
+      grab: <TranscriptToggle expanded onToggle={ui.close} />,
+    });
   const source =
     state.source === "mac"
       ? (state.macName ?? "Meeting on my Mac")
@@ -411,14 +407,6 @@ export function LivePanel({
             {paused && "Paused · "}
             {source}
           </small>
-          <button
-            type="button"
-            className="tx-round"
-            aria-label="Collapse transcript"
-            onClick={ui.close}
-          >
-            <ChevronDownIcon size={20} />
-          </button>
         </div>
         <LiveList state={state} />
         <div className="tx-footer">
@@ -427,16 +415,12 @@ export function LivePanel({
               {error}
             </span>
           )}
-          <small>
-            {state.isPrivate ? (
-              <>
-                <LockIcon size={14} /> Posts a private thread in #{" "}
-                {channel.name} when you stop
-              </>
-            ) : (
-              `Posts to ${project ? `${project} > ` : ""}# ${channel.name} when you stop`
-            )}
-          </small>
+          {state.isPrivate && (
+            <small className="tx-private">
+              <LockIcon size={14} aria-hidden />
+              Private
+            </small>
+          )}
           <div className="tx-live-buttons">
             {pause}
             {compose}
@@ -465,47 +449,64 @@ export function LivePanel({
   return (
     <div className="tx-live" data-paused={paused || undefined}>
       <div>
-        <button
-          type="button"
-          className="tx-preview"
-          aria-label="Expand transcript"
-          onClick={expand}
-        >
-          <Recent state={state} />
-          <ChevronUpIcon size={20} />
-        </button>
+        <div className="tx-preview">
+          <TranscriptToggle expanded={false} onToggle={expand} />
+          <SpeechViewport
+            preview={{
+              expand,
+              measure: state.turns.length <= 2 && (
+                <RecentMeasure state={state} />
+              ),
+            }}
+          >
+            <div className="tx-recent">
+              {!state.turns.length &&
+                (paused ? "Nothing transcribed yet" : "Listening…")}
+              {state.turns.map((turn) => (
+                <span className="tx-speech" key={turn.id}>
+                  <b>{turn.speaker.name}</b>
+                  <Words turn={turn} />
+                </span>
+              ))}
+            </div>
+          </SpeechViewport>
+        </div>
         {error && (
           <span role="alert" className="tx-error">
             {error}
           </span>
         )}
         <div className="tx-live-buttons">
-          <Timer state={state} compact />
-          {state.isPrivate && (
-            <span className="tx-badge">
-              <LockIcon size={12} />
-              Private
-            </span>
-          )}
-          {compose}
-          {pause}
-          <button
-            type="button"
-            className="tx-round"
-            aria-label="More options"
-            onClick={stopMenu}
-          >
-            <EllipsisIcon size={20} />
-          </button>
-          <button
-            type="button"
-            className="tx-round tx-finish"
-            aria-label="Stop"
-            disabled={task.pending}
-            onClick={stop}
-          >
-            <SquareIcon size={20} fill="currentColor" />
-          </button>
+          <div className="tx-live-status">
+            <Timer state={state} compact />
+            {state.isPrivate && (
+              <span className="tx-badge">
+                <LockIcon size={12} />
+                Private
+              </span>
+            )}
+          </div>
+          <div className="tx-live-actions">
+            {compose}
+            {pause}
+            <button
+              type="button"
+              className="tx-round"
+              aria-label="More options"
+              onClick={stopMenu}
+            >
+              <EllipsisIcon size={20} />
+            </button>
+            <button
+              type="button"
+              className="tx-round tx-finish"
+              aria-label="Stop"
+              disabled={task.pending}
+              onClick={stop}
+            >
+              <SquareIcon size={20} fill="currentColor" />
+            </button>
+          </div>
         </div>
       </div>
     </div>

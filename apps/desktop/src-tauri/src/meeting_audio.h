@@ -6,7 +6,10 @@
 @interface WSMeetingSource : NSObject
 @property AudioDeviceID mic;
 @property NSString *uid;
-@property NSString *app;
+@property (copy) NSString *app;
+@property (readonly) BOOL systemAudio;
+@property (readonly) BOOL microphoneOff;
+@property (readonly) BOOL hasTap;
 @property NSSet<NSNumber *> *processes;
 + (NSDictionary *)devices;
 + (instancetype)resolve:(NSDictionary *)options error:(NSString **)error;

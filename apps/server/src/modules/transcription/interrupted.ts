@@ -5,7 +5,7 @@ import {
   transcriptBatches,
   transcriptPosts,
 } from "@work-system/db/schema/conversations";
-import { and, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lt, lte, sql } from "drizzle-orm";
 import { emitWorkspaceEvent } from "../../context.ts";
 import { retainPrefix } from "./models.ts";
 
@@ -13,21 +13,14 @@ import { retainPrefix } from "./models.ts";
 // leave one recoverable thread instead of a permanent progress indicator.
 export async function interruptMissingDevices(db: Database) {
   return db.transaction(async (tx) => {
-    // Waiting for a choice requires no heartbeat. Only the initial Stop
-    // sets its retention clock, so closing or reopening cannot extend it.
-    const stale = or(
-      and(
-        eq(transcriptPosts.status, "selecting"),
-        lte(transcriptPosts.progressAt, sql`now() - interval '24 hours'`),
-      ),
-      and(
-        inArray(transcriptPosts.status, [
-          "receiving",
-          "separating",
-          "organizing",
-        ]),
-        lt(transcriptPosts.progressAt, sql`now() - interval '5 minutes'`),
-      ),
+    // Only active processing needs a heartbeat. A model choice can wait.
+    const stale = and(
+      inArray(transcriptPosts.status, [
+        "receiving",
+        "separating",
+        "organizing",
+      ]),
+      lt(transcriptPosts.progressAt, sql`now() - interval '5 minutes'`),
     );
     const rows = await tx
       .select({
@@ -56,9 +49,7 @@ export async function interruptMissingDevices(db: Database) {
           status: "failed",
           modelFailed: false,
           personalPending: null,
-          error: sql`case when ${transcriptPosts.status} = 'selecting'
-            then 'The recording expired before a model was selected.'
-            else 'The recording device disconnected. Retry on that device.' end`,
+          error: "The recording device disconnected. Retry on that device.",
         })
         .where(and(eq(transcriptPosts.rootId, row.id), stale))
         .returning({ id: transcriptPosts.rootId });

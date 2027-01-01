@@ -1,5 +1,6 @@
 #import "meeting_audio.h"
 #import <AppKit/AppKit.h>
+#import <CoreAudio/CATapDescription.h>
 #import <libproc.h>
 
 static NSArray<NSNumber *> *objects(AudioObjectPropertySelector selector) {
@@ -97,7 +98,17 @@ static NSSet<NSNumber *> *meetingProcesses(NSRunningApplication *app) {
     return result;
 }
 
+static BOOL supportsSystemAudio(void) {
+    if (@available(macOS 14.2, *))
+        return [CATapDescription instancesRespondToSelector:@selector(initMonoGlobalTapButExcludeProcesses:)];
+    return NO;
+}
+
 @implementation WSMeetingSource
+- (BOOL)hasTap {
+    return _systemAudio || _app != nil;
+}
+
 + (NSDictionary *)devices {
     NSMutableArray *mics = [NSMutableArray array], *apps = [NSMutableArray array];
     AudioDeviceID preferred = defaultInput();
@@ -115,21 +126,41 @@ static NSSet<NSNumber *> *meetingProcesses(NSRunningApplication *app) {
     AVAuthorizationStatus status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
     NSString *permission = status == AVAuthorizationStatusNotDetermined ? @"unknown" :
         status == AVAuthorizationStatusAuthorized ? @"granted" : @"denied";
-    return @{@"microphones":mics, @"apps":apps, @"permission":permission};
+    // Clients may auto-select a lone app. A global tap is never an app choice.
+    return @{@"microphones":mics, @"apps":apps, @"permission":permission,
+             @"systemAudio":@(supportsSystemAudio())};
 }
 
 + (instancetype)resolve:(NSDictionary *)options error:(NSString **)error {
     NSString *mic = options[@"microphoneId"], *key = options[@"appId"];
     BOOL call = [options[@"source"] isEqual:@"call"];
-    if ((!call && ![options[@"source"] isEqual:@"room"]) ||
-        (call && (![key isKindOfClass:NSString.class] || !key.length || !selectedApp(key)))) {
+    BOOL system = call && [key isEqual:@"system-audio"];
+    BOOL off = [mic isEqual:@"off"];
+    if ((!call && (![options[@"source"] isEqual:@"room"] || key)) ||
+        (call && (![key isKindOfClass:NSString.class] || !key.length))) {
         *error = @"Choose an open meeting app on this Mac.";
         return nil;
     }
+    if (system && !supportsSystemAudio()) {
+        *error = @"System audio recording is unavailable on this Mac.";
+        return nil;
+    }
+    if ((off && !system) || (mic && (![mic isKindOfClass:NSString.class] || !mic.length))) {
+        *error = @"Choose a microphone on this Mac.";
+        return nil;
+    }
     WSMeetingSource *source = [WSMeetingSource new];
-    if (call) {
+    source->_systemAudio = system;
+    source->_microphoneOff = off;
+    if (off) return source;
+    if (call && !system) {
+        NSRunningApplication *app = selectedApp(key);
+        if (!app) {
+            *error = @"Choose an open meeting app on this Mac.";
+            return nil;
+        }
         source.app = key;
-        if (!meetingProcesses(selectedApp(key)).count) {
+        if (!meetingProcesses(app).count) {
             *error = @"Join the call and connect computer audio in the selected meeting app.";
             return nil;
         }
@@ -147,6 +178,7 @@ static NSSet<NSNumber *> *meetingProcesses(NSRunningApplication *app) {
 }
 
 - (NSString *)prepare {
+    if (_microphoneOff) return nil;
     // Reconnecting a USB microphone may allocate a new HAL object ID.
     // Resolve only the hardware UID selected when the session started.
     if (!microphone(_mic) || ![text(_mic, kAudioDevicePropertyDeviceUID) isEqual:_uid]) {
@@ -166,6 +198,7 @@ static NSSet<NSNumber *> *meetingProcesses(NSRunningApplication *app) {
 }
 
 - (NSString *)check {
+    if (_microphoneOff) return nil;
     if ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] != AVAuthorizationStatusAuthorized)
         return @"Allow microphone access in System Settings.";
     if (!microphone(_mic) || ![text(_mic, kAudioDevicePropertyDeviceUID) isEqual:_uid])

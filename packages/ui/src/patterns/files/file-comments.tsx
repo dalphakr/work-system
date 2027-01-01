@@ -355,6 +355,8 @@ function ThreadSkeleton({
 export type FileCommentQuoteProps = {
   /** The selected text the thread is pinned to (FA-03). */
   text: string;
+  /** Thread detail repeats the source without a second file action. */
+  passive?: boolean;
   /** The text is no longer in the document (FA-04). The quote does not move to it. */
   outdated?: boolean;
   /** Opens the file and scrolls to the range (FA-07). */
@@ -368,15 +370,27 @@ export type FileCommentQuoteProps = {
  */
 export function FileCommentQuote({
   text,
+  passive,
   outdated = false,
   onOpen,
 }: FileCommentQuoteProps) {
+  const style =
+    "line-clamp-2 w-full border-l-2 border-border pl-3 text-left text-sm text-muted-foreground";
+  if (passive)
+    return (
+      <div data-slot="file-comment-quote" className={style}>
+        {text}
+      </div>
+    );
   return (
     <button
       type="button"
       data-slot="file-comment-quote"
       disabled={outdated}
-      className="line-clamp-2 w-full border-l-2 border-border pl-3 text-left text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground disabled:hover:text-muted-foreground"
+      className={cn(
+        style,
+        "outline-hidden hover:text-foreground focus-visible:text-foreground disabled:hover:text-muted-foreground",
+      )}
       onClick={onOpen}
     >
       {text}

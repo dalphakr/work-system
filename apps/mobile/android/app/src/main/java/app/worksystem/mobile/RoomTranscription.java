@@ -253,7 +253,6 @@ final class RoomTranscription {
     }
 
     void resumed() {
-        vault.foreground();
         active = true;
         if (!waiting) bind();
     }

@@ -390,7 +390,9 @@ function syncRects() {
             // Its own hold still belongs to the plot, never to the parent post.
             if (node.getAttribute("data-context-control") === token) continue;
             if (
-              !node.hasAttribute("data-apple-trigger") &&
+              !node.matches(
+                "[data-apple-trigger],[data-original-transcript]",
+              ) &&
               node.closest(".m-byline,.m-avatar")
             )
               continue;

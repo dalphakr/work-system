@@ -346,7 +346,6 @@ import WebKit
     }
 
     func resume() {
-        room.foreground()
         active = true
         guard let browser else { return }
         if recoveryNeeded || (browser.url == nil && !browser.isLoading) {

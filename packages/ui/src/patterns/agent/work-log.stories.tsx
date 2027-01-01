@@ -85,11 +85,26 @@ export const Running: Story = {
       size="compact"
       status="running"
       duration="12s"
-      defaultOpen
-      workLog={<WorkLog {...args} />}
+      items={args.items}
       onStop={() => {}}
     />
   ),
+  play: async ({ canvas, userEvent }) => {
+    const status = canvas.getByRole("button", { name: "Working for 12s" });
+    const tool = canvas.getByRole("button", { name: /issue_get/ });
+    const command = canvas.getByRole("button", { name: /pnpm --filter/ });
+    await expect(status).toHaveAttribute("aria-expanded", "true");
+    await expect(tool).toHaveAttribute("aria-expanded", "false");
+    await expect(command).toHaveAttribute("aria-expanded", "false");
+    await userEvent.click(tool);
+    await userEvent.click(status);
+    await expect(status).toHaveTextContent(
+      "pnpm --filter @work-system/web build",
+    );
+    await userEvent.click(status);
+    await expect(tool).toHaveAttribute("aria-expanded", "true");
+    await expect(status).not.toHaveTextContent("pnpm --filter");
+  },
 };
 
 /** More than 20 items: the first and last ten, with the rest behind `Show 5 more`. */
@@ -298,11 +313,19 @@ export const LiveUpdates: Story = {
       ),
     ).toBeVisible();
     await userEvent.click(canvas.getByRole("button", { name: "Next update" }));
+    const command = canvas.getByRole("button", { name: /pnpm --filter/ });
+    await expect(command).toHaveAttribute("aria-expanded", "false");
+    await expect(canvas.getAllByText(liveCommand.command)).toHaveLength(1);
+    await userEvent.click(command);
     const output = canvas.getByLabelText("Command output");
     await expect(output).toHaveTextContent("Checking documentation links…");
     await userEvent.click(canvas.getByRole("button", { name: "Next update" }));
     await expect(canvas.getByLabelText("Command output")).toBe(output);
     await expect(output).toHaveTextContent("1 link checked.");
+    await userEvent.click(canvas.getByRole("button", { name: "Next update" }));
+    await userEvent.click(canvas.getByRole("button", { name: /Worked for/ }));
+    await expect(command).toHaveAttribute("aria-expanded", "true");
+    await expect(canvas.getByLabelText("Command output")).toBe(output);
   },
 };
 
@@ -642,6 +665,9 @@ export const RequestsInLongLog: Story = {
     );
     await expect(canvas.getByRole("textbox")).toBe(draft);
     await expect(draft).toHaveValue("Project A");
+    await userEvent.click(
+      canvas.getByRole("button", { name: /pnpm --filter/ }),
+    );
     await expect(canvas.getByLabelText("Command output")).toHaveTextContent(
       "Checking documentation links…",
     );

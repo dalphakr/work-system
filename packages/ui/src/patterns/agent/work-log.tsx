@@ -275,9 +275,10 @@ function reasoningTitle(
   return item.title?.trim() || first || "Thinking";
 }
 
-/** Most recent active reasoning title or command. Completed records never supply a status label. */
+/** Keep concise reasoning titles, but show a live command or tool only once. */
 export function currentWorkLabel(
   items: readonly WorkLogItem[],
+  logOpen = false,
 ): string | undefined {
   for (let index = items.length - 1; index >= 0; index--) {
     const item = items[index];
@@ -288,17 +289,39 @@ export function currentWorkLabel(
       commandIsRunning(item) &&
       item.command.trim()
     )
-      return item.command;
+      return logOpen ? undefined : item.command;
+    if (item?.type === "tool-call" && isActive(item))
+      return logOpen
+        ? undefined
+        : item.server
+          ? `${item.server} / ${item.tool}`
+          : item.tool;
   }
   return undefined;
 }
 
-function entry(item: WorkLogItem, diff: AgentDiffControls) {
-  return <WorkLogEntry key={`item:${item.id}`} item={item} {...diff} />;
+function needsAttention(item: WorkLogItem) {
+  if (item.type === "command")
+    return (
+      commandFailed(item) ||
+      item.status === "declined" ||
+      item.status === "interrupted"
+    );
+  if (item.type === "tool-call") return toolFailed(item);
+  return (
+    item.type === "notice" &&
+    (item.category === "error" ||
+      item.category === "warning" ||
+      item.category === "waiting")
+  );
 }
 
-/** Group only consecutive, finished exploration commands. Live output stays in its own row. */
-function logRows(items: readonly WorkLogItem[], diff: AgentDiffControls) {
+/** Keep open and failed commands in their own rows when exploration finishes. */
+function logRows(
+  items: readonly WorkLogItem[],
+  entry: (item: WorkLogItem) => React.ReactElement,
+  pinned: ReadonlySet<string>,
+) {
   const rows: React.ReactElement[] = [];
   let commands: WorkLogCommandItem[] = [];
   function flushCommands() {
@@ -306,7 +329,7 @@ function logRows(items: readonly WorkLogItem[], diff: AgentDiffControls) {
     if (!first) return;
     rows.push(
       commands.length === 1 ? (
-        entry(first, diff)
+        entry(first)
       ) : (
         <CommandGroup key={`group:${first.id}`} commands={commands} />
       ),
@@ -314,11 +337,17 @@ function logRows(items: readonly WorkLogItem[], diff: AgentDiffControls) {
     commands = [];
   }
   for (const item of items) {
-    if (item.type === "command" && item.action && !commandIsRunning(item)) {
+    if (
+      item.type === "command" &&
+      item.action &&
+      !commandIsRunning(item) &&
+      !pinned.has(item.id) &&
+      !needsAttention(item)
+    ) {
       commands.push(item);
     } else {
       flushCommands();
-      rows.push(entry(item, diff));
+      rows.push(entry(item));
     }
   }
   flushCommands();
@@ -328,6 +357,25 @@ function logRows(items: readonly WorkLogItem[], diff: AgentDiffControls) {
 /** Inside AgentReply's status disclosure. Request cards and log rows share one keyed sibling list. */
 export function WorkLog({ items, className, ...diff }: WorkLogProps) {
   const [showAll, setShowAll] = React.useState(false);
+  // A different parent would remount an inspected row and lose its scroll position.
+  const [pinned, setPinned] = React.useState<ReadonlySet<string>>(new Set());
+  function entry(item: WorkLogItem) {
+    return (
+      <WorkLogEntry
+        key={`item:${item.id}`}
+        item={item}
+        {...diff}
+        onDetailOpenChange={(open) => {
+          setPinned((previous) => {
+            const next = new Set(previous);
+            if (open) next.add(item.id);
+            else next.delete(item.id);
+            return next;
+          });
+        }}
+      />
+    );
+  }
   const records: WorkLogItem[] = [];
   const pending: WorkLogRequestItem[] = [];
   for (const item of items) {
@@ -339,7 +387,9 @@ export function WorkLog({ items, className, ...diff }: WorkLogProps) {
     else records.push(item);
   }
   const middle = records.slice(foldEdge, -foldEdge);
-  const activeMiddle = middle.filter(isActive);
+  const activeMiddle = middle.filter(
+    (item) => isActive(item) || pinned.has(item.id) || needsAttention(item),
+  );
   const hiddenCount = middle.length - activeMiddle.length;
   const toggle = (
     <button
@@ -361,13 +411,17 @@ export function WorkLog({ items, className, ...diff }: WorkLogProps) {
   const rows =
     !showAll && hiddenCount > 0
       ? [
-          ...logRows(records.slice(0, foldEdge), diff),
+          ...logRows(records.slice(0, foldEdge), entry, pinned),
           toggle,
-          ...logRows([...activeMiddle, ...records.slice(-foldEdge)], diff),
+          ...logRows(
+            [...activeMiddle, ...records.slice(-foldEdge)],
+            entry,
+            pinned,
+          ),
         ]
-      : logRows(records, diff);
+      : logRows(records, entry, pinned);
   if (showAll && hiddenCount > 0) rows.push(toggle);
-  for (const item of pending) rows.push(entry(item, diff));
+  for (const item of pending) rows.push(entry(item));
   return (
     <Trace
       data-slot="work-log"
@@ -392,7 +446,6 @@ function CommandGroup({
 }: {
   commands: readonly WorkLogCommandItem[];
 }) {
-  const failures = commands.filter(commandFailed).length;
   return (
     <RowDisclosure
       initiallyOpen={commands.some((command) => command.defaultOpen)}
@@ -402,10 +455,7 @@ function CommandGroup({
             <FolderSearchIcon />
           </TraceIcon>
           <TraceTitle>Explored the workspace</TraceTitle>{" "}
-          <Muted>{commands.length} commands</Muted>{" "}
-          {failures > 0 && (
-            <Muted className="text-destructive">{failures} failed</Muted>
-          )}
+          <Muted>{commands.length} commands</Muted>
         </TraceLine>
       }
     >
@@ -420,16 +470,27 @@ function CommandGroup({
 
 function RowDisclosure({
   initiallyOpen,
+  attention = false,
+  onOpenChange,
   line,
   children,
 }: {
   initiallyOpen: boolean;
+  attention?: boolean;
+  onOpenChange?: (open: boolean) => void;
   line: React.ReactNode;
   children: React.ReactNode;
 }) {
-  const [open, setOpen] = React.useState(initiallyOpen);
+  const [manual, setManual] = React.useState<boolean>();
+  const [initial] = React.useState(initiallyOpen);
   return (
-    <TraceCollapsible open={open} onOpenChange={setOpen}>
+    <TraceCollapsible
+      open={manual ?? (attention || initial)}
+      onOpenChange={(open) => {
+        setManual(open);
+        onOpenChange?.(open);
+      }}
+    >
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent className="text-sm">
         {children}
@@ -453,9 +514,13 @@ function TruncationNote({ truncated }: { truncated?: WorkLogTruncation }) {
 /** One item, also usable independently of the long-log and command grouping. */
 export function WorkLogEntry({
   item,
+  onDetailOpenChange,
   ...diff
-}: { item: WorkLogItem } & AgentDiffControls) {
-  const row = renderEntry(item, diff);
+}: {
+  item: WorkLogItem;
+  onDetailOpenChange?: (open: boolean) => void;
+} & AgentDiffControls) {
+  const row = renderEntry(item, diff, onDetailOpenChange);
   return (
     <>
       {row}
@@ -469,6 +534,7 @@ export function WorkLogEntry({
 function renderEntry(
   item: WorkLogItem,
   diff: AgentDiffControls,
+  onDetailOpenChange?: (open: boolean) => void,
 ): React.ReactNode {
   switch (item.type) {
     case "context":
@@ -503,18 +569,26 @@ function renderEntry(
         </AgentSubagentEntry>
       );
     default:
-      return traceEntry(item, diff);
+      return traceEntry(item, diff, onDetailOpenChange);
   }
 }
 
-function traceEntry(item: WorkLogTraceItem, diff: AgentDiffControls) {
-  const { icon, title, meta, detail } = describe(item, diff);
+function traceEntry(
+  item: WorkLogTraceItem,
+  diff: AgentDiffControls,
+  onDetailOpenChange?: (open: boolean) => void,
+) {
+  const attention = needsAttention(item);
+  const execution = item.type === "command" || item.type === "tool-call";
+  const { icon, title, meta, detail } = describe(item, diff, attention);
   const active = isActive(item);
   const line = (
     <TraceLine
       data-type={item.type}
       status={active ? "running" : undefined}
-      className="text-foreground"
+      className={cn(
+        (attention || item.type === "approval") && "text-foreground",
+      )}
     >
       <TraceIcon>{active ? <Spinner /> : icon}</TraceIcon>
       <TraceTitle
@@ -532,7 +606,12 @@ function traceEntry(item: WorkLogTraceItem, diff: AgentDiffControls) {
   return detail == null ? (
     line
   ) : (
-    <RowDisclosure initiallyOpen={item.defaultOpen ?? active} line={line}>
+    <RowDisclosure
+      initiallyOpen={item.defaultOpen ?? (!execution && active)}
+      attention={attention}
+      onOpenChange={execution ? onDetailOpenChange : undefined}
+      line={line}
+    >
       {detail}
     </RowDisclosure>
   );
@@ -581,6 +660,7 @@ const noticeStyles = {
 function describe(
   item: WorkLogTraceItem,
   diff: AgentDiffControls,
+  attention: boolean,
 ): {
   icon: React.ReactNode;
   title: React.ReactNode;
@@ -628,7 +708,9 @@ function describe(
             {status}
           </Muted>
         ),
-        detail: <CommandDetails item={item} running={running} />,
+        detail: (
+          <CommandDetails item={item} running={running} muted={!attention} />
+        ),
       };
     }
     case "file-change": {
@@ -658,7 +740,7 @@ function describe(
             )}
           </>
         ),
-        detail: <ToolCallDetails item={item} />,
+        detail: <ToolCallDetails item={item} muted={!attention} />,
       };
     case "approval":
       return {
@@ -702,7 +784,7 @@ function describe(
       return {
         icon: <EllipsisIcon />,
         title: item.name,
-        detail: <WorkLogPayload label="Raw event" value={item.raw} />,
+        detail: <WorkLogPayload label="Raw event" value={item.raw} muted />,
       };
   }
 }

@@ -54,6 +54,16 @@ const activityIcon: Record<ActivityKind, LucideIcon> = {
   data: Table2,
 };
 
+const activityColor: Partial<Record<ActivityKind, string>> = {
+  opened: "text-success-foreground",
+  reopened: "text-success-foreground",
+  "ready-for-review": "text-success-foreground",
+  "draft-opened": "text-muted-foreground",
+  "converted-to-draft": "text-muted-foreground",
+  closed: "text-destructive",
+  merged: "text-badge-purple-foreground",
+};
+
 export type ActivityRowProps = {
   size?: ThreadSize;
   kind: ActivityKind;
@@ -116,7 +126,10 @@ export function ActivityRow({
         data-slot="activity"
         className="grid min-w-0 grid-cols-list-item items-start gap-x-2 text-sm"
       >
-        <Icon aria-hidden className="size-5 shrink-0" />
+        <Icon
+          aria-hidden
+          className={cn("size-5 shrink-0", activityColor[kind])}
+        />
         <span
           className="line-clamp-2 wrap-anywhere"
           title={typeof children === "string" ? children : undefined}

@@ -3,11 +3,12 @@
 #import <CoreAudio/AudioHardwareTapping.h>
 #import <stdatomic.h>
 
-// One HAL callback and one sample clock for both sources. The call's private
-// aggregate contains exactly the selected mic followed by a mono process tap.
+// One HAL clock. When present, the mic channels precede the mono tap.
+// The ring holds one channel per selected track, including a lone tap.
 // The real-time thread only validates and copies to a bounded SPSC ring.
 typedef struct {
     UInt32 channels;
+    UInt32 inputChannels;
     UInt32 micChannels;
     size_t capacity;
     float *samples;
@@ -34,7 +35,7 @@ static OSStatus receiveAudio(AudioDeviceID device, const AudioTimeStamp *now, co
         if (!frames || buffer->mDataByteSize != sizeof(float) * count * frames) goto fail;
         channels += count;
     }
-    if (channels != ring->micChannels + ring->channels - 1 ||
+    if (channels != ring->inputChannels ||
         written - atomic_load(&ring->consumed) + frames > ring->capacity) goto fail;
     if (time && (time->mFlags & kAudioTimeStampSampleTimeValid)) {
         if (ring->timed && fabs(time->mSampleTime - ring->next) > 1) goto fail;
@@ -50,10 +51,10 @@ static OSStatus receiveAudio(AudioDeviceID device, const AudioTimeStamp *now, co
             const float *samples = (const float *)buffer->mData + frame * buffer->mNumberChannels;
             for (UInt32 j = 0; j < buffer->mNumberChannels; j++, channel++) {
                 if (channel < ring->micChannels) mic += samples[j];
-                else target[1] = samples[j];
+                else target[ring->channels - 1] = samples[j];
             }
         }
-        target[0] = mic / ring->micChannels;
+        if (ring->micChannels) target[0] = mic / ring->micChannels;
     }
     atomic_store(&ring->written, written + frames);
     return noErr;
@@ -84,6 +85,7 @@ static UInt32 inputChannels(AudioDeviceID device, double *rate) {
 }
 
 static NSString *const audioAccess = @"No audio from the selected meeting app. Check the call and allow System Audio Recording in System Settings.";
+static NSString *const systemAccess = @"No system audio. Check playback and allow System Audio Recording in System Settings.";
 static NSString *const micAccess = @"No microphone audio. Check the selected microphone, mute switch and System Settings.";
 static NSString *const formatChanged = @"The audio input changed or missed samples. Check the selected sources and resume.";
 
@@ -108,43 +110,56 @@ static NSString *const formatChanged = @"The audio input changed or missed sampl
     return self;
 }
 
+- (NSString *)tapError {
+    return _source.systemAudio ? systemAccess : audioAccess;
+}
+
 - (NSString *)createCallDevice {
-    if (!_source.processes.count) return audioAccess;
-    CATapDescription *description = [[CATapDescription alloc] initMonoMixdownOfProcesses:_source.processes.allObjects];
+    CATapDescription *description;
+    if (_source.systemAudio) {
+        description = [[CATapDescription alloc] initMonoGlobalTapButExcludeProcesses:@[]];
+    } else {
+        if (!_source.processes.count) return audioAccess;
+        description = [[CATapDescription alloc] initMonoMixdownOfProcesses:_source.processes.allObjects];
+    }
     description.name = @"Work System meeting";
     description.privateTap = YES;
-    description.exclusive = NO;
+    description.exclusive = _source.systemAudio;
     description.muteBehavior = CATapUnmuted;
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 260000
     if (@available(macOS 26, *)) description.processRestoreEnabled = NO;
 #endif
-    if (AudioHardwareCreateProcessTap(description, &_tap) || !_tap) return audioAccess;
+    if (!description || AudioHardwareCreateProcessTap(description, &_tap) || !_tap) return self.tapError;
     AudioObjectPropertyAddress address = {kAudioTapPropertyUID, kAudioObjectPropertyScopeGlobal, 0};
     CFStringRef uid = NULL;
     UInt32 size = sizeof(uid);
-    if (AudioObjectGetPropertyData(_tap, &address, 0, NULL, &size, &uid) || !uid) return audioAccess;
-    NSDictionary *aggregate = @{
+    if (AudioObjectGetPropertyData(_tap, &address, 0, NULL, &size, &uid) || !uid) return self.tapError;
+    NSMutableDictionary *aggregate = [@{
         @kAudioAggregateDeviceNameKey: @"Work System meeting",
         @kAudioAggregateDeviceUIDKey: NSUUID.UUID.UUIDString,
         @kAudioAggregateDeviceIsPrivateKey: @YES,
-        @kAudioAggregateDeviceMainSubDeviceKey: _source.uid,
-        @kAudioAggregateDeviceSubDeviceListKey: @[@{@kAudioSubDeviceUIDKey: _source.uid}],
         @kAudioAggregateDeviceTapAutoStartKey: @NO,
         @kAudioAggregateDeviceTapListKey: @[@{
             @kAudioSubTapUIDKey: CFBridgingRelease(uid),
             @kAudioSubTapDriftCompensationKey: @YES
         }]
-    };
+    } mutableCopy];
+    if (!_source.microphoneOff) {
+        aggregate[@kAudioAggregateDeviceMainSubDeviceKey] = _source.uid;
+        aggregate[@kAudioAggregateDeviceSubDeviceListKey] = @[@{@kAudioSubDeviceUIDKey: _source.uid}];
+    }
     if (AudioHardwareCreateAggregateDevice((__bridge CFDictionaryRef)aggregate, &_aggregate) || !_aggregate)
-        return audioAccess;
+        return self.tapError;
     _device = _aggregate;
     return nil;
 }
 
 - (BOOL)configure:(UInt32)micChannels rate:(double)rate {
-    if (!micChannels || micChannels > 64 || !(rate >= 8000 && rate <= 192000)) return NO;
+    if ((micChannels == 0) != _source.microphoneOff || micChannels > 64 ||
+        !(rate >= 8000 && rate <= 192000)) return NO;
     _ring.micChannels = micChannels;
-    _ring.channels = _source.app ? 2 : 1;
+    _ring.inputChannels = micChannels + _source.hasTap;
+    _ring.channels = (micChannels > 0) + _source.hasTap;
     _ring.capacity = (size_t)ceil(rate * 3);
     _ring.samples = calloc(_ring.capacity * _ring.channels, sizeof(float));
     if (!_ring.samples) return NO;
@@ -162,14 +177,22 @@ static NSString *const formatChanged = @"The audio input changed or missed sampl
 - (NSString *)start {
     NSString *error = [_source prepare];
     if (error) return error;
-    _device = _source.mic;
-    if (_source.app && (error = [self createCallDevice])) return error;
     double rate = 0;
-    UInt32 mics = inputChannels(_source.mic, &rate);
-    if (!mics || inputChannels(_device, &rate) != mics + (_source.app ? 1 : 0) ||
-        ![self configure:mics rate:rate]) return formatChanged;
+    UInt32 mics = 0;
+    if (!_source.microphoneOff) {
+        _device = _source.mic;
+        mics = inputChannels(_device, &rate);
+        if (!mics) return formatChanged;
+    }
+    if (_source.hasTap) {
+        if ((error = [self createCallDevice])) return error;
+        // The aggregate's virtual input format defines the callback clock,
+        // even when there is no hardware subdevice.
+        if (inputChannels(_device, &rate) != mics + 1) return formatChanged;
+    }
+    if (![self configure:mics rate:rate]) return formatChanged;
     if (AudioDeviceCreateIOProcID(_device, receiveAudio, &_ring, &_proc) || !_proc ||
-        AudioDeviceStart(_device, _proc)) return _source.app ? audioAccess : micAccess;
+        AudioDeviceStart(_device, _proc)) return _source.hasTap ? self.tapError : micAccess;
     return nil;
 }
 
@@ -191,7 +214,7 @@ static NSString *const formatChanged = @"The audio input changed or missed sampl
 - (void)emit:(NSMutableArray *)events frames:(NSUInteger)frames {
     for (UInt32 i = 0; i < _ring.channels; i++) {
         NSData *data = [_pending[i] subdataWithRange:NSMakeRange(0, frames * 2)];
-        [events addObject:@{@"type":@"audio", @"track":i ? @"app" : @"mic",
+        [events addObject:@{@"type":@"audio", @"track":!i && _ring.micChannels ? @"mic" : @"app",
                             @"startMs":@(_sampleCount / 16), @"pcm":[data base64EncodedStringWithOptions:0]}];
         [_pending[i] replaceBytesInRange:NSMakeRange(0, data.length) withBytes:NULL length:0];
     }
@@ -226,12 +249,12 @@ static NSString *const formatChanged = @"The audio input changed or missed sampl
     if (!finish && now - _lastCheck >= 0.5) {
         _lastCheck = now;
         double rate = 0;
-        if (inputChannels(_device, &rate) != ring->micChannels + ring->channels - 1 ||
+        if (inputChannels(_device, &rate) != ring->inputChannels ||
             rate != _converter.inputFormat.sampleRate) *error = formatChanged;
         else *error = [_source check];
     }
     if (atomic_load(&ring->gap)) *error = formatChanged;
-    if (!finish && now - _lastInput > 3) *error = _source.app ? audioAccess : micAccess;
+    if (!finish && now - _lastInput > 3) *error = _source.hasTap ? self.tapError : micAccess;
     if (!finish && limit == atomic_load(&ring->consumed)) return events;
     AVAudioFormat *from = _converter.inputFormat;
     AVAudioPCMBuffer *output = [[AVAudioPCMBuffer alloc] initWithPCMFormat:_converter.outputFormat frameCapacity:8000];
@@ -264,7 +287,7 @@ static NSString *const formatChanged = @"The audio input changed or missed sampl
     for (UInt32 i = 0; i < ring->channels; i++) {
         if (!*error && (_silent[i] >= 16000 * (_heard[i] ? 60 : 10) ||
                         (finish && !_heard[i] && _silent[i] >= 16000)))
-            *error = i ? audioAccess : micAccess;
+            *error = !i && ring->micChannels ? micAccess : self.tapError;
     }
     return events;
 }

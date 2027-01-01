@@ -12,12 +12,23 @@ import {
   DropdownMenuSeparator,
 } from "@work-system/ui/components/ui/dropdown-menu";
 import {
+  ComposerContext,
+  type ComposerWritingModeValue,
+} from "@work-system/ui/patterns/composer/composer-context";
+import {
   CapturePill,
   LiveCapture,
   LiveTimer,
 } from "@work-system/ui/patterns/transcription/live";
-import { AudioLines, Mic, Square, Trash2 } from "lucide-react";
-import { type MouseEvent, useEffect, useRef, useState } from "react";
+import { Mic, Square, Trash2 } from "lucide-react";
+import {
+  type MouseEvent,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { ScreenProps } from "../../../feature";
 import { usePeople } from "../data";
 import {
@@ -83,6 +94,11 @@ export function useCaptureComposer(
   p: Props,
   options: {
     enabled: boolean;
+    modes?: {
+      issueDisabled: boolean | string;
+      onEnter: () => void;
+      onReturn: (mode: ComposerWritingModeValue | "issue") => void;
+    };
     draft: boolean;
     isPrivate: boolean;
     attach: (file: File) => void;
@@ -96,6 +112,7 @@ export function useCaptureComposer(
   const ended = !!state.rootId && decisions.has(state.rootId);
   const people = usePeople(p);
   const [setup, setSetup] = useState(false);
+  const restoreFocus = useRef(false);
   const [consentFor, askConsent] = useState<string>();
   const [write, setWrite] = useState(false);
   const [expanded, setExpanded] = useState(false);
@@ -129,6 +146,7 @@ export function useCaptureComposer(
         ? "floating"
         : "standard";
   const tablet = capturePlatform() === "ipad";
+  const canConfigure = channelComposer && !!options.modes && !clip;
   useEffect(() => {
     if (!active || state.isPrivate) askConsent(undefined);
     if (!active) {
@@ -136,13 +154,14 @@ export function useCaptureComposer(
       setWrite(false);
     }
     if (
+      !canConfigure ||
       active ||
       state.phase === "stopping" ||
       state.phase === "pending" ||
       (!here && !available)
     )
       setSetup(false);
-  }, [active, here, available, state.phase, state.isPrivate]);
+  }, [active, here, available, state.phase, state.isPrivate, canConfigure]);
   useEffect(
     () => () => {
       generation.current++;
@@ -220,8 +239,32 @@ export function useCaptureComposer(
     channelComposer &&
     !ended &&
     (waiting ||
-      (setup && (available || (here && state.phase === "starting"))) ||
+      (setup && canConfigure && available) ||
       (here && state.phase === "starting"));
+  const enter =
+    canConfigure && available && !working && !ended
+      ? () => {
+          options.modes?.onEnter();
+          setError("");
+          setSetup(true);
+        }
+      : undefined;
+  function dismiss(mode?: ComposerWritingModeValue | "issue") {
+    if (busy) return;
+    if (waiting) void run(() => client.discard());
+    else if (failed) client.resetError();
+    if (mode) options.modes?.onReturn(mode);
+    restoreFocus.current = true;
+    setSetup(false);
+    setError("");
+  }
+  const dismissOnEscape = useEffectEvent(() => dismiss());
+  useLayoutEffect(() => {
+    if (!showSetup && restoreFocus.current) {
+      restoreFocus.current = false;
+      options.focus();
+    }
+  }, [showSetup, options.focus]);
   useEffect(() => {
     if (!p.focused || busy || (!showSetup && (!active || !expanded || write)))
       return;
@@ -237,29 +280,12 @@ export function useCaptureComposer(
         return;
       if (event.target instanceof HTMLSelectElement) return;
       event.preventDefault();
-      if (showSetup) {
-        setSetup(false);
-        setError("");
-        if (waiting)
-          void client
-            .discard()
-            .catch((error: unknown) => setError(captureError(error)));
-        else if (failed) client.resetError();
-      } else setExpanded(false);
+      if (showSetup) dismissOnEscape();
+      else setExpanded(false);
     };
     window.addEventListener("keydown", handleCaptureEscape);
     return () => window.removeEventListener("keydown", handleCaptureEscape);
-  }, [
-    p.focused,
-    busy,
-    active,
-    showSetup,
-    expanded,
-    write,
-    waiting,
-    failed,
-    client,
-  ]);
+  }, [p.focused, busy, active, showSetup, expanded, write]);
   const entries = options.enabled && !clip && available && !working;
   const panel = showSetup ? (
     <Setup
@@ -270,14 +296,42 @@ export function useCaptureComposer(
       busy={busy}
       waiting={waiting}
       size={size}
+      renderModes={
+        waiting
+          ? undefined
+          : (help) => (
+              <ComposerContext
+                context="channel"
+                tablet={tablet}
+                size={size === "standard" ? "default" : "small"}
+                onClickCapture={(event) => {
+                  // Holding Enter to return must not send the newly focused draft.
+                  if (
+                    event.detail === 0 &&
+                    event.target instanceof Element &&
+                    event.target.closest('[role="tab"]')
+                  )
+                    protectStopGesture(event);
+                }}
+                issueDisabled={options.modes?.issueDisabled ?? true}
+                onComposeChange={(value) => {
+                  if (value === "issue") dismiss(value);
+                }}
+                writingMode={{
+                  transcription: {
+                    active: true,
+                    draft: options.draft,
+                    busy,
+                    help,
+                  },
+                  onValueChange: dismiss,
+                }}
+              />
+            )
+      }
       onStart={start}
       error={error || (here ? state.error : undefined)}
-      onDismiss={() => {
-        if (waiting) void run(() => client.discard());
-        else if (failed) client.resetError();
-        setSetup(false);
-        setError("");
-      }}
+      onDismiss={() => dismiss()}
     />
   ) : active && !write ? (
     <>
@@ -291,15 +345,18 @@ export function useCaptureComposer(
         busy={busy}
         error={error || state.error}
         source={
-          state.source === "call"
-            ? `Microphone and ${capturePlatform() === "web" ? "meeting tab" : app || "meeting app"}`
-            : state.source === "mac"
-              ? (state.macName ?? "Meeting on my Mac")
-              : tablet
-                ? "iPad microphone"
-                : "Microphone"
+          state.systemAudio
+            ? state.microphoneOff
+              ? "All system audio · Mic off"
+              : "All system audio + mic"
+            : state.source === "call"
+              ? `Microphone and ${capturePlatform() === "web" ? "meeting tab" : app || "meeting app"}`
+              : state.source === "mac"
+                ? (state.macName ?? "Meeting on my Mac")
+                : tablet
+                  ? "iPad microphone"
+                  : "Microphone"
         }
-        destination={`${channel.project ? `${channel.project} > ` : ""}# ${channel.name}`}
         scope={
           state.isPrivate
             ? `Private thread in # ${channel.name}. Only you can read it.`
@@ -367,6 +424,7 @@ export function useCaptureComposer(
   ) : null;
   return {
     panel,
+    transcription: enter && !panel ? { onSelect: enter } : undefined,
     voiceActive: !!clip,
     status:
       active && write && (error || state.error) ? (
@@ -389,9 +447,11 @@ export function useCaptureComposer(
           className="flex flex-wrap items-center gap-2 px-4 py-2 text-sm text-destructive"
         >
           {state.error || error || "Couldn't start transcription."}
-          <Button size="sm" variant="outline" onClick={() => setSetup(true)}>
-            Try again
-          </Button>
+          {enter && (
+            <Button size="sm" variant="outline" onClick={enter}>
+              Try again
+            </Button>
+          )}
           <Button size="sm" variant="ghost" onClick={() => client.resetError()}>
             Dismiss
           </Button>
@@ -423,23 +483,6 @@ export function useCaptureComposer(
             </span>
           </span>
         </DropdownMenuItem>
-        {channelComposer && (
-          <DropdownMenuItem
-            className="items-start"
-            onClick={() => {
-              setSetup(true);
-              setError("");
-            }}
-          >
-            <AudioLines className="mt-0.5" />
-            <span>
-              <span>Transcribe conversation</span>
-              <span className="block text-xs text-muted-foreground">
-                Live transcript that posts as a thread
-              </span>
-            </span>
-          </DropdownMenuItem>
-        )}
       </>
     ) : null,
   };

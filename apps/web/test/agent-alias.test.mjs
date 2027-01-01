@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { modelSteps } from "../src/features/conversations/agent-options.ts";
+import { agentLookupFailure } from "../src/features/conversations/composer-agent.ts";
+import { LocalCommandError } from "../src/features/local/client.ts";
 import {
   changeRegistration,
   getAgentComposerOptions,
@@ -216,6 +218,68 @@ function runtime(t, boundModels, options = {}) {
   });
 }
 const session = { workspace: { id: "ws-1" }, member: { id: "mem-1" } };
+
+test("an empty registry, a missing harness and a failed read need different remedies", async (t) => {
+  const prefs = { agents: [], selected: null };
+  let failure;
+  runtime(t, [], {
+    prefs,
+    inspect() {
+      if (failure) throw failure;
+      return { ...inspection, state: "missing", models: [] };
+    },
+  });
+  const empty = await getAgentComposerOptions(session);
+  assert.equal(empty.registrationCount, 0);
+  assert.equal(empty.unavailableHarness, undefined);
+  prefs.agents.push(fast);
+  prefs.selected = choiceOf(fast);
+  const missing = await getAgentComposerOptions(session);
+  assert.equal(missing.registrationCount, 1);
+  assert.equal(missing.unavailableHarness, "Codex");
+  assert.equal(missing.selected, null);
+  failure = new LocalCommandError("timeout", "The device did not answer.");
+  await assert.rejects(getAgentComposerOptions(session), failure);
+  const retry = t.mock.fn();
+  const timeout = agentLookupFailure(failure, retry);
+  assert.equal(timeout.reason, failure.message);
+  timeout.onRetry();
+  assert.equal(retry.mock.callCount(), 1);
+  const refused = agentLookupFailure(
+    new LocalCommandError("not_available", "Access denied."),
+    retry,
+  );
+  assert.equal(refused.reason, "Access denied.");
+  assert.equal(refused.onRetry, undefined);
+});
+
+test("a second harness stays selectable when the saved harness cannot be read", async (t) => {
+  const other = {
+    ...mini,
+    connectionId: "other",
+    harness: "claude",
+    prefix: "Claude",
+  };
+  runtime(t, [], {
+    prefs: { agents: [fast, other], selected: choiceOf(fast) },
+    inspect({ harness }) {
+      if (harness === "codex")
+        throw new LocalCommandError("timeout", "Offline");
+      return { ...inspection, connectionId: other.connectionId };
+    },
+  });
+  const result = await getAgentComposerOptions(session);
+  assert.equal(result.unavailableHarness, "Codex");
+  assert.equal(result.selected, null);
+  assert.deepEqual(
+    result.agents.map((a) => a.harness),
+    ["claude"],
+  );
+  const choose = t.mock.fn();
+  const picker = modelSteps(result.agents, result.selected, choose);
+  picker.model.onValueChange(picker.model.options[0].value);
+  assert.equal(choose.mock.calls[0].arguments[0].model, other.model);
+});
 
 test("an Agent stays in the composer turned off after its model leaves the binding", async (t) => {
   runtime(t, [{ aiModelId, modelIds: ["gpt-5-mini"] }]);

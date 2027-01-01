@@ -1,0 +1,276 @@
+.record-info,
+.record-name {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  line-height: 1.25rem;
+}
+.record-stamp {
+  white-space: nowrap;
+}
+.record-switch {
+  display: flex;
+  flex-direction: column;
+  /* Preserve the clearance below the first-line switch. */
+  gap: calc(0.125rem + (16px - 14px) / 2);
+  min-width: 0;
+  flex: 1;
+}
+.record-item + .record-item {
+  border-top: 1px solid var(--border);
+}
+.record-dialog {
+  display: grid;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+}
+.record-dialog .record-name {
+  font-weight: 500;
+  color: var(--foreground);
+}
+.record-dialog .record-info {
+  display: block;
+  color: var(--muted-foreground);
+}
+.record-dialog [role="alert"] {
+  color: var(--destructive);
+}
+.record-focus:focus {
+  outline: none;
+}
+.record-empty {
+  color: var(--muted-foreground);
+}
+.record-save-alert {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  margin-top: 0.5rem;
+}
+.record-save-alert [role="alert"] {
+  color: var(--destructive);
+}
+.record-row-action {
+  position: relative;
+}
+:root[data-platform="ipad"] .record-row-action::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 2.75rem;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.record-phone button:disabled {
+  cursor: default;
+}
+.record-phone .dlg-actions button {
+  overflow-wrap: anywhere;
+}
+:root[data-platform="ipad"]
+  .record-confirm
+  [data-slot="alert-dialog-footer"]
+  > button {
+  min-height: 2.75rem;
+}
+:root[data-platform="ipad"] .record-confirm {
+  max-height: 100dvh;
+  overflow-y: auto;
+}
+.record-phone .record-empty {
+  padding: 0.5rem var(--m-gutter);
+  margin: 0;
+  font: var(--t-secondary);
+  color: var(--m-ink-2);
+}
+.record-phone .record-info,
+.record-phone .record-name {
+  line-height: inherit;
+}
+.record-phone .f-row2 {
+  --line-start: var(--m-key-text);
+}
+.record-phone .f-row2:active {
+  background: transparent;
+}
+.record-phone .f-row2 .l1,
+.record-phone .f-row2 .l2 {
+  display: block;
+  white-space: normal;
+}
+/* Keep the approved row actions in their existing positions. */
+.record-phone .record-rows .f-row2 > .trail {
+  margin-right: calc((1.875rem - var(--m-hit)) / 2);
+}
+.record-actions {
+  width: 3rem;
+  justify-content: center;
+}
+/* The phone shell loads its neutral icon button styles after this sheet. */
+.record-rows .record-remove {
+  position: relative;
+  color: var(--destructive);
+}
+.record-rows .record-remove > svg {
+  color: var(--destructive);
+  stroke: currentColor;
+}
+.record-remove:focus-visible {
+  outline: 2px solid var(--destructive);
+  outline-offset: -2px;
+}
+.record-phone .record-remove:focus-visible {
+  outline-offset: -4px;
+}
+.record-actions .record-remove::after {
+  content: "";
+  position: absolute;
+  width: 2.75rem;
+  height: 2.75rem;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+}
+.record-preference {
+  align-items: flex-start;
+}
+.record-preference label {
+  line-height: 1.25rem;
+  cursor: pointer;
+}
+.record-preference [data-slot="switch"] {
+  width: 28px;
+  height: 16px;
+  margin-block-start: calc((1.25rem - 16px) / 2);
+}
+.record-preference [data-slot="switch-thumb"] {
+  width: 14px;
+  height: 14px;
+}
+.record-preference [data-slot="switch"]::after {
+  inset-inline: -14px;
+  inset-block: auto;
+  top: 50%;
+  height: 2.75rem;
+  transform: translateY(-50%);
+}
+.record-phone .f-problem {
+  flex-wrap: wrap;
+}
+.record-phone .f-problem .record-problem {
+  min-width: min(100%, 8rem);
+  overflow-wrap: anywhere;
+}
+/* Center the track on the first line and keep the same clearance above the hint. */
+.record-page .push-privacy {
+  --track-width: 40px;
+  --track-height: 24px;
+  --track-inset: 2px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: calc(0.25rem + (var(--track-height) - 1rem) / 2);
+}
+:root[data-platform="android"] .record-page .push-privacy {
+  --track-inset: 3px;
+}
+.record-page .push-privacy .push-detail {
+  grid-column: 1 / -1;
+}
+.record-page .record-track {
+  width: var(--track-width);
+  height: var(--track-height);
+  border-radius: 16px;
+  margin-block: calc((1lh - var(--track-height)) / 2);
+  background: var(--m-ink-2);
+  padding: var(--track-inset);
+  align-self: start;
+  pointer-events: none;
+}
+.record-page .record-track::before {
+  content: "";
+  display: block;
+  width: calc(var(--track-height) - 2 * var(--track-inset));
+  height: 100%;
+  border-radius: 50%;
+  background: var(--m-canvas);
+  box-shadow: var(--m-shadow);
+}
+.record-page [aria-checked="true"] .record-track {
+  background: var(--primary);
+}
+.record-page [aria-checked="true"] .record-track::before {
+  background: var(--primary-foreground);
+  transform: translateX(calc(var(--track-width) - var(--track-height)));
+}
+@media (prefers-reduced-motion: no-preference) {
+  .record-track {
+    transition: background var(--m-fast);
+  }
+  .record-track::before {
+    transition: transform var(--m-fast) var(--m-ease);
+  }
+}
+@media (forced-colors: active) {
+  .record-track {
+    outline: 1px solid ButtonText;
+  }
+  .record-page .push-privacy .record-track::before {
+    background: ButtonText;
+  }
+}
+.record-phone .record-info {
+  display: block;
+  container-type: inline-size;
+}
+.record-phone .record-dialog {
+  font: var(--t-secondary);
+}
+.record-phone .record-dialog .record-name {
+  color: var(--m-ink);
+}
+.record-phone .record-dialog .record-info {
+  color: var(--m-ink-2);
+}
+.record-phone .record-dialog-note {
+  margin: 0;
+}
+.record-phone .record-focus {
+  white-space: normal;
+}
+.record-phone .record-rows {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.record-saved {
+  min-width: 0;
+  margin-top: 1.25rem;
+}
+.record-phone .record-saved {
+  margin-top: 0;
+}
+.record-phone .record-info .record-flags {
+  display: inline;
+  vertical-align: baseline;
+  overflow: visible;
+  white-space: normal;
+}
+.record-flags::before {
+  content: " · ";
+  white-space: pre;
+}
+@container (max-width: 16.5em) {
+  .record-phone .record-info .record-flags {
+    display: block;
+  }
+  .record-flags::before {
+    content: none;
+  }
+}
+@media (max-width: 345px) {
+  .record-phone .record-rows .slot {
+    display: none;
+  }
+  .record-phone .record-rows .f-row2 {
+    --line-start: var(--m-gutter);
+  }
+}

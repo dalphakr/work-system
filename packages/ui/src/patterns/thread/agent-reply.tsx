@@ -230,7 +230,7 @@ function AgentReplyContent({
   const expanded = open ?? userOpen ?? (status === "running" || waiting);
   const liveLabel =
     status === "running"
-      ? (activity ?? (items && currentWorkLabel(items)))
+      ? (activity ?? (items && currentWorkLabel(items, expanded)))
       : undefined;
   const label =
     status === "interrupted" && canceledBeforeStart
@@ -249,22 +249,25 @@ function AgentReplyContent({
   const taskList = tasks?.length ? <AgentTodoList steps={tasks} /> : null;
   const canRetry = status === "interrupted" || status === "failed";
   const title = (
-    <TraceLine>
+    <TraceLine className={cn((waiting || canRetry) && "text-foreground")}>
       {status === "running" ? (
         <TraceIcon>
           <Spinner />
         </TraceIcon>
       ) : null}
-      <TraceTitle>{label}</TraceTitle>
+      <TraceTitle className="max-w-full shrink-0">{label}</TraceTitle>
       {showPrivateBadge && <ThreadStatusBadge status="private" />}
       {notSynced && <NotSyncedMark />}
       {liveLabel && (
-        <TraceDescription title={liveLabel} className="min-w-0 shrink truncate">
+        <TraceDescription
+          title={liveLabel}
+          className="min-w-0 shrink truncate text-muted-foreground"
+        >
           {liveLabel}
         </TraceDescription>
       )}
       {deviceName && isUnfinished && (
-        <TraceDescription className="min-w-0 shrink truncate">
+        <TraceDescription className="min-w-0 shrink truncate text-muted-foreground">
           on {deviceName}
         </TraceDescription>
       )}
@@ -449,7 +452,7 @@ function AgentStepLine({ step }: { step: AgentStep }) {
     <TraceCollapsible defaultOpen={step.defaultOpen}>
       <TraceCollapsibleTrigger>{line}</TraceCollapsibleTrigger>
       <TraceCollapsibleContent>
-        <CodeBlock size="sm">
+        <CodeBlock size="sm" className="text-muted-foreground">
           <CodeBlockContent>{step.output}</CodeBlockContent>
         </CodeBlock>
       </TraceCollapsibleContent>

@@ -26,12 +26,18 @@ import {
   CommandError,
   type Registry,
 } from "../../registry.ts";
+import { lockPromotion } from "../account/ownership.ts";
 import { ensureDefaultChannel } from "../conversations/channels.ts";
 import { deleteRevokedProjectNotifications } from "../conversations/revoked-notifications.ts";
-import { requireProject } from "./access.ts";
+import {
+  projectForJoin,
+  requireGithubRepository,
+  requireProject,
+} from "./access.ts";
 import { readDefaultHead } from "./default-files.ts";
 import {
   acceptRepositoryInvitation,
+  accountWhere,
   appJwt,
   GithubError,
   githubApp,
@@ -51,10 +57,11 @@ import {
   pendingInvitation,
   repositoryInvitationUrl,
   unverifiedGithubAccount,
+  verifyRepositoryWrite,
 } from "./repository-access.ts";
 
 type Project = typeof projects.$inferSelect;
-async function locked(ctx: CommandContext, id: string) {
+async function lockProjectRow(ctx: CommandContext, id: string) {
   await ctx.db
     .select({ id: projects.id })
     .from(projects)
@@ -62,7 +69,111 @@ async function locked(ctx: CommandContext, id: string) {
       and(eq(projects.workspaceId, ctx.actor.workspaceId), eq(projects.id, id)),
     )
     .for("no key update");
+}
+async function locked(ctx: CommandContext, id: string) {
+  await lockProjectRow(ctx, id);
   return requireProject(ctx, id);
+}
+
+// Check GitHub without holding locks across a network request. Disconnect
+// locks the account before projects, so pin that identity in the same order.
+async function verifyOwnerJoin(
+  ctx: CommandContext,
+  project: Awaited<ReturnType<typeof projectForJoin>>,
+) {
+  requireGithubRepository(project);
+  const user = await verifyRepositoryWrite(project, await memberToken(ctx));
+  const [account] = await ctx.db
+    .select({ id: githubAccounts.githubId, login: githubAccounts.login })
+    .from(githubAccounts)
+    .where(accountWhere(ctx))
+    .for("share");
+  if (account?.id !== String(user.id)) throw unverifiedGithubAccount();
+  return {
+    login: user.login,
+    linkedLogin: account.login,
+    project,
+  };
+}
+
+async function requireCurrentJoinRole(ctx: CommandContext) {
+  const [member] = await ctx.db
+    .select({ role: workspaceMembers.role })
+    .from(workspaceMembers)
+    .where(
+      and(
+        eq(workspaceMembers.workspaceId, ctx.actor.workspaceId),
+        eq(workspaceMembers.id, ctx.actor.memberId),
+        eq(workspaceMembers.active, true),
+      ),
+    );
+  if (!member || (member.role === "owner") !== (ctx.actor.role === "owner"))
+    throw forbidden();
+}
+
+// Record an observed permission without taking ownership of it. Preserve the
+// provenance of any existing Work System grant for later leave/revoke.
+async function recordOwnerAccess(
+  ctx: CommandContext,
+  project: Awaited<ReturnType<typeof projectForJoin>>,
+  verified: Awaited<ReturnType<typeof verifyOwnerJoin>>,
+) {
+  const { login, linkedLogin, project: prior } = verified;
+  requireGithubRepository(project);
+  if (
+    project.repositoryId !== prior.repositoryId ||
+    project.repository !== prior.repository
+  )
+    throw new CommandError(
+      "invalid_repository",
+      "Repository identity changed.",
+      409,
+    );
+  const [record] = await ctx.db
+    .select()
+    .from(repositoryGrants)
+    .where(
+      and(
+        eq(repositoryGrants.projectId, project.id),
+        eq(repositoryGrants.memberId, ctx.actor.memberId),
+      ),
+    )
+    .for("update");
+  if (
+    prior.visibility !== project.visibility ||
+    prior.access !== (record?.state ?? null) ||
+    record?.state === "revoke"
+  )
+    throw new CommandError(
+      "conflict",
+      "Repository access changed. Try joining again.",
+      409,
+    );
+  if (
+    record?.managed &&
+    ![login, linkedLogin].some(
+      (name) => name.toLowerCase() === record.login.toLowerCase(),
+    )
+  )
+    throw unverifiedGithubAccount();
+  const observed = {
+    login,
+    state: "granted" as const,
+    invitation: null,
+    invitationUrl: null,
+    remainingAccess: null,
+  };
+  await ctx.db
+    .insert(repositoryGrants)
+    .values({
+      projectId: project.id,
+      memberId: ctx.actor.memberId,
+      ...observed,
+    })
+    .onConflictDoUpdate({
+      target: [repositoryGrants.projectId, repositoryGrants.memberId],
+      set: observed,
+    });
 }
 function requirePublicForCloudAgent(ctx: CommandContext, project: Project) {
   if (ctx.onBehalfOfCloudAgent && project.visibility !== "public")
@@ -78,13 +189,19 @@ async function accounts(ctx: CommandContext, match?: SQL) {
       memberId: githubAccounts.memberId,
       login: githubAccounts.login,
       githubId: githubAccounts.githubId,
+      workspaceRole: workspaceMembers.role,
     })
     .from(githubAccounts)
+    .innerJoin(
+      workspaceMembers,
+      eq(workspaceMembers.id, githubAccounts.memberId),
+    )
     .where(
       and(
         eq(githubAccounts.workspaceId, ctx.actor.workspaceId),
+        eq(workspaceMembers.workspaceId, ctx.actor.workspaceId),
+        eq(workspaceMembers.active, true),
         match,
-        sql`exists(select 1 from ${workspaceMembers} m where m.id=${githubAccounts.memberId} and m.workspace_id::text=${githubAccounts.workspaceId} and m.active)`,
       ),
     );
 }
@@ -143,11 +260,21 @@ export async function syncAccess(
         onlyMember ? eq(projectMembers.userId, onlyMember) : undefined,
       ),
     );
+  // A connect, webhook or retry must not manufacture the permission that
+  // the owner will need at Join. Leave existing public grants alone as well.
+  const owner = linked.find((a) => a.workspaceRole === "owner");
+  const skipOwner =
+    !clear &&
+    project.visibility === "public" &&
+    owner &&
+    !participants.some((m) => m.id === owner.memberId)
+      ? owner.memberId
+      : undefined;
   const wanted = clear
     ? []
     : linked.filter(
         (a) =>
-          project.visibility === "public" ||
+          (project.visibility === "public" && a.memberId !== skipOwner) ||
           participants.some((m) => m.id === a.memberId),
       );
   // Deliveries do not confer project membership or create a grant for an ineligible account.
@@ -155,6 +282,9 @@ export async function syncAccess(
   const scope = and(
     eq(repositoryGrants.projectId, project.id),
     onlyMember ? eq(repositoryGrants.memberId, onlyMember) : undefined,
+    skipOwner
+      ? sql`(${repositoryGrants.memberId} <> ${skipOwner} or ${repositoryGrants.state} = 'revoke')`
+      : undefined,
   );
   const existing = await ctx.db
     .select()
@@ -166,6 +296,7 @@ export async function syncAccess(
       eq(repositoryGrants.projectId, project.id),
       eq(repositoryGrants.memberId, memberId),
     );
+  if (!wanted.length && !existing.length) return;
   const base = `/repos/${project.repository}`;
   token ??= await installationToken(await githubApp(ctx, project.repository));
   const included =
@@ -941,10 +1072,25 @@ export function registerMembership(registry: Registry) {
     return { ...project, role: "owner" as const, channelId: channel.id };
   });
   registry.register(c.join, async ({ projectId }, ctx) => {
-    const p = await locked(ctx, projectId);
+    let verified: Awaited<ReturnType<typeof verifyOwnerJoin>> | undefined;
+    if (ctx.actor.role === "owner") {
+      const candidate = await projectForJoin(ctx, projectId);
+      if (candidate.archived) throw forbidden();
+      if (candidate.role) return requireProject(ctx, projectId);
+      verified = await verifyOwnerJoin(ctx, candidate);
+    } else {
+      await lockPromotion(ctx.db, ctx.actor.memberId);
+    }
+    await requireCurrentJoinRole(ctx);
+    await lockProjectRow(ctx, projectId);
+    const p = await projectForJoin(ctx, projectId);
     if (p.archived) throw forbidden();
     if (!p.role) {
-      await memberToken(ctx);
+      if (verified) {
+        await recordOwnerAccess(ctx, p, verified);
+      } else {
+        await memberToken(ctx);
+      }
       await ctx.db
         .insert(projectMembers)
         .values({ projectId, userId: ctx.actor.memberId, role: "member" })
@@ -964,16 +1110,26 @@ export function registerMembership(registry: Registry) {
         );
       if (oldOwner && !oldOwner.active && p.visibility === "public")
         await transfer(ctx, projectId, oldOwner.id, ctx.actor.memberId);
-      await syncAccess(
-        ctx,
-        p,
-        await installationToken(await githubApp(ctx, p.repository)),
-      );
+      if (verified) {
+        if (p.access !== "granted")
+          await repositoryAccessChanged(ctx, projectId);
+      } else {
+        await syncAccess(
+          ctx,
+          p,
+          await installationToken(await githubApp(ctx, p.repository)),
+        );
+      }
       await ctx.emit(
         "projects.memberAdded",
         { projectId },
         { type: "project", id: projectId },
       );
+      if (verified) {
+        // The event now holds the workspace row also used for ownership
+        // transfers. Roll back the grant, membership and events if one won.
+        await requireCurrentJoinRole(ctx);
+      }
     }
     return requireProject(ctx, projectId);
   });

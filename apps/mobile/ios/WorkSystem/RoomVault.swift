@@ -39,34 +39,33 @@ actor RoomVault {
         let pcm: String?
         let from: Int64?
         let to: Int64?
+        let deleteAfterOrganizing: Bool?
     }
 
     enum Reply: Sendable {
         case saved
-        case rows([String])
+        case rows([String], deleteAfterOrganizing: Bool)
+        case retention(Bool)
         case chunks([(Int64, String)])
 
         var value: [String: Any] {
             switch self {
             case .saved: return [:]
-            case .rows(let rows): return ["rows": rows]
+            case .rows(let rows, let enabled): return ["rows": rows, "deleteAfterOrganizing": enabled]
+            case .retention(let enabled): return ["deleteAfterOrganizing": enabled]
             case .chunks(let chunks):
                 return ["chunks": chunks.map { ["startMs": $0.0, "pcm": $0.1] as [String: Any] }]
             }
         }
     }
 
-    private static let day: Int64 = 86_400_000
+    private static let maxDurationMs: Int64 = 86_400_000
     private let root: URL?
     private var database: Database?
     private var localKey: SymmetricKey?
-    private var cleanup: Task<Void, Never>?
-    private var nextCleanup: Int64?
-    private let clock: @Sendable () -> Int64
 
-    init(root: URL?, clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) }) {
+    init(root: URL?) {
         self.root = root
-        self.clock = clock
     }
 
     private func open() throws -> Database {
@@ -111,37 +110,6 @@ actor RoomVault {
         try AES.GCM.open(AES.GCM.SealedBox(combined: bytes), using: key(), authenticating: Data(label.utf8))
     }
 
-    /// Called on launch and foreground entry, even when no workspace is open.
-    /// Expiry is indexed independently of the key and the current registration.
-    func sweep() throws {
-        guard let root, FileManager.default.fileExists(atPath: root.appendingPathComponent("meetings.sqlite").path)
-        else { return }
-        let db = try open()
-        try db.query("DELETE FROM meetings WHERE expiry<=?", [.number(clock())])
-        try schedule(db)
-    }
-
-    private func schedule(_ db: Database) throws {
-        var earliest: Int64?
-        try db.query("SELECT expiry FROM meetings ORDER BY expiry LIMIT 1") { statement in
-            earliest = sqlite3_column_int64(statement, 0)
-        }
-        if earliest == nextCleanup { return }
-        cleanup?.cancel()
-        nextCleanup = earliest
-        guard let earliest else { return }
-        let delay = min(Self.day, max(1, earliest - clock()))
-        cleanup = Task { [weak self] in
-            do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
-            await self?.expire()
-        }
-    }
-
-    private func expire() {
-        nextCleanup = nil
-        try? sweep()
-    }
-
     // iPhone and iPad record locally with workspace models only. A paired
     // meeting, including its personal route or stop permit, lives on the Mac.
     private struct Metadata {
@@ -155,6 +123,8 @@ actor RoomVault {
         let language: String
         let source: String
         let state: String
+        // The legacy expiry column is part of the authenticated metadata label.
+        let stamp: Int64
         let isPrivate: Bool
         let choice: Choice
 
@@ -179,9 +149,11 @@ actor RoomVault {
                   let language = fields["language"] as? String, !language.isEmpty,
                   let source = fields["source"] as? String, ["room", "file"].contains(source),
                   let state = fields["state"] as? String,
-                  ["recording", "discarding", "pending", "processing", "failed"].contains(state),
+                  ["recording", "discarding", "pending", "processing", "failed", "archived"].contains(state),
+                  let expires = fields["expires"] as? NSNumber, CFGetTypeID(expires) != CFBooleanGetTypeID(),
+                  let stamp = expires as? Int64, stamp > 0,
                   let duration = fields["durationMs"] as? NSNumber, CFGetTypeID(duration) != CFBooleanGetTypeID(),
-                  let ms = duration as? Int64, (0...RoomVault.day).contains(ms),
+                  let ms = duration as? Int64, (0...RoomVault.maxDurationMs).contains(ms),
                   fields["recordedAt"] == nil || fields["recordedAt"] is String
             else { throw Failure.invalid }
             _ = try Self.flag(fields["incomplete"])
@@ -191,6 +163,7 @@ actor RoomVault {
             self.language = language
             self.source = source
             self.state = state
+            self.stamp = stamp
             let queued = fields["queuedModel"] != nil
             if let marker = fields["modelSelectionVersion"] {
                 guard let version = marker as? NSNumber, CFGetTypeID(version) != CFBooleanGetTypeID(),
@@ -206,7 +179,8 @@ actor RoomVault {
                   Set(model.keys).isSubset(of: ["scope", "allowPrivate", "selectionKey", "confirmedCost"]),
                   try Self.consent(model["allowPrivate"]) == isPrivate else { throw Failure.invalid }
             if fields["modelSelectionVersion"] != nil {
-                guard ["pending", "processing", "failed"].contains(state), let key = model["selectionKey"] as? String,
+                guard ["pending", "processing", "failed", "archived"].contains(state),
+                      let key = model["selectionKey"] as? String,
                       key.wholeMatch(of: #/[A-Za-z0-9_-]{1,128}/#) != nil else { throw Failure.invalid }
                 let cost = try Self.consent(model["confirmedCost"])
                 choice = queued ? .queued(key: key, confirmedCost: cost) : .accepted(key: key, confirmedCost: cost)
@@ -218,13 +192,14 @@ actor RoomVault {
 
         func validateChange(from old: Metadata, save: Bool) throws {
             guard channel.utf8.elementsEqual(old.channel.utf8), language == old.language, source == old.source,
+                  old.state != "archived", stamp == old.stamp,
                   save || state == "recording",
                   state != "recording" || old.state == "recording",
                   old.state != "discarding" || state == "discarding" else { throw Failure.invalid }
             guard old.isPrivate == isPrivate || (save && state == "recording" && old.state == "recording")
             else { throw Failure.invalid }
             if old.choice == choice {
-                if old.state != "recording" {
+                if old.state != "recording" || state == "archived" {
                     guard try recordingFields(statusUpdate: true) == old.recordingFields(statusUpdate: true)
                     else { throw Failure.invalid }
                 }
@@ -242,7 +217,7 @@ actor RoomVault {
 
         private func recordingFields(statusUpdate: Bool = false) throws -> Data {
             var omitted: Set<String> = ["model", "queuedModel", "modelSelectionVersion"]
-            if statusUpdate { omitted.formUnion(["state", "expires"]) }
+            if statusUpdate { omitted.insert("state") }
             let rest = fields.filter { !omitted.contains($0.key) }
             return try JSONSerialization.data(withJSONObject: rest, options: .sortedKeys)
         }
@@ -250,18 +225,27 @@ actor RoomVault {
 
     func apply(_ request: Request, owner: RoomOwner) throws -> Reply {
         try Task.checkCancellation()
-        let db = try open()
-        let now = clock()
-        // Commit cleanup separately so malformed or unauthorized requests
-        // cannot roll it back, including when a key has become inaccessible.
-        try db.query("DELETE FROM meetings WHERE expiry<=?", [.number(now)])
-        defer { try? schedule(db) }
         guard !owner.registration.isEmpty, !owner.memberId.isEmpty, !owner.workspaceId.isEmpty,
               request.memberId == owner.memberId, request.workspaceId == owner.workspaceId else {
             throw Failure.invalid
         }
+        let db = try open()
         let scope = owner.partition
+        if request.op == "retention" {
+            guard let enabled = request.deleteAfterOrganizing else { throw Failure.invalid }
+            let body = try seal(Data([enabled ? 1 : 0]), "\(scope)/retention")
+            try db.transaction {
+                try db.query("INSERT OR REPLACE INTO retention(scope,body) VALUES (?,?)", [.text(scope), .blob(body)])
+            }
+            return .retention(enabled)
+        }
         if request.op == "list" {
+            var enabled = false
+            try db.query("SELECT body FROM retention WHERE scope=?", [.text(scope)]) { st in
+                let flag = try unseal(Database.blob(st, 0), "\(scope)/retention")
+                guard flag.count == 1, flag[0] <= 1 else { throw Failure.storage }
+                enabled = flag[0] == 1
+            }
             var rows = [String]()
             try db.query("SELECT id,expiry,body FROM meetings WHERE scope=? ORDER BY expiry,id", [.text(scope)]) { st in
                 let id = String(cString: sqlite3_column_text(st, 0))
@@ -270,14 +254,19 @@ actor RoomVault {
                 guard let meta = String(data: raw, encoding: .utf8) else { throw Failure.storage }
                 rows.append(meta)
             }
-            return .rows(rows)
+            return .rows(rows, deleteAfterOrganizing: enabled)
         }
         guard let input = request.id, input.utf8.count == 36, let uuid = UUID(uuidString: input) else { throw Failure.invalid }
         let id = uuid.uuidString
         let row: [Binding] = [.text(scope), .text(id)]
         let identity = "\(scope)/\(id)"
+        // Only a digest survives deletion, so a delayed save cannot recreate this ID.
+        func tombstone() -> Binding { .blob(Data(SHA256.hash(data: Data(identity.utf8)))) }
         if request.op == "forget" {
-            try db.query("DELETE FROM meetings WHERE scope=? AND id=?", row)
+            try db.transaction {
+                try db.query("INSERT OR IGNORE INTO forgotten(token) VALUES (?)", [tombstone()])
+                try db.query("DELETE FROM meetings WHERE scope=? AND id=?", row)
+            }
             return .saved
         }
         let track = request.track ?? ""
@@ -302,26 +291,26 @@ actor RoomVault {
         }
         guard request.op == "save" || request.op == "append", let meta = request.meta,
               meta.utf8.count <= 4096,
-              var fields = try JSONSerialization.jsonObject(with: Data(meta.utf8)) as? [String: Any],
-              let requested = fields["expires"] as? Int64,
-              requested > now else { throw Failure.invalid }
+              let fields = try JSONSerialization.jsonObject(with: Data(meta.utf8)) as? [String: Any]
+        else { throw Failure.invalid }
         let next = try Metadata(fields, id: input, owner: owner)
         try db.transaction {
-            var previous: Int64?
+            var exists = false
             try db.query("SELECT expiry,body FROM meetings WHERE scope=? AND id=?", row) { st in
                 let expiry = sqlite3_column_int64(st, 0)
+                guard next.stamp == expiry else { throw Failure.invalid }
                 let data = try unseal(Database.blob(st, 1), "\(identity)/meta/\(expiry)")
                 guard let old = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw Failure.invalid }
                 try next.validateChange(from: Metadata(old, id: input, owner: owner), save: request.op == "save")
-                previous = expiry
+                exists = true
             }
-            if previous == nil && next.choice != .unselected && next.choice != .legacy { throw Failure.invalid }
-            let expiry = min(requested, previous ?? (now + Self.day))
-            fields["expires"] = expiry
-            let raw = try JSONSerialization.data(withJSONObject: fields, options: .withoutEscapingSlashes)
-            let body = try seal(raw, "\(identity)/meta/\(expiry)")
+            if !exists {
+                guard request.op == "save", next.state != "archived",
+                      next.choice == .unselected || next.choice == .legacy else { throw Failure.invalid }
+                try db.query("SELECT 1 FROM forgotten WHERE token=?", [tombstone()]) { _ in throw Failure.invalid }
+            }
             if request.op == "append" {
-                guard previous != nil, validTrack, let start = request.startMs, start >= 0, start < Self.day,
+                guard validTrack, let start = request.startMs, start >= 0, start < Self.maxDurationMs,
                       let encoded = request.pcm, encoded.utf8.count <= 170_668,
                       let pcm = Data(base64Encoded: encoded), !pcm.isEmpty, pcm.count <= 128_000,
                       pcm.count.isMultiple(of: 2) else { throw Failure.invalid }
@@ -335,10 +324,12 @@ actor RoomVault {
                 if retry { return }
                 try db.query("INSERT INTO parts VALUES (?,?,?,?,?)", part + [.blob(try seal(pcm, label))])
             }
+            let raw = try JSONSerialization.data(withJSONObject: fields, options: .withoutEscapingSlashes)
+            let body = try seal(raw, "\(identity)/meta/\(next.stamp)")
             try db.query("""
                 INSERT INTO meetings VALUES (?,?,?,?) ON CONFLICT(scope,id)
-                DO UPDATE SET expiry=excluded.expiry, body=excluded.body
-                """, row + [.number(expiry), .blob(body)])
+                DO UPDATE SET body=excluded.body
+                """, row + [.number(next.stamp), .blob(body)])
         }
         return .saved
     }
@@ -363,7 +354,8 @@ actor RoomVault {
                 PRAGMA journal_mode=DELETE;
                 CREATE TABLE IF NOT EXISTS meetings(scope TEXT,id TEXT,expiry INTEGER NOT NULL,body BLOB NOT NULL,
                     PRIMARY KEY(scope,id)) WITHOUT ROWID;
-                CREATE INDEX IF NOT EXISTS deadlines ON meetings(expiry);
+                CREATE TABLE IF NOT EXISTS retention(scope TEXT PRIMARY KEY,body BLOB NOT NULL) WITHOUT ROWID;
+                CREATE TABLE IF NOT EXISTS forgotten(token BLOB PRIMARY KEY) WITHOUT ROWID;
                 CREATE TABLE IF NOT EXISTS parts(scope TEXT,id TEXT,track TEXT,start INTEGER,body BLOB NOT NULL,
                     PRIMARY KEY(scope,id,track,start),
                     FOREIGN KEY(scope,id) REFERENCES meetings(scope,id) ON DELETE CASCADE) WITHOUT ROWID;

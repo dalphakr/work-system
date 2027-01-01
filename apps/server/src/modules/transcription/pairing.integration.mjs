@@ -195,6 +195,79 @@ test("a recorder controls a single meeting across two signed-in devices", async 
     },
   );
   await t.test(
+    "an old signed Stop can reopen only the receipt accepted from the same Mac",
+    async (t) => {
+      const create = (input) => laptop.run("transcription.create", input);
+      const issue = async () => {
+        const id = randomUUID();
+        const scope = { ...who, rootId: id };
+        await laptop.run("transcription.host", host);
+        await phone.run("transcription.request", { ...start, rootId: id });
+        await laptop.run("transcription.sync", { ...scope, action: "accept" });
+        const { stopPermit } = await laptop.run("transcription.sync", {
+          ...scope,
+          action: "stop",
+        });
+        return {
+          ...scope,
+          channelId,
+          source: "mac",
+          durationMs: 1200,
+          isPrivate: true,
+          model: null,
+          stopPermit,
+        };
+      };
+      const day = 86_400_000;
+      let time = Date.now() - 45 * day;
+      const clock = t.mock.method(Date, "now", () => time);
+      const pending = await issue();
+      await create(pending);
+      time += day;
+      const legacy = await issue();
+      await create(legacy);
+      const match = eq(transcriptPosts.rootId, legacy.rootId);
+      await db
+        .update(transcriptPosts)
+        .set({
+          status: "failed",
+          error: "The recording expired before a model was selected.",
+          progressAt: sql`now() - interval '43 days'`,
+        })
+        .where(match);
+      time += day;
+      const unclaimed = await issue();
+      clock.mock.restore();
+      await assert.rejects(create(unclaimed), denied);
+      await assert.rejects(create({ ...unclaimed, model }), denied);
+      assert.deepEqual(
+        await db
+          .select()
+          .from(transcriptPosts)
+          .where(eq(transcriptPosts.rootId, unclaimed.rootId)),
+        [],
+      );
+      for (const item of [pending, legacy]) {
+        const choice = { ...item, model };
+        assert.equal((await create(item)).status, "selecting");
+        await assert.rejects(phone.run("transcription.create", choice), denied);
+        await assert.rejects(create({ ...choice, isPrivate: false }), denied);
+        await assert.rejects(create({ ...choice, durationMs: 1201 }), denied);
+        await assert.rejects(
+          create({ ...choice, stopPermit: item.stopPermit + "x" }),
+          denied,
+        );
+        assert.equal((await create(choice)).status, "receiving");
+        assert.equal((await create(item)).status, "receiving");
+      }
+      await db
+        .update(transcriptPosts)
+        .set({ stopPermitHash: null })
+        .where(match);
+      await assert.rejects(create({ ...legacy, model }), denied);
+    },
+  );
+  await t.test(
     "a linked recording needs a fresh controller and an acknowledged discard",
     async () => {
       const id = randomUUID();

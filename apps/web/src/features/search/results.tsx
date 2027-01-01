@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import {
   grantCommands,
-  managementCommands,
   type Project,
   type PullReplySummary,
   projectCommands,
@@ -45,6 +44,7 @@ import {
   useThreadPreference,
 } from "../conversations/thread-preferences";
 import { projectKey } from "../projects/data";
+import { joinActiveProject } from "../projects/join-project";
 import { projectDestination } from "../projects/project-destination";
 import { tableLocation } from "../structured-data/location";
 import { formatRowAnchorKey } from "../structured-data/row-anchor";
@@ -387,9 +387,7 @@ export function ChannelRow({
       ),
     mutationFn: async (operation: "join" | "leave" | "join-project") => {
       if (operation === "join-project" && project) {
-        const updated = await access.command(managementCommands.join, {
-          projectId: project.id,
-        });
+        const updated = await joinActiveProject(access, project.id);
         return { projectId: project.id, projectJoined: Boolean(updated.role) };
       }
       if (operation === "join") {
@@ -564,7 +562,7 @@ export function ProjectRow({
     retry: false,
   });
   const membership = useMutation({
-    mutationFn: () => access.command(managementCommands.join, input),
+    mutationFn: () => joinActiveProject(access, project.id),
     onError: (error) =>
       notifyFailure(toast, `Couldn't join ${project.name}.`, error, () =>
         membership.mutate(),

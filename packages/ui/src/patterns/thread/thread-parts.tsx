@@ -329,7 +329,7 @@ export function ThreadHeader({
     <div
       data-slot="thread-header"
       className={cn(
-        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1",
+        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 has-data-[original-transcript]:flex-nowrap",
         className,
       )}
     >

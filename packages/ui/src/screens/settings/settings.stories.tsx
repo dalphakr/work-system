@@ -53,6 +53,7 @@ import {
   type NavigationSettingsContentProps,
 } from "./navigation-settings";
 import { AppearanceSettings, type TabListLayout } from "./preference-settings";
+import { RecordingSettings } from "./recording-settings";
 import { ServerSettings, type ServerSettingsProps } from "./server-settings";
 import { SettingsDialogContent, type SettingsSection } from "./settings-dialog";
 import {
@@ -291,6 +292,7 @@ function Section({
   const [workspaceName, setWorkspaceName] = useState("TeamName");
   const [tabList, setTabList] = useState<TabListLayout>("horizontal");
   const [banner, setBanner] = useState<BannerSetting>("all");
+  const [deleteAfterOrganizing, setDeleteAfterOrganizing] = useState(false);
   switch (section) {
     case "profile":
       return (
@@ -329,6 +331,23 @@ function Section({
           app={aboutRelease}
           server={aboutRelease}
           {...about}
+        />
+      );
+    case "recordings":
+      return (
+        <RecordingSettings
+          platform="mac"
+          settings={{
+            state: { archive: { deleteAfterOrganizing, originals: [] } },
+            setPreference: async (enabled) => {
+              setDeleteAfterOrganizing(enabled);
+              return true;
+            },
+            refresh: async () => {},
+            select: () => {},
+            cancel: () => {},
+            confirm: async () => false,
+          }}
         />
       );
     case "notifications":

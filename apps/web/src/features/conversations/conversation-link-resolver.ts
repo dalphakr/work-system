@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { callCommand } from "../../api.ts";
 import type { ScreenLocation } from "../../feature";
 import { browserLocation } from "../../location-url.ts";
+import { isRecordingPlaceholder } from "./transcription/posts-title.ts";
 
 export const PRIVATE_CONVERSATION_LABEL = "Private conversation";
 
@@ -182,7 +183,7 @@ export function conversationLocation(
 const firstLines = new WeakMap<ConversationThread, string>();
 
 export function threadFirstLine(row: ConversationThread) {
-  if (row.deletedAt) return "";
+  if (row.deletedAt || isRecordingPlaceholder(row)) return "";
   const cached = firstLines.get(row);
   if (cached !== undefined) return cached;
   const title = firstLine(row.body);

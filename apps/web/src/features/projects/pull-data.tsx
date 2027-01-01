@@ -22,6 +22,7 @@ import { dataPullDiffAddress } from "./data-pull-diff";
 import type { CommentAnchor } from "./data-review-comments";
 import { RecordedDiff } from "./device-pull-detail";
 import { useProjectEvents } from "./live";
+import type { DataDiffJump } from "./use-data-diff-jump";
 
 export function usePullData(
   connection: Connection,
@@ -163,7 +164,7 @@ export function MixedPullDataDiff({
   connection,
   pullId,
   version,
-  prefix,
+  jump,
   summary,
   setFailure,
   head,
@@ -173,7 +174,7 @@ export function MixedPullDataDiff({
   connection: Connection;
   pullId: string;
   version: number;
-  prefix: string;
+  jump?: DataDiffJump;
   summary: ReturnType<typeof usePullData>;
   setFailure: (message: string) => void;
   head: string;
@@ -215,7 +216,7 @@ export function MixedPullDataDiff({
             const address = dataPullDiffAddress(target);
             return (
               address && (
-                <div key={target.targetId} id={prefix + target.targetId}>
+                <div key={target.targetId}>
                   <RecordedDiff
                     key={JSON.stringify([
                       pullId,
@@ -234,6 +235,7 @@ export function MixedPullDataDiff({
                     hasConflict={target.conflictCount > 0}
                     actions={null}
                     reviewNotes={reviewNotes}
+                    jump={jump}
                     onDataComment={
                       onDataComment &&
                       ((anchor, body, location) =>

@@ -183,10 +183,10 @@
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_ENTITLEMENTS = WorkSystemPad/WorkSystemPad.entitlements;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 2;
+                CURRENT_PROJECT_VERSION = 3;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = WorkSystemPad/Info.plist;
-                MARKETING_VERSION = 0.1.0;
+                MARKETING_VERSION = 0.1.1;
                 PRODUCT_BUNDLE_IDENTIFIER = "app.work-system.ipad";
                 PRODUCT_NAME = "Work System";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -202,10 +202,10 @@
                 ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
                 CODE_SIGN_ENTITLEMENTS = WorkSystemPad/WorkSystemPad.entitlements;
                 CODE_SIGN_STYLE = Automatic;
-                CURRENT_PROJECT_VERSION = 2;
+                CURRENT_PROJECT_VERSION = 3;
                 GENERATE_INFOPLIST_FILE = NO;
                 INFOPLIST_FILE = WorkSystemPad/Info.plist;
-                MARKETING_VERSION = 0.1.0;
+                MARKETING_VERSION = 0.1.1;
                 PRODUCT_BUNDLE_IDENTIFIER = "app.work-system.ipad";
                 PRODUCT_NAME = "Work System";
                 SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

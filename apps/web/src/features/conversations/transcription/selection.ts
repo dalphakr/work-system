@@ -199,7 +199,7 @@ class RecordingDecisions {
     this.set(rootId, {
       ...current,
       ...selection,
-      expires: selection.expires ?? current?.expires,
+      incomplete: selection.incomplete || current?.incomplete,
       error: failure ?? current?.error,
       submitting: false,
       queued: false,
@@ -214,7 +214,6 @@ class RecordingDecisions {
   async organize(recording: Decision, choice: Choice) {
     const { rootId, isPrivate } = recording;
     if (
-      (recording.expires !== undefined && recording.expires <= Date.now()) ||
       this.records.get(rootId) !== recording ||
       recording.submitting ||
       recording.queued

@@ -83,52 +83,60 @@
 }
 .m-day {
   position: relative;
-  min-height: 40px;
+  margin-inline: var(--page-padding);
+  min-height: var(--m-hit);
   pointer-events: none;
+}
+.m-day > [data-slot="date-divider"] {
+  width: 100%;
+}
+.m-day [data-slot="separator"] {
+  background: var(--input);
 }
 .m-day button {
   pointer-events: auto;
-  min-height: var(--target);
-  margin-block: calc((40px - var(--target)) / 2);
-  position: relative;
-  font: var(--t-caption);
-  display: flex;
-  align-items: center;
-  color: var(--m-ink-nav);
+  background: var(--m-canvas);
+  color: var(--foreground);
+  font: 500 0.75rem / 1rem var(--m-font);
+}
+.m-day button::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  height: var(--m-hit);
 }
 .m-day > .m-date-label {
-  font: var(--t-caption);
-  color: var(--m-ink-nav);
-}
-.m-day .m-date-label {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
-  padding: 5px 12px;
-  min-height: 28px;
-  border: 1px solid var(--m-line-strong);
-  border-radius: 99px;
-  background: var(--m-canvas);
+  gap: 10px;
+  width: 100%;
+  font: 500 0.75rem / 1rem var(--m-font);
 }
-.m-new {
-  padding: 6px var(--page-padding);
-  color: var(--m-unread);
-  gap: 8px;
-  font: var(--t-caption);
-  font-weight: 600;
-}
-.m-new::before {
+.m-day > .m-date-label::before,
+.m-day > .m-date-label::after,
+.m-new::before,
+.m-new::after {
   content: "";
   flex: 1;
   height: 1px;
-  background: var(--m-unread);
-  opacity: 0.55;
+  background: var(--input);
 }
-.m-new-day {
-  order: -1;
-  color: var(--m-ink-2);
-  font-weight: 400;
+.m-new {
+  min-height: 24px;
+  margin-inline: var(--page-padding);
+  color: var(--badge-blue-foreground);
+  gap: 8px;
+  font: 600 0.75rem / 1rem var(--m-font);
+  pointer-events: none;
+}
+.m-day + .m-new {
+  min-height: 20px;
+}
+.m-new::before,
+.m-new::after {
+  background: color-mix(in srgb, var(--badge-blue) 42%, transparent);
 }
 /* The dock includes its top padding in the editor's available-space
    calculation. Reserve the target there without remounting the editor. */
@@ -390,11 +398,10 @@
   height: 2px;
   border-radius: 1px;
 }
-.m-line-tabs button:active,
-.m-day button:active {
+.m-line-tabs button:active {
   background: none;
 }
-.m-day button:active .m-date-label {
+.m-day button:active {
   background: var(--m-press);
 }
 .m-thread-stream {
@@ -530,8 +537,8 @@
   z-index: 2;
   pointer-events: none;
 }
-.m-floating-day .m-day {
-  min-height: 44px;
+.m-floating-day [data-slot="separator"] {
+  visibility: hidden;
 }
 
 .m-file-event,
@@ -756,12 +763,7 @@ html[data-text="large"] .m-thread-panel .f-row2 .l1 > b {
   --chip-inset: var(--thread-inset);
   row-gap: max(0px, calc(4px - var(--thread-inset) * 2));
 }
-.m-stream .m-reactions + .m-post-links {
-  margin-block: max(var(--thread-inset), calc(4px - var(--thread-inset)))
-    calc(-1 * var(--thread-inset));
-}
-.m-stream .m-reactions > button > :where(span),
-.m-stream .m-post-links > button > :where(span) {
+.m-stream .m-reactions > button > :where(span) {
   height: auto;
   min-height: var(--thread-chip);
 }
@@ -773,23 +775,6 @@ html[data-text="large"] .m-thread-panel .f-row2 .l1 > b {
   width: min(1.125rem, 27px);
   height: min(1.125rem, 27px);
 }
-.m-stream .m-reply-faces > .f-avatar {
-  /* Only the reply stack scales with the reader’s text size. */
-  min-width: min(1.25rem, 30px);
-  min-height: min(1.25rem, 30px);
-  font-size: min(0.5625rem, 13.5px);
-  font-weight: 600;
-  letter-spacing: 0;
-}
-.m-stream .m-reply-faces > .f-avatar > svg {
-  width: min(0.625rem, 15px);
-  height: min(0.625rem, 15px);
-}
-.m-stream .m-reply-dot {
-  right: -3px;
-  box-shadow: 0 0 0 2px var(--m-canvas);
-}
-
 .m-timeline
   :is(
     .m-line-tabs button,

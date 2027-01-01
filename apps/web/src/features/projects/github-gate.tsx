@@ -48,13 +48,15 @@ export function withGitHubConnection<P extends Connection>(
     const pending = useRef<{ resume: () => void; cancel: () => void } | null>(
       null,
     );
-    useEffect(
-      () => () => {
+    const mounted = useRef(false);
+    useEffect(() => {
+      mounted.current = true;
+      return () => {
+        mounted.current = false;
         pending.current?.cancel();
         pending.current = null;
-      },
-      [],
-    );
+      };
+    }, []);
     // Conversation subscriptions follow the command identity across renders.
     const { setError } = popup;
     const connected = useCallback<Connected>(
@@ -62,7 +64,9 @@ export function withGitHubConnection<P extends Connection>(
         try {
           return await run();
         } catch (e) {
-          if (!needsConnection(e) || pending.current) throw e;
+          // A late rejection after dismissal cannot wait on an unmounted dialog.
+          if (!needsConnection(e) || pending.current || !mounted.current)
+            throw e;
           await new Promise<void>((resolve, reject) => {
             pending.current = {
               resume: resolve,
@@ -95,12 +99,15 @@ export function withGitHubConnection<P extends Connection>(
       setOpen(false);
     };
     async function connect() {
+      const request = pending.current;
+      if (!request) return;
       const ok = await popup.launch((window, signal) =>
         connectAccount(p.command, window, signal),
       );
-      if (ok) {
+      if (ok && request === pending.current) {
         await client.invalidateQueries({ queryKey: projectKey(p) });
-        pending.current?.resume();
+        if (request !== pending.current) return;
+        request.resume();
         pending.current = null;
         setOpen(false);
       }

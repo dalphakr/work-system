@@ -9,6 +9,7 @@ import { ConversationMarkdown } from "./file-mentions";
 import type { LocalPost } from "./local-posts";
 import { memberMentionResolver } from "./markdown-helpers";
 import { postAuthor } from "./post-author";
+import { isRecordingPlaceholder } from "./transcription/posts-title";
 
 type Access = Pick<ScreenProps, "command" | "navigate" | "session">;
 type ShareSource = { shareSourceKind?: "pull-request" | "thread" };
@@ -44,7 +45,7 @@ export function PostedThreadShare({
         )
       }
     >
-      {source.transcription ? (
+      {isRecordingPlaceholder(source) ? null : source.transcription ? (
         <span className="whitespace-pre-wrap wrap-anywhere">{source.body}</span>
       ) : (
         <ConversationMarkdown
@@ -89,6 +90,7 @@ export function PostedConversationBody({
   draft,
   members,
   prefix,
+  preview = false,
   shareSourceKind,
   ...props
 }: Access &
@@ -97,6 +99,7 @@ export function PostedConversationBody({
   ShareSource & {
     members?: Members;
     prefix?: ReactNode;
+    preview?: boolean;
   }) {
   const { session, projectId } = props;
   const resolveMemberMention = useMemo(
@@ -106,6 +109,7 @@ export function PostedConversationBody({
   const source = draft ?? thread;
   if (!source) return null;
   if (thread?.deletedAt) return "This thread was deleted.";
+  if (thread && isRecordingPlaceholder(thread)) return prefix ?? null;
   // Recognized speech is text, never executable Markdown, a mention or a query.
   if (thread?.transcription)
     return (
@@ -179,7 +183,7 @@ export function PostedConversationBody({
           }
         />
       )}
-      {thread && (
+      {thread && !preview && (
         <PostedThreadShare
           {...props}
           thread={published ?? thread}

@@ -758,6 +758,7 @@ export function AgentRunReply({
         restoreUnavailableReason={
           canPreviewRestore &&
           restorePreview.data?.status === "unavailable" &&
+          restorePreview.data.reason !== "unsupported_harness" &&
           !restored
             ? restorePreview.data.message
             : undefined

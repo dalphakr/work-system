@@ -1,0 +1,51 @@
+.private-replies-toggle {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: calc(var(--spacing) * 2.5);
+  width: 100%;
+  height: auto;
+  min-height: var(--ipad-hit, calc(var(--spacing) * 9));
+  padding: calc(var(--spacing) * 1.5) calc(var(--spacing) * 2)
+    calc(var(--spacing) * 1.5) 0;
+  scroll-margin-block-start: calc(var(--reply-tabs-height, 0px) + 0.75rem);
+  border: 0;
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--muted);
+  color: var(--foreground);
+  text-align: start;
+  white-space: normal;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: none;
+
+  > svg:not([data-slot="spinner"]) {
+    color: var(--muted-foreground);
+    transition: transform 0.15s ease-out;
+  }
+  &[aria-expanded="true"] > svg:not([data-slot="spinner"]) {
+    color: inherit;
+    transform: rotate(90deg);
+  }
+  &:focus-visible {
+    box-shadow: none;
+    outline: 2px solid var(--muted-foreground);
+    outline-offset: 2px;
+  }
+  @media (hover: hover) {
+    &:hover {
+      background: color-mix(in srgb, var(--foreground) 5%, var(--muted));
+    }
+    &:hover > svg {
+      color: inherit;
+    }
+  }
+  &:active {
+    translate: none;
+    background: color-mix(in srgb, var(--foreground) 10%, var(--muted));
+  }
+  @media (prefers-reduced-motion: reduce) {
+    > svg:not([data-slot="spinner"]) {
+      transition: none;
+    }
+  }
+}

@@ -53,6 +53,7 @@ import {
   countedSpeaker,
   originalTurn,
   personalSession,
+  recordingStatus,
   speaker,
   transcriptionReceipt,
   unknownSpeaker,
@@ -155,6 +156,7 @@ async function recorder(ctx: CommandContext, channelId: string) {
 export async function createTranscriptionPost(
   ctx: CommandContext,
   input: CreatePost,
+  permission: "create" | "receipt-only",
 ): Promise<void> {
   await recorder(ctx, input.channelId);
   const {
@@ -176,7 +178,7 @@ export async function createTranscriptionPost(
       ? new Date(input.recordedAt).toISOString()
       : null;
   const now = new Date().toISOString();
-  const [root] = await ctx.db
+  const insert = ctx.db
     .insert(threads)
     .values({
       id: rootId,
@@ -191,6 +193,7 @@ export async function createTranscriptionPost(
     })
     .onConflictDoNothing()
     .returning();
+  const [root] = permission === "create" ? await insert : [];
   if (!root) {
     const [existing] = await ctx.db
       .select({ thread: threads, post: transcriptPosts })
@@ -215,19 +218,26 @@ export async function createTranscriptionPost(
         ),
       )
       .for("update");
-    if (!existing) conflict("Message ID is unavailable.");
+    if (!existing) {
+      if (permission === "receipt-only")
+        denied("Confirm Stop on the connected Mac.");
+      conflict("Message ID is unavailable.");
+    }
     const { post, thread } = existing;
+    const selecting = recordingStatus(post) === "selecting";
     // Pre-migration bound posts have no digest. A newly stopped Mac
     // recording must keep the exact signed permit even after a restart.
     if (
-      (post.status === "selecting" || post.stopPermitHash !== null) &&
+      (selecting ||
+        permission === "receipt-only" ||
+        post.stopPermitHash !== null) &&
       post.stopPermitHash !== stopPermitHash
     )
       denied("Use the original Stop confirmation on the recording Mac.");
     // A slow metadata-only Stop can arrive after the explicit choice, or
-    // after publication. It never replaces a binding or renews its lifetime.
+    // after publication. It never replaces a binding or sends a heartbeat.
     if (model === null) return;
-    if (post.status === "selecting") {
+    if (selecting) {
       const binding = await selectRecordingModel(ctx, model, isPrivate);
       await checkModelSession(ctx);
       const [selected] = await ctx.db
@@ -235,18 +245,19 @@ export async function createTranscriptionPost(
         .set({
           ...binding,
           status: "receiving",
+          error: null,
+          modelFailed: false,
           progressAt: sql`clock_timestamp()`,
         })
         .where(
           and(
             eq(transcriptPosts.rootId, rootId),
-            eq(transcriptPosts.status, "selecting"),
-            sql`${transcriptPosts.progressAt} > clock_timestamp() - interval '24 hours'`,
+            eq(transcriptPosts.status, post.status),
+            isNull(transcriptPosts.modelScope),
           ),
         )
         .returning({ id: transcriptPosts.rootId });
-      if (!selected)
-        conflict("The recording expired before a model was selected.");
+      if (!selected) conflict("The recording changed. Reopen the thread.");
       await emitThread(ctx, thread, "thread.updated");
       return;
     }

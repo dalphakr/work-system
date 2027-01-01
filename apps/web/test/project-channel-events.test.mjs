@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 import { createServer } from "vite";
 
-test("project channel renders posted and active events from a mixed page", async (t) => {
+async function timelineFixture(t) {
   const dom = new JSDOM('<!doctype html><main id="root"></main>', {
     url: "http://localhost/",
     pretendToBeVisual: true,
@@ -34,7 +34,7 @@ test("project channel renders posted and active events from a mixed page", async
   globalThis.WebSocket = class {
     close() {}
   };
-  globalThis.IntersectionObserver = class {
+  globalThis.ResizeObserver = globalThis.IntersectionObserver = class {
     observe() {}
     disconnect() {}
   };
@@ -47,7 +47,8 @@ test("project channel renders posted and active events from a mixed page", async
   const vite = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
     configFile: false,
-    server: { middlewareMode: true, ws: false },
+    server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true },
     appType: "custom",
     logLevel: "error",
   });
@@ -68,6 +69,45 @@ test("project channel renders posted and active events from a mixed page", async
     { TooltipProvider } = await vite.ssrLoadModule(
       "@work-system/ui/components/ui/tooltip",
     );
+  const el = React.createElement;
+  function render(location, command, navigate) {
+    root.render(
+      el(
+        QueryClientProvider,
+        { client },
+        el(
+          TooltipProvider,
+          {},
+          el(
+            FrameNavigation.Provider,
+            { value: { navigate } },
+            el(Timeline, {
+              location,
+              session: {
+                member: { id: "me", name: "Me" },
+                workspace: { id: "workspace", name: "Workspace" },
+              },
+              navigate,
+              setTitle() {},
+              command,
+            }),
+          ),
+        ),
+      ),
+    );
+  }
+  const until = async (condition) => {
+    const end = Date.now() + 3500;
+    while (!condition()) {
+      assert.ok(Date.now() < end);
+      await delay(15);
+    }
+  };
+  return { render, client, until, vite };
+}
+
+test("project channel renders posted and active events from a mixed page", async (t) => {
+  const { render, client, until } = await timelineFixture(t);
   const room = {
     id: "parent",
     name: "Parent",
@@ -145,31 +185,7 @@ test("project channel renders posted and active events from a mixed page", async
     }
   };
   const navigate = (where) => visits.push(where.id);
-  const el = React.createElement;
-  root.render(
-    el(
-      QueryClientProvider,
-      { client },
-      el(
-        TooltipProvider,
-        {},
-        el(
-          FrameNavigation.Provider,
-          { value: { navigate } },
-          el(Timeline, {
-            location: { kind: "channel", id: room.id },
-            session: {
-              member: { id: "me", name: "Me" },
-              workspace: { id: "workspace", name: "Workspace" },
-            },
-            navigate,
-            setTitle() {},
-            command,
-          }),
-        ),
-      ),
-    ),
-  );
+  render({ kind: "channel", id: room.id }, command, navigate);
   const links = () =>
     [...document.querySelectorAll("a")].filter((a) =>
       a.textContent.includes("Change notes"),
@@ -197,13 +213,6 @@ test("project channel renders posted and active events from a mixed page", async
   );
   links()[1].click();
   assert.deepEqual(visits, ["child-root"]);
-  const until = async (condition) => {
-    const end = Date.now() + 3500;
-    while (!condition()) {
-      assert.ok(Date.now() < end);
-      await delay(15);
-    }
-  };
   for (const value of ["hidden", "threads", "events"]) {
     mode = value;
     await client.invalidateQueries({
@@ -223,4 +232,310 @@ test("project channel renders posted and active events from a mixed page", async
     predicate: (q) => q.queryKey.includes("list"),
   });
   await until(() => links().length === 0);
+});
+
+test("private reply disclosure keeps focus through paging, retry and folding", async (t) => {
+  const { render, until, vite } = await timelineFixture(t);
+  const { CommandError } = await vite.ssrLoadModule("/src/api.ts");
+  const { userEvent } = await import("@testing-library/user-event");
+  const user = userEvent.setup({ document });
+  const room = {
+    id: "room",
+    type: "workspace",
+    name: "Workshop",
+    folderPath: "",
+    description: "",
+    joined: true,
+    canPost: false,
+    participants: [],
+    unreadCount: 0,
+    lastReadAt: null,
+    notificationLevel: "mentions",
+  };
+  const post = (id, body, isPrivate = false) => ({
+    id,
+    body,
+    channelId: room.id,
+    type: "thread",
+    authorId: isPrivate ? "me" : "other",
+    isPrivate,
+    createdAt: "2027-01-01T03:30:00Z",
+    reactions: [],
+    shareCount: 0,
+    replyCount: 0,
+  });
+  const reply = { ...post("public", "Public answer"), parentThreadId: "root" };
+  const note = {
+    ...post("note", "Private note", true),
+    parentThreadId: "root",
+  };
+  const older = Promise.withResolvers();
+  let attempts = 0;
+  const command = async ({ name }, input) => {
+    switch (name) {
+      case "channel.get":
+        return room;
+      case "channel.list":
+        return [room];
+      case "agentRun.list":
+        return { runs: [] };
+      case "member.list":
+        return { members: [] };
+      case "thread.listFiles":
+        return { files: [] };
+      case "thread.get":
+        return {
+          thread: {
+            ...post(input.threadId, "Question", input.threadId === "private"),
+            replyCount: input.threadId === "root" ? 2 : 1,
+          },
+          ancestors: [],
+          visiblePrivateDirectReplies: input.threadId === "root" ? 1 : 0,
+        };
+      case "thread.listReplies":
+        if (input.threadId !== "root") return { threads: [], nextBefore: null };
+        if (!input.before) return { threads: [reply], nextBefore: reply.id };
+        if (++attempts === 1) return older.promise;
+        return { threads: [note], nextBefore: null };
+      default:
+        return {};
+    }
+  };
+  const open = (id) => render({ kind: "thread", id }, command, () => {});
+  const list = () => document.querySelector('[data-slot="reply-list"]');
+  const toggle = () => list()?.querySelector("button[aria-expanded]");
+  open("root");
+  await until(() => toggle() && list().textContent.includes(reply.body));
+  const button = toggle();
+  assert.equal(button.textContent, "1 private thread");
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.ok(list().firstElementChild.contains(button));
+  button.focus();
+  await user.keyboard("{Enter}");
+  await until(() => button.getAttribute("aria-busy") === "true");
+  assert.equal(document.activeElement, button);
+  assert.equal(button.disabled, false);
+  assert.ok(button.querySelector('[data-slot="spinner"]'));
+  await user.keyboard(" ");
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.ok(!button.hasAttribute("aria-busy"));
+  await user.keyboard("{Enter}");
+  assert.equal(button.getAttribute("aria-busy"), "true");
+  assert.equal(attempts, 1);
+  older.reject(new CommandError("server_unreachable", "Offline", 503));
+  await until(() => list()?.querySelector('[role="alert"] button'));
+  assert.equal(toggle(), button);
+  assert.equal(document.activeElement, button);
+  const retry = list().querySelector('[role="alert"] button');
+  await user.tab();
+  assert.equal(document.activeElement, retry);
+  await user.keyboard("{Enter}");
+  await until(() => list().textContent.includes(note.body));
+  assert.equal(attempts, 2);
+  assert.equal(toggle(), button);
+  assert.equal(button.getAttribute("aria-expanded"), "true");
+  assert.ok(!button.hasAttribute("aria-busy"));
+  assert.ok(
+    document.activeElement === button,
+    "Retry should restore disclosure focus",
+  );
+  assert.ok(
+    list().textContent.indexOf(note.body) <
+      list().textContent.indexOf(reply.body),
+  );
+  await user.keyboard(" ");
+  await until(() => !list().textContent.includes(note.body));
+  assert.equal(document.activeElement, button);
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.ok(list().textContent.includes(reply.body));
+  const tab = (label) =>
+    [...document.querySelectorAll('[role="tab"]')].find((node) =>
+      node.textContent.startsWith(label),
+    );
+  assert.equal(tab("Replies").textContent.trim(), "Replies2");
+  await user.click(tab("Files"));
+  await until(() => !toggle());
+  await user.click(tab("Replies"));
+  await until(() => toggle());
+  assert.equal(toggle().getAttribute("aria-expanded"), "false");
+  for (const id of ["empty", "private"]) {
+    open(id);
+    await until(() =>
+      document.querySelector(
+        `[data-conversation-thread="${id}"] [data-slot="reply-list"]`,
+      ),
+    );
+    assert.equal(toggle(), null);
+  }
+});
+
+test("direct file threads repeat only the matching quote and show passive, navigable ancestors", async (t) => {
+  const { render, client, until } = await timelineFixture(t);
+  const room = {
+    id: "file-room",
+    projectId: "project",
+    type: "file",
+    name: "notes/Workshop plan.md",
+    folderPath: "notes",
+    description: "",
+    joined: true,
+    canPost: false,
+    participants: [],
+    unreadCount: 0,
+    lastReadAt: null,
+    notificationLevel: "mentions",
+  };
+  const post = (id, parentThreadId, body) => ({
+    id,
+    parentThreadId,
+    body,
+    channelId: room.id,
+    rootId: "first",
+    type: "thread",
+    authorId: "other",
+    createdAt: "2027-01-01T03:30:00Z",
+    isPrivate: false,
+    reactions: [],
+    shareCount: 1,
+    replyCount: 1,
+    linkCounts: {
+      issues: 1,
+      draftPullRequests: 0,
+      openPullRequests: 0,
+      mergedPullRequests: 0,
+    },
+  });
+  const parents = [
+    post(
+      "first",
+      null,
+      "Is there room for **eight students**?\n\n- Morning\n- Afternoon",
+    ),
+    post("second", "first", "Nine seats remain."),
+    post("third", "second", "Does that include the teacher?"),
+  ];
+  const active = post("fourth", "third", "Please reserve all nine seats.");
+  const reply = post("fifth", "fourth", "Booked.");
+  const visits = [];
+  let channelId = room.id;
+  let anchor = { quote: "Ink mixing", prefix: "", suffix: "", line: 4 };
+  const reads = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    assert.ok(String(url).endsWith("/fileChannel.get"));
+    reads.push(JSON.parse(init.body));
+    const item = {
+      threadId: "first",
+      authorId: "other",
+      isPrivate: false,
+      postedAt: active.createdAt,
+      anchor,
+    };
+    return Response.json({
+      channelId,
+      canPost: false,
+      threadCount: 2,
+      parents: [],
+      anchors: [
+        {
+          ...item,
+          threadId: "sibling",
+          anchor: { quote: "Ticket printing", prefix: "", suffix: "", line: 8 },
+        },
+        item,
+      ],
+    });
+  });
+  const command = async ({ name }, input) => {
+    switch (name) {
+      case "channel.get":
+        return { ...room };
+      case "channel.list":
+        return [room];
+      case "member.list":
+        return { members: [] };
+      case "agentRun.list":
+        return { runs: [] };
+      case "projects.get":
+        return {
+          id: room.projectId,
+          name: "Studio",
+          access: "granted",
+          role: "member",
+        };
+      case "projects.issue.list":
+        return { issues: [], hasMore: false };
+      case "thread.listFiles":
+        return { files: [] };
+      case "thread.get":
+        return input.threadId === "first"
+          ? { thread: parents[0], ancestors: [] }
+          : { thread: active, ancestors: parents };
+      case "thread.listReplies":
+        return { threads: [reply], nextBefore: null };
+      default:
+        return {};
+    }
+  };
+  const open = (id) =>
+    render({ kind: "thread", id }, command, (where) => visits.push(where.id));
+  const quotes = () => [
+    ...document.querySelectorAll('[data-slot="file-comment-quote"]'),
+  ];
+  open(active.id);
+  await until(
+    () =>
+      quotes().length &&
+      document.querySelector('[data-slot="thread-row-actions"]'),
+  );
+  const rows = [...document.querySelectorAll('[data-slot="parent-thread"]')];
+  assert.equal(rows.length, 3);
+  assert.equal(quotes().length, 1);
+  assert.equal(quotes()[0].textContent, anchor.quote);
+  assert.deepEqual(reads[0], { projectId: room.projectId, path: room.name });
+  const first = rows[0].querySelector('[data-slot="thread-body"]');
+  assert.equal(first.firstElementChild, quotes()[0]);
+  assert.equal(first.querySelector("strong").textContent, "eight students");
+  assert.equal(first.querySelectorAll("li").length, 2);
+  assert.match(rows[1].textContent, /Nine seats/);
+  assert.match(rows[2].textContent, /teacher/);
+  for (const row of rows) {
+    assert.equal(
+      row.querySelector(
+        'button,[data-slot="parent-thread-actions"],[data-slot="parent-thread-attachments"],[contenteditable]',
+      ),
+      null,
+    );
+    assert.equal(row.closest('[aria-haspopup="menu"]'), null);
+  }
+  const link = document.querySelector('[data-thread-row-focus="second"]');
+  link.focus();
+  assert.equal(document.activeElement, link);
+  link.click();
+  assert.deepEqual(visits, ["second"]);
+  assert.ok(document.querySelector('[data-slot="root-post-reactions"]'));
+  assert.ok(document.querySelector('[data-slot="root-post-section-tabs"]'));
+  assert.ok(document.querySelector('[data-slot="thread-row-actions"] button'));
+  anchor = { plugin: "vector", data: {}, label: "Artboard 2" };
+  open("first");
+  await until(
+    () =>
+      document.querySelector(
+        '[data-slot="root-post"] [data-slot="file-comment-quote"]',
+      )?.textContent === anchor.label,
+  );
+  assert.equal(quotes().length, 1);
+  channelId = "replacement";
+  await client.invalidateQueries({ queryKey: ["file-comments"] });
+  await until(() => !quotes().length);
+  const count = reads.length;
+  room.type = "project";
+  await client.invalidateQueries({
+    predicate: (q) => q.queryKey.includes("channel"),
+  });
+  open(active.id);
+  await until(
+    () => document.querySelectorAll('[data-slot="parent-thread"]').length === 3,
+  );
+  assert.equal(quotes().length, 0);
+  assert.equal(reads.length, count);
 });

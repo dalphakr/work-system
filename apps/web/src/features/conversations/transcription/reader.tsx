@@ -22,6 +22,11 @@ import {
   unidentified,
   voiceIdentity,
 } from "@work-system/ui/patterns/transcription/format";
+import {
+  hasOriginalTranscript,
+  OriginalTranscriptButton,
+  originalTranscriptLabel,
+} from "@work-system/ui/patterns/transcription/original-action";
 import { FileText, LoaderCircle, Search, UserRoundPen } from "lucide-react";
 import {
   createContext,
@@ -35,6 +40,7 @@ import { failureText, notifyFailure } from "../../../action-failure";
 import type { ScreenProps } from "../../../feature";
 import { useFrameToastManager } from "../../../frame-toast";
 import { historyAccessChanged } from "../../../history-access";
+import { isIPad } from "../../../ipad/platform";
 import { key, subscribeConversationInvalidation, usePeople } from "../data";
 import { postAuthor } from "../post-author";
 import { accessDenied } from "../thread-context-access";
@@ -51,6 +57,7 @@ type View = {
   rootId: string;
   channelId: string;
   mode: OpenMode;
+  trigger?: HTMLButtonElement;
   turnId?: string;
   identifying?: boolean;
   topicId?: string;
@@ -65,22 +72,48 @@ type LastChange = {
   scope: Correction["scope"];
 };
 type Reader = {
-  open: (row: ConversationThread, mode: OpenMode) => void;
+  memberId: string;
+  open: (
+    row: ConversationThread,
+    mode: OpenMode,
+    trigger?: HTMLButtonElement,
+  ) => void;
 };
 const Context = createContext<Reader | undefined>(undefined);
 
-export function TranscriptMenu({ row }: { row: ConversationThread }) {
+function useReader(row: ConversationThread) {
   const reader = useContext(Context);
+  if (
+    !reader ||
+    !hasOriginalTranscript(row) ||
+    (row.isPrivate && row.authorId !== reader.memberId)
+  )
+    return;
+  return reader;
+}
+
+export function TranscriptAction({ row }: { row: ConversationThread }) {
+  const reader = useReader(row);
+  if (!reader) return null;
+  return (
+    <OriginalTranscriptButton
+      tooltipSide={isIPad() ? undefined : "right"}
+      onOpen={(trigger) => reader.open(row, "original", trigger)}
+    />
+  );
+}
+
+export function TranscriptMenu({ row }: { row: ConversationThread }) {
+  const reader = useReader(row);
   const post = row.transcription;
-  if (!reader || !post || row.deletedAt || post.status !== "ready") return null;
+  if (!reader || !post) return null;
   const root = recordingRoot(row);
   const turn = post.turn;
-  if (!root && !topicPost(row) && !turn) return null;
   return (
     <>
       <DropdownMenuItem onClick={() => reader.open(row, "original")}>
         <FileText aria-hidden />
-        View original transcript
+        {originalTranscriptLabel}
       </DropdownMenuItem>
       {root && (
         <DropdownMenuItem onClick={() => reader.open(row, "search")}>
@@ -258,6 +291,7 @@ export function MeetingReader({
           root.transcription?.status !== "ready" ||
           root.id !== transcript.rootId ||
           root.channelId !== view.channelId ||
+          (root.isPrivate && root.authorId !== session.member.id) ||
           (view.mode === "identify" &&
             (!root.transcription.canManage ||
               !transcript.turns.some((t) => t.id === view.turnId)))
@@ -350,7 +384,11 @@ export function MeetingReader({
     setRead(undefined);
     setFailure("");
   }
-  function open(row: ConversationThread, mode: OpenMode) {
+  function open(
+    row: ConversationThread,
+    mode: OpenMode,
+    trigger?: HTMLButtonElement,
+  ) {
     const post = row.transcription;
     if (row.deletedAt || post?.status !== "ready" || busy.current) return;
     if (mode === "identify" && (!post.turn || !post.canManage)) return;
@@ -361,6 +399,7 @@ export function MeetingReader({
     setView({
       rootId: post.rootId,
       channelId: row.channelId,
+      trigger,
       turnId: post.turn?.id,
       topicId: topicPost(row) ? row.id : undefined,
       topic: post.topic,
@@ -473,7 +512,7 @@ export function MeetingReader({
       }
     : undefined;
   return (
-    <Context.Provider value={{ open }}>
+    <Context.Provider value={{ open, memberId: session.member.id }}>
       {children}
       {notice && (
         <div
@@ -501,7 +540,10 @@ export function MeetingReader({
             if (!value) close();
           }}
         >
-          <DialogContent className="max-h-[min(760px,calc(100dvh-2rem))] gap-0 overflow-hidden rounded-[14px] p-0 sm:max-w-140">
+          <DialogContent
+            finalFocus={view.trigger ? () => view.trigger : undefined}
+            className="max-h-[min(760px,calc(100dvh-2rem))] gap-0 overflow-hidden rounded-[14px] p-0 sm:max-w-140"
+          >
             {!read || !details ? (
               <div className="space-y-3 p-4">
                 <DialogTitle>

@@ -48,7 +48,23 @@ test("switching the reaction list does not vote and the picker changes only my o
       .first();
     await expect(topic).toBeVisible();
     const original = await fromPeer();
-    const mine = p.getByRole("button", { name: "👍 1", exact: true });
+    const row = p.getByRole("article").filter({ has: topic });
+    const summary = row.getByRole("button", {
+      name: "2 reactions",
+      exact: true,
+    });
+    await expect(summary.locator('[data-slot="reaction-stack"]')).toHaveText(
+      "👍🎉",
+    );
+    await tap(summary);
+    await expect(search).toBeVisible();
+    await expect(emoji("👍")).toHaveAttribute("aria-pressed", "true");
+    await p.keyboard.press("Escape");
+    await expect(sheet).toBeHidden();
+    await topic.click();
+    const root = p.locator(".m-post[data-root]");
+    await expect(root.locator('[data-slot="thread-actions"]')).toHaveCount(0);
+    const mine = root.getByRole("button", { name: "👍 1", exact: true });
     await mine.click({ delay: 720 });
     await expect(sheet).toHaveAccessibleName("Reactions");
     const panel = sheet.getByRole("tabpanel");
@@ -68,13 +84,13 @@ test("switching the reaction list does not vote and the picker changes only my o
     await expect(sheet).toBeHidden();
     await expect(mine).toHaveAttribute("aria-pressed", "true");
     expect(await fromPeer()).toEqual(original);
-    await topic.click();
     await expect(
       p.getByText("I’ll check the numbers.", { exact: true }),
     ).toBeVisible();
-    const open = p
-      .getByRole("button", { name: "Add reaction", exact: true })
-      .first();
+    const open = root.getByRole("button", {
+      name: "Add reaction",
+      exact: true,
+    });
     await open.click();
     await expect(emoji("👍")).toHaveAttribute("aria-pressed", "true");
     await expect(emoji("🎉")).toHaveAttribute("aria-pressed", "false");

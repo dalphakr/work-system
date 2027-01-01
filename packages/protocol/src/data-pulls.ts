@@ -3,6 +3,7 @@ import { defineCommand } from "./command.ts";
 import { recordingProof } from "./recording-proof.ts";
 import {
   reviewDataComments,
+  reviewedChange,
   savedDataComment,
 } from "./review-data-comments.ts";
 import { insertRowKey, oldRowKey, sqlCell, updatedRowKey } from "./row-key.ts";
@@ -529,10 +530,14 @@ export const dataPullCommands = {
     name: "pullRequest.getDataReviewComments",
     description:
       "Read the row and cell comments that reviews left on a data-only pull request",
-    input: pull,
+    input: pull.extend({ includeDataContext: z.literal(true).optional() }),
     output: z.strictObject({
       dataComments: z.array(
-        savedDataComment.extend({ reviewId: id, outdated: z.boolean() }),
+        savedDataComment.extend({
+          reviewId: id,
+          outdated: z.boolean(),
+          currentChange: reviewedChange.optional(),
+        }),
       ),
       hiddenDataComments: z.array(
         z.strictObject({ reviewId: id, count: z.int().positive() }),

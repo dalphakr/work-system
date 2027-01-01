@@ -38,6 +38,7 @@ import {
   PostedQueryInlineValue,
   PostedQueryResults,
 } from "./posted-query-table";
+import "./posted-query-markdown.css";
 
 // Owned by the open review frame. No labels, rows or authorization are retained.
 export type PostedDropdownSelection = {

@@ -11,6 +11,7 @@ import {
 } from "./pull-description-data.ts";
 import {
   reviewDataComments,
+  reviewedChange,
   savedDataComment,
 } from "./review-data-comments.ts";
 
@@ -182,6 +183,29 @@ export const projectCommands = {
     agentReadable: true,
     input: z.object({}),
     output: z.object({ projects: z.array(project) }),
+  },
+  directory: {
+    name: "projects.directory",
+    description: "List projects for the workspace’s Browse projects dialog",
+    input: z.object({ archived: z.boolean().default(false) }),
+    output: z.object({
+      projects: z.array(
+        project
+          .pick({
+            id: true,
+            name: true,
+            identifier: true,
+            repository: true,
+            archived: true,
+            visibility: true,
+            role: true,
+          })
+          .extend({
+            memberCount: z.number().int().nonnegative(),
+            defaultChannelId: id.nullable(),
+          }),
+      ),
+    }),
   },
   browse: {
     name: "projects.browse",
@@ -622,7 +646,7 @@ export const managementCommands = {
   },
   join: {
     name: "projects.join",
-    description: "Join a public project",
+    description: "Join a project with an eligible GitHub account",
     input: projectRef,
     output: project,
   },
@@ -1543,7 +1567,10 @@ export const reviewDetails = {
     name: "projects.pull.timeline",
     description: "Read pull request activities, reviews and anchored comments",
     agentReadable: true,
-    input: pullRef.extend({ includeDataComments: z.literal(true).optional() }),
+    input: pullRef.extend({
+      includeDataComments: z.literal(true).optional(),
+      includeDataContext: z.literal(true).optional(),
+    }),
     output: z.object({
       dataComments: z
         .array(
@@ -1551,6 +1578,7 @@ export const reviewDetails = {
             threadId: z.uuid().optional(),
             reviewId: id,
             outdated: z.boolean(),
+            currentChange: reviewedChange.optional(),
           }),
         )
         .optional(),
@@ -1587,6 +1615,8 @@ export const reviewDetails = {
           ]),
           headSha: id,
           body: z.string(),
+          /** A generated parent label. The discussion itself contains the data notes. */
+          generatedDataSummary: z.literal(true).optional(),
           createdAt: z.string(),
         }),
       ),

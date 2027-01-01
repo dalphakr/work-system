@@ -3,23 +3,29 @@ import type {
   CaptureDevices,
   TranscriptionClient,
 } from "@work-system/protocol/transcription-client";
-import type { TranscriptionSource } from "@work-system/protocol/transcriptions";
+import { discover } from "@work-system/protocol/transcription-media";
 import {
-  CheckIcon,
   ChevronRightIcon,
   CircleAlertIcon,
-  CircleDashedIcon,
   FileAudioIcon,
   LaptopIcon,
   LoaderCircleIcon,
   MicIcon,
+  RotateCwIcon,
   UploadIcon,
   XIcon,
 } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type Channel, messageOf, unavailable } from "./api";
 import { observe } from "./native";
-import { canTranscribe, duration, liveCapture, offset } from "./transcription";
+import { canTranscribe, liveCapture, offset } from "./transcription";
 import { phoneStart, protectStopGesture } from "./transcription-model";
 import { AudioDetails, usePhoneModels } from "./transcription-privacy";
 import {
@@ -27,6 +33,13 @@ import {
   useClient,
   usePhoneRecordings,
 } from "./transcription-session";
+import {
+  type PhoneSource,
+  repeatedSetupTap,
+  type SetupTap,
+  setupAction,
+  setupTap,
+} from "./transcription-setup-state";
 import { fileSize } from "./transfer";
 import { useApp, useRead, useTask } from "./workspace";
 
@@ -35,30 +48,36 @@ export type Destination = { channel: Channel; project?: string };
 function RecordingFile({
   file,
   select,
+  picker,
+  onUnreadable,
 }: {
   file?: File;
+  picker: RefObject<HTMLInputElement | null>;
+  onUnreadable: (invalid: boolean) => void;
   select: (file?: File) => void;
 }) {
-  const picker = useRef<HTMLInputElement>(null);
-  const [length, setLength] = useState<number>();
+  const [expanded, setExpanded] = useState(false);
+  const dot = file?.name.lastIndexOf(".") ?? -1;
   useEffect(() => {
+    setExpanded(false);
     if (!file) return;
+    if (!file.size) {
+      onUnreadable(true);
+      return;
+    }
     const audio = document.createElement("audio");
     const url = URL.createObjectURL(file);
     audio.preload = "metadata";
-    audio.onloadedmetadata = () => {
-      if (Number.isFinite(audio.duration)) setLength(audio.duration * 1000);
-    };
+    audio.onerror = () => onUnreadable(true);
     audio.src = url;
     return () => {
-      audio.onloadedmetadata = null;
+      audio.onerror = null;
       audio.removeAttribute("src");
       URL.revokeObjectURL(url);
     };
-  }, [file]);
+  }, [file, onUnreadable]);
   return (
-    <div className="tx-field">
-      <strong>Audio file</strong>
+    <>
       <input
         ref={picker}
         hidden
@@ -67,22 +86,31 @@ function RecordingFile({
         onChange={(event) => {
           const recording = event.currentTarget.files?.[0];
           event.currentTarget.value = "";
-          if (recording) {
-            setLength(undefined);
-            select(recording);
-          }
+          if (recording) select(recording);
         }}
       />
       {file ? (
         <div className="tx-file">
           <FileAudioIcon size={16} />
-          <div>
-            <b className="m-ellipsis">{file.name}</b>
-            <small>
-              {length !== undefined && `${duration(length)} · `}
-              {fileSize(file.size)}
-            </small>
-          </div>
+          <button
+            type="button"
+            className="tx-file-name"
+            aria-label={file.name}
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            {expanded ? (
+              file.name
+            ) : dot <= 0 ? (
+              <span className="m-ellipsis">{file.name}</span>
+            ) : (
+              <>
+                <span className="m-ellipsis">{file.name.slice(0, dot)}</span>
+                <span>{file.name.slice(dot)}</span>
+              </>
+            )}
+          </button>
+          <small>{fileSize(file.size)}</small>
           <button
             type="button"
             aria-label="Remove file"
@@ -101,31 +129,39 @@ function RecordingFile({
           Choose audio file…
         </button>
       )}
-      <small>Nothing is posted until you choose Transcribe and post.</small>
-    </div>
+    </>
   );
 }
 
 export function Setup({
   channel,
-  project,
   privateDraft,
-}: Destination & { privateDraft: boolean }) {
+  openingTap,
+  onDismiss,
+}: Destination & {
+  privateDraft: boolean;
+  openingTap?: SetupTap;
+  onDismiss?: () => void;
+}) {
   const ui = useApp();
   const client = useClient();
   const state = useCapture();
   const current = useRead(c.getChannel, { channelId: channel.id });
   const authorized =
     canTranscribe(current.data ?? channel) && !unavailable(current.error);
-  const [source, setSource] = useState<TranscriptionSource>(
+  const [source, setSource] = useState<PhoneSource>(
     state.phase === "requesting" ? "mac" : "room",
   );
   const [isPrivate, setPrivate] = useState(
     privateDraft || (state.phase === "requesting" && state.isPrivate),
   );
   const [file, setFile] = useState<File>();
-  const [devices, setDevices] = useState<CaptureDevices>();
-  const [failure, setFailure] = useState<string>();
+  const [unreadable, setUnreadable] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
+  const [devices, setDevices] = useState<CaptureDevices | "failed">();
+  const [revision, refresh] = useState(0);
+  const hintId = useId();
+  const lastTap = useRef(openingTap);
   const recordings = usePhoneRecordings();
   const sheet = useRef<HTMLDivElement>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -133,15 +169,21 @@ export function Setup({
   const cancel = useTask();
   const waiting = state.phase === "requesting";
   const busy = state.phase === "starting" || task.pending;
-  const denied = devices?.permission === "denied" && source === "room";
-  const remote = source === "mac";
+  const mac = devices && devices !== "failed" ? devices.macName : undefined;
+  const action = setupAction(source, devices, unreadable);
+  const refreshDevices = action.kind === "refresh" || action.kind === "offline";
+  const checking = source !== "file" && !devices;
   usePhoneModels(
     authorized && source === "file" && file ? channel.id : undefined,
   );
-  // Dismissing while the microphone is still being prepared must not
-  // activate it later. Once capture begins only the live controls stop it.
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    const panel = sheet.current;
+    // The shared dialog host calls showModal after its children mount.
+    queueMicrotask(() => {
+      if (panel?.isConnected)
+        panel.querySelector("h2")?.focus({ preventScroll: true });
+    });
+    return () => {
       const snapshot = client.snapshot();
       if (
         snapshot.phase === "starting" &&
@@ -149,55 +191,51 @@ export function Setup({
         snapshot.channelId === channel.id
       )
         void client.discard().catch(() => {});
-    },
-    [client, channel.id],
-  );
-  const mac = devices ? devices.macName : state.macName;
-  const ios = ui.api.platform === "ios";
-  const device = ios ? "iPhone" : "phone";
-  const os = ios ? "iOS" : "Android";
+      if (onDismiss && !liveCapture(snapshot))
+        queueMicrotask(() => {
+          if (!panel?.isConnected) onDismiss();
+        });
+    };
+  }, [client, channel.id, onDismiss]);
   const choices = [
     [
       "room",
-      `This ${device}'s microphone`,
-      "People in the room, or a call on speaker.",
+      ui.api.platform === "ios" ? "iPhone microphone" : "Phone microphone",
     ],
-    [
-      "mac",
-      "Meeting on my Mac",
-      `${remote && mac ? mac : "Your Mac"} captures the meeting. You confirm there first.`,
-    ],
-    ["file", "An audio file", "A recorded call or meeting. No live view."],
+    ["mac", "Meeting on my Mac"],
+    ["file", "Audio file"],
   ] as const;
-  const target = (
-    <span className="tx-destination">
-      <b>Posts to</b> <b># {channel.name}</b>{" "}
-      {project && <span>in {project}</span>}
-    </span>
-  );
-  const label =
-    source === "file"
-      ? "Transcribe and post"
-      : source === "mac"
-        ? "Send request to Mac"
-        : "Start transcribing";
-  const error = denied
-    ? "Couldn't start transcribing. Microphone access is off for Work System."
-    : (failure ?? (task.error ? messageOf(task.error) : state.error));
+  const error =
+    busy || checking
+      ? undefined
+      : task.error
+        ? messageOf(task.error)
+        : state.error;
+  const hint = action.hint ?? error;
   const disabled =
-    !authorized ||
-    busy ||
-    denied ||
-    (source === "file" && !file) ||
-    (source === "mac" && !mac);
-  function start(event: React.MouseEvent<HTMLButtonElement>) {
+    !authorized || busy || checking || (source === "file" && !file);
+  function retry() {
+    client.resetError();
+    task.reset();
+    setDevices(undefined);
+    refresh((n) => n + 1);
+  }
+  function activate(event: React.MouseEvent<HTMLButtonElement>) {
     if (
       disabled ||
       waiting ||
+      repeatedSetupTap(lastTap.current, event.nativeEvent) ||
       ui.api.lifetime.signal.aborted ||
       !["idle", "error"].includes(client.snapshot().phase)
     )
       return;
+    lastTap.current = setupTap(event.nativeEvent);
+    if (refreshDevices) return retry();
+    if (action.kind === "replace") return picker.current?.click();
+    if (action.kind === "settings") {
+      task.run(() => client.settings());
+      return;
+    }
     const input = phoneStart({
       channelId: channel.id,
       source,
@@ -226,42 +264,56 @@ export function Setup({
       );
       return;
     }
+    protectStopGesture(event.nativeEvent);
+    // Start must run in this gesture. On failure, re-read the actual permission
+    // before exposing a generic error, even when the OS rejected immediately.
     const starting = client.start(input);
-    task.run(() => starting);
+    setDevices(undefined);
+    task.run(async () => {
+      try {
+        await starting;
+      } catch (error) {
+        refresh((n) => n + 1);
+        throw error;
+      }
+    });
   }
-  useEffect(() => {
-    let stale = false;
-    let request = 0;
+  useLayoutEffect(() => {
     if (waiting || busy || source === "file") return;
-    const refresh = () => {
+    let request = 0;
+    const inspect = () => {
       const tick = ++request;
-      void client.devices().then(
+      // The microphone is local. Do not wait for Mac discovery on this path.
+      const read = source === "room" ? discover() : client.devices();
+      void read.then(
         (result) => {
-          if (!stale && tick === request) {
-            setDevices(result);
-            setFailure(undefined);
-          }
+          if (tick === request) setDevices(result);
         },
-        (error) => {
-          if (!stale && tick === request) setFailure(messageOf(error));
+        () => {
+          if (tick === request) setDevices("failed");
         },
       );
     };
-    refresh();
-    const stop = observe((event) => {
-      if (event.event === "resume") {
-        client.resetError();
-        task.reset();
-        refresh();
-      }
-    });
-    const interval = source === "mac" ? setInterval(refresh, 5000) : undefined;
+    inspect();
+    const interval = source === "mac" ? setInterval(inspect, 5000) : undefined;
     return () => {
-      stale = true;
-      stop();
+      request++;
       clearInterval(interval);
     };
-  }, [client, source, waiting, busy, task.reset]);
+  }, [client, source, waiting, busy, revision]);
+  useEffect(() => {
+    if (waiting || source === "file") return;
+    return observe((event) => {
+      if (
+        event.event !== "resume" ||
+        !["idle", "error"].includes(client.snapshot().phase)
+      )
+        return;
+      client.resetError();
+      if (!task.pending) task.reset();
+      refresh((n) => n + 1);
+    });
+  }, [client, source, waiting, task.reset, task.pending]);
   useLayoutEffect(() => {
     if (
       !authorized ||
@@ -275,18 +327,17 @@ export function Setup({
   useLayoutEffect(() => {
     if (waiting || !body.current) return;
     // The selected input and any permission error stay above the footer.
-    body.current.scrollTop =
-      source === "room" && !error ? 0 : body.current.scrollHeight;
-  }, [source, denied, error, file, mac, waiting]);
+    body.current.scrollTop = source === "room" ? 0 : body.current.scrollHeight;
+  }, [source, hint, file, mac, waiting]);
   if (!authorized) return null;
   return (
-    <div className="tx-setup tx-sheet" ref={sheet}>
+    <div className="tx-setup tx-sheet tx-entry" ref={sheet}>
       <div className="tx-title">
-        <h2>Transcribe conversation</h2>
+        <h2 tabIndex={-1}>Transcribe conversation</h2>
         <button
           type="button"
           className="tx-round"
-          aria-label="Close"
+          aria-label={waiting ? "Close" : "Close and return to message"}
           onClick={ui.close}
         >
           <XIcon size={20} />
@@ -294,32 +345,43 @@ export function Setup({
       </div>
       {waiting ? (
         <>
-          <div className="tx-settings">
-            <div className="tx-wait" role="status">
-              <LoaderCircleIcon className="spin" size={24} />
-              <div>
-                <b>Waiting for your Mac</b>
-                <p>Confirm the meeting app and microphone on your Mac.</p>
-                <small>
-                  {mac && `${mac} · `}Nothing is captured until you confirm
-                  there. Only text is sent from your Mac.
-                </small>
-              </div>
+          <div className="tx-wait" role="status">
+            <LoaderCircleIcon className="spin" size={20} />
+            <div>
+              <b>Waiting for your Mac</b>
+              <p>
+                Confirm the meeting app and microphone on{" "}
+                {mac ?? state.macName ?? "your Mac"}. Nothing is captured until
+                then.
+              </p>
+              {state.isPrivate && (
+                <small>Private · Only you can read it.</small>
+              )}
+              {(state.error || cancel.error) && (
+                <span className="tx-error" role="alert">
+                  {state.error ?? messageOf(cancel.error)}
+                </span>
+              )}
             </div>
-            {target}
-            {state.isPrivate && <small>Private · Only you can read it.</small>}
-            {(error || cancel.error) && (
-              <span className="tx-error" role="alert">
-                {error ?? messageOf(cancel.error)}
-              </span>
-            )}
           </div>
           <div className="tx-footer">
             <button
               type="button"
               className="tx-primary tx-cancel"
               disabled={cancel.pending}
-              onClick={() => cancel.run(() => client.discard())}
+              onClick={(event) => {
+                if (repeatedSetupTap(lastTap.current, event.nativeEvent))
+                  return;
+                lastTap.current = setupTap(event.nativeEvent);
+                cancel.run(async () => {
+                  await client.discard();
+                  if (
+                    sheet.current?.isConnected &&
+                    client.snapshot().phase === "idle"
+                  )
+                    ui.close();
+                });
+              }}
             >
               Cancel request
             </button>
@@ -328,141 +390,117 @@ export function Setup({
       ) : (
         <>
           <div className="tx-settings" ref={body}>
-            <div className="tx-field">
-              <strong>Audio source</strong>
-              {choices.map(([value, title, help]) => (
-                <label key={value} className="tx-source">
-                  <input
-                    type="radio"
-                    name="source"
-                    checked={source === value}
-                    disabled={busy}
-                    onChange={() => {
-                      client.resetError();
-                      task.reset();
-                      setFailure(undefined);
-                      setSource(value);
-                    }}
-                  />
-                  <span>
+            <fieldset className="tx-choices" aria-label="Audio source">
+              {choices.map(([value, title]) => (
+                <div key={value}>
+                  <label>
+                    <input
+                      type="radio"
+                      name="source"
+                      value={value}
+                      checked={source === value}
+                      disabled={busy}
+                      onChange={() => {
+                        client.resetError();
+                        task.reset();
+                        setDevices(undefined);
+                        setSource(value);
+                      }}
+                    />
                     <b>{title}</b>
-                    <small>{help}</small>
-                  </span>
-                </label>
-              ))}
-              <small>
-                {os} doesn't let apps capture another app's call audio. For a
-                call on this {device}, use the speaker or your Mac.
-              </small>
-            </div>
-            {source === "file" ? (
-              <RecordingFile file={file} select={setFile} />
-            ) : (
-              <div className="tx-field">
-                {source === "mac" ? (
-                  <>
-                    <strong>Mac</strong>
-                    <div className="tx-permission">
-                      <LaptopIcon size={20} />
-                      <b>{mac ?? "Your Mac"}</b>
-                      <span>
-                        {mac
-                          ? "Online · same account"
-                          : "Open Work System on your Mac with the same account."}
-                      </span>
-                    </div>
-                    <small>
-                      You confirm the meeting app and microphone on your Mac.
-                      Nothing is captured until then. Only text is sent from
-                      your Mac.
-                    </small>
-                  </>
-                ) : (
-                  <>
-                    <strong>Permissions</strong>
-                    <div
-                      className="tx-permission"
-                      data-denied={denied || undefined}
-                    >
-                      {denied ? (
-                        <CircleAlertIcon size={20} />
-                      ) : devices?.permission === "granted" ? (
-                        <CheckIcon size={20} />
+                  </label>
+                  {source === value && (
+                    <div className="tx-input-detail">
+                      {source === "file" ? (
+                        <RecordingFile
+                          file={file}
+                          picker={picker}
+                          onUnreadable={setUnreadable}
+                          select={(recording) => {
+                            setUnreadable(false);
+                            setFile(recording);
+                          }}
+                        />
+                      ) : source === "mac" ? (
+                        mac && (
+                          <>
+                            <div className="tx-mac">
+                              <LaptopIcon size={16} />
+                              <span className="m-ellipsis">{mac}</span>
+                              <small>Online · same account</small>
+                            </div>
+                            <p>Confirm the app and microphone on your Mac.</p>
+                          </>
+                        )
                       ) : (
-                        <CircleDashedIcon size={20} />
-                      )}
-                      <b>Microphone</b>
-                      <span>
-                        {denied
-                          ? "Off for Work System"
-                          : devices?.permission === "granted"
-                            ? "Allowed"
-                            : `${os} asks when you start.`}
-                      </span>
-                      {denied && (
-                        <button
-                          className="tx-outline"
-                          type="button"
-                          onClick={() => task.run(() => client.settings())}
-                        >
-                          Open Settings
-                        </button>
+                        !hint && <p>Use speakerphone for calls.</p>
                       )}
                     </div>
-                  </>
-                )}
-              </div>
-            )}
-            {error && (
-              <span className="tx-error" role="alert">
-                {error}
-              </span>
-            )}
+                  )}
+                </div>
+              ))}
+            </fieldset>
           </div>
           <div className="tx-footer">
-            <div>
-              <div className="tx-audience">
-                {target}
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={isPrivate}
-                    disabled={busy}
-                    onChange={(event) => setPrivate(event.target.checked)}
-                  />
-                  Private
-                </label>
-              </div>
+            <div className="tx-audience">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={isPrivate}
+                  disabled={busy}
+                  onChange={(event) => setPrivate(event.target.checked)}
+                />
+                Private
+              </label>
+              <button
+                type="button"
+                className="tx-audio-link"
+                disabled={busy}
+                onClick={() => {
+                  const height = sheet.current?.getBoundingClientRect().height;
+                  if (height === undefined) return;
+                  ui.show(
+                    "Audio and privacy",
+                    <AudioDetails
+                      height={Math.round(height)}
+                      source={source}
+                      isPrivate={isPrivate}
+                    />,
+                    { nested: true },
+                  );
+                }}
+              >
+                Audio and privacy
+                <ChevronRightIcon size={16} />
+              </button>
             </div>
+            {hint && (
+              <p
+                className="tx-hint"
+                id={hintId}
+                role={action.kind === "offline" ? "status" : "alert"}
+              >
+                {action.kind !== "offline" && <CircleAlertIcon size={16} />}
+                {hint}
+              </p>
+            )}
             <button
               type="button"
               className="tx-primary"
               disabled={disabled}
-              onClick={start}
-            >
-              {busy && <LoaderCircleIcon className="spin" size={16} />}
-              {label}
-            </button>
-            <button
-              type="button"
-              className="tx-audio-link"
-              disabled={busy}
-              onClick={() => {
-                const height = sheet.current?.getBoundingClientRect().height;
-                if (height === undefined) return;
-                ui.show(
-                  "Audio and privacy",
-                  <AudioDetails
-                    height={Math.round(height)}
-                    source={source}
-                    isPrivate={isPrivate}
-                  />,
-                  { nested: true },
-                );
+              aria-describedby={hint ? hintId : undefined}
+              onKeyDown={(event) => {
+                if (event.repeat || event.nativeEvent.isComposing)
+                  event.preventDefault();
               }}
+              onClick={activate}
             >
-              Audio and privacy
-              <ChevronRightIcon size={16} />
+              {busy ? (
+                <LoaderCircleIcon className="spin" size={16} />
+              ) : (
+                refreshDevices && <RotateCwIcon size={16} />
+              )}
+              {busy && action.kind === "start" ? "Starting…" : action.label}
             </button>
           </div>
         </>

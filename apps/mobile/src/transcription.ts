@@ -169,6 +169,27 @@ export function exchange(turns: LiveTurn[]) {
   return recent;
 }
 
+// Both names occupy one line. Give the latest turn all the remaining space
+// except for one line of the previous turn, then fit its earlier context.
+export function fitExchange(
+  latest: string,
+  previous: string | undefined,
+  {
+    maxHeight,
+    lineHeight,
+    gap,
+  }: { maxHeight: number; lineHeight: number; gap: number },
+  measure: (text: string) => number,
+) {
+  const fit = (text: string, height: number) =>
+    fitSpeech(text, (trial) => measure(trial) <= height + 1);
+  if (!previous) return [fit(latest, maxHeight - lineHeight)];
+  const room = maxHeight - gap - 2 * lineHeight;
+  const newest = fit(latest, room - lineHeight);
+  const remaining = Math.max(lineHeight, room - measure(newest));
+  return [fit(previous, remaining), newest];
+}
+
 // Prefer a complete sentence, then a clause, then a whole word. A single
 // unbroken word may be longer than the preview, so keep its newest characters.
 export function fitSpeech(text: string, fits: (value: string) => boolean) {

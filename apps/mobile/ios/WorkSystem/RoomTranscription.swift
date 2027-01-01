@@ -61,10 +61,6 @@ final class RoomTranscription: NSObject, WKScriptMessageHandler {
         self.vault = vault
     }
 
-    func foreground() {
-        Task { [vault] in try? await vault.sweep() }
-    }
-
     func install(in scripts: WKUserContentController) {
         guard let file = Bundle.main.url(forResource: "RoomTranscription", withExtension: "js"),
               let source = try? String(contentsOf: file, encoding: .utf8) else { return }
@@ -230,6 +226,7 @@ final class RoomTranscription: NSObject, WKScriptMessageHandler {
             await previous?.value
             do {
                 try Task.checkCancellation()
+                guard await session() == owner else { throw CancellationError() }
                 let reply = try await vault.apply(input, owner: owner)
                 guard await session() == owner, !Task.isCancelled else {
                     if !Task.isCancelled { fail(seq, "The workspace session changed.") }

@@ -43,6 +43,7 @@ new file mode 100644
 };
 
 const unsupportedRestore = "File restore unavailable for this harness.";
+const missingCheckpoint = "The checkpoint for this run is gone.";
 type StoryArgs = AgentFileDiffProps &
   Pick<
     AgentChangeSummaryProps,
@@ -179,9 +180,9 @@ export const CompletedRun: Story = {
   },
 };
 
-/** The originating device's previewRestore response for a completed run (04 §4-14). */
+/** A genuine preview problem still provides a reason and access to local changes. */
 export const RestoreUnavailable: Story = {
-  args: { restoreUnavailableReason: unsupportedRestore },
+  args: { restoreUnavailableReason: missingCheckpoint },
   globals: { viewport: { value: "narrow", isRotated: false } },
   parameters: { layout: "fullscreen" },
   render: ({ files, restoreUnavailableReason, onOpenFile, onOpenChanges }) => (
@@ -199,7 +200,7 @@ export const RestoreUnavailable: Story = {
     const summary = within(
       canvas.getByRole("region", { name: "Files changed" }),
     );
-    await expect(summary.getByText(unsupportedRestore)).toBeVisible();
+    await expect(summary.getByText(missingCheckpoint)).toBeVisible();
     const changes = summary.getByRole("button", { name: "View local changes" });
     changes.focus();
     await userEvent.keyboard("{Enter}");

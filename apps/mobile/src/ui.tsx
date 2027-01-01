@@ -25,6 +25,7 @@ import { messageOf } from "./api";
 import { useFileNameFit } from "./file-card-name";
 import { type MenuEntry, useAppleBar } from "./ios";
 import { appleUI, native } from "./native";
+import { useLargeReaderText } from "./reader-text";
 import { useApp } from "./workspace";
 
 export function IconButton({
@@ -349,6 +350,74 @@ export function Filter({
     </div>
   );
 }
+export function BrowsePage({
+  kind,
+  context,
+  action,
+  filter,
+  onFilter,
+  archived,
+  onArchive,
+  children,
+}: {
+  kind: "channel" | "project";
+  context?: string;
+  action?: ReactNode;
+  filter: string;
+  onFilter: (value: string) => void;
+  archived: boolean;
+  onArchive: (value: boolean) => void;
+  children: ReactNode;
+}) {
+  const { api } = useApp();
+  // Native text scaling updates the root font size, including while browsing.
+  const large = useLargeReaderText(true, false, 22);
+  return (
+    <Page
+      header={
+        <>
+          <Header title={`Browse ${kind}s`} context={context} action={action} />
+          <div
+            className={
+              kind === "project"
+                ? "page-head tight project-filter"
+                : "page-head tight"
+            }
+          >
+            <Filter
+              value={filter}
+              placeholder={`Find a ${kind}`}
+              onChange={onFilter}
+            />
+            <fieldset className="f-seg wide browse-segments" aria-label="Show">
+              {["Active", "Archived"].map((s, i) => (
+                <button
+                  type="button"
+                  key={s}
+                  aria-pressed={archived === !!i}
+                  onClick={() => onArchive(!!i)}
+                >
+                  {api.platform === "android" && archived === !!i && (
+                    <CheckIcon size={18} aria-hidden />
+                  )}
+                  {s}
+                </button>
+              ))}
+            </fieldset>
+          </div>
+        </>
+      }
+    >
+      <section
+        aria-label={kind === "project" ? "Projects" : "Channels"}
+        data-text={large ? "large" : undefined}
+      >
+        {children}
+      </section>
+    </Page>
+  );
+}
+
 export function useDebounced(value: string, delay = 240) {
   const [text, setText] = useState(value);
   useEffect(() => {
@@ -598,6 +667,7 @@ export type SheetContent = {
   canDismiss?: () => boolean;
   title: string;
   body: ReactNode;
+  grab?: ReactNode;
   large?: boolean;
   fullScreen?: boolean;
   dialog?: boolean;
@@ -646,8 +716,15 @@ export function Sheet({
       ".m-sheet-body:not([hidden])",
     );
     if (!dialog || !scroller) return;
-    if (!scroller.contains(document.activeElement))
-      dialog.focus({ preventScroll: true });
+    if (!scroller.contains(document.activeElement)) {
+      // Keep touch focus on the dialog. Refocusing the grab button here
+      // makes WebKit paint a keyboard outline immediately after a tap.
+      const control =
+        sheet?.grab &&
+        document.documentElement.dataset.input === "keyboard" &&
+        dialog.querySelector<HTMLButtonElement>(".m-sheet-grab > button");
+      (control || dialog).focus({ preventScroll: true });
+    }
     const sync = () =>
       scroller.classList.toggle(
         "fade-end",
@@ -669,6 +746,24 @@ export function Sheet({
       ref={layer}
       aria-labelledby="m-sheet-title"
       onKeyDown={(event) => {
+        // WebKit can skip the first button when tabbing from a dialog.
+        if (
+          sheet.grab &&
+          event.key === "Tab" &&
+          !event.shiftKey &&
+          !event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          event.target === event.currentTarget
+        ) {
+          const button = event.currentTarget.querySelector<HTMLButtonElement>(
+            ".m-sheet-grab > button",
+          );
+          if (button) {
+            event.preventDefault();
+            button.focus({ preventScroll: true });
+          }
+        }
         if (event.key === "Escape" && !event.nativeEvent.isComposing) {
           event.preventDefault();
           back();
@@ -694,7 +789,15 @@ export function Sheet({
           className="m-sheet-grab"
           onPointerDown={(e) => {
             grab.current = e.clientY;
-            e.currentTarget.setPointerCapture(e.pointerId);
+            // Capture on the button itself so a tap still clicks it after release.
+            const target =
+              sheet.grab && e.target instanceof Element
+                ? e.target
+                : e.currentTarget;
+            target.setPointerCapture(e.pointerId);
+          }}
+          onPointerCancel={() => {
+            grab.current = undefined;
           }}
           onPointerUp={(e) => {
             if (grab.current !== undefined && e.clientY - grab.current > 55)
@@ -702,7 +805,7 @@ export function Sheet({
             grab.current = undefined;
           }}
         >
-          <span />
+          {sheet.grab ?? <span />}
         </div>
         <header>
           {sheets.length > 1 && !sheet.dialog && (

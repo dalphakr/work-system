@@ -56,6 +56,7 @@ import {
   SummarySection,
 } from "@work-system/ui/patterns/pr/summary";
 import { ThreadFileList } from "@work-system/ui/patterns/thread/thread-file-list";
+import { threadPaddingX } from "@work-system/ui/patterns/thread/thread-parts";
 import { ThreadRow } from "@work-system/ui/patterns/thread/thread-row";
 import { ThreadScreen } from "@work-system/ui/screens/thread/thread-screen";
 import {
@@ -117,11 +118,7 @@ import {
 } from "./change-preview";
 import { projectKey, useAction, useData } from "./data";
 import { dataMergeBlock, dataStatusBlock } from "./data-apply";
-import {
-  draftDataComment,
-  PendingDataComment,
-  SavedReviewDataComment,
-} from "./data-review-comments";
+import { draftDataComment, PendingDataComment } from "./data-review-comments";
 import { DataUpdateActivity } from "./data-update-activity";
 import { useDataVersionAction } from "./data-version-actions";
 import { DataPullThread } from "./device-pull-detail";
@@ -146,6 +143,7 @@ import {
   reviewTime,
 } from "./review-activity";
 import { ReviewComposer } from "./review-composer";
+import { DataDiffNote, reviewDataNotes } from "./review-data-context";
 import { type DraftAnchor, draftPosition, useReviewDiff } from "./review-diff";
 import {
   InlineReviewBody,
@@ -158,6 +156,7 @@ import { ReviewMenu, ReviewPostMenu } from "./review-menu";
 import { DirectMerge, useMerging } from "./review-merge";
 import { PullShares } from "./shares";
 import { TabletReview, useTabletOnline } from "./tablet-review";
+import { useDataDiffJump } from "./use-data-diff-jump";
 
 export { Reviews } from "./review-list";
 
@@ -417,7 +416,10 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
     reviewDetails.timeline,
     {
       pullId,
-      ...(q.data?.dataVersion && { includeDataComments: true }),
+      ...(q.data?.dataVersion && {
+        includeDataComments: true,
+        includeDataContext: true,
+      }),
     },
     !!q.data,
   );
@@ -426,8 +428,9 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
     extendedTimeline.error instanceof CommandError &&
     extendedTimeline.error.status === 400 &&
     extendedTimeline.error.code === "invalid_input" &&
-    refusedInput(extendedTimeline.error) ===
-      'Unrecognized key: "includeDataComments"';
+    /^Unrecognized keys?: "includeDataComments"(?:, "includeDataContext")?$/.test(
+      refusedInput(extendedTimeline.error),
+    );
   const legacyTimeline = useData(
     p,
     reviewDetails.timeline,
@@ -525,24 +528,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
     const member = memberById(id);
     return { name: member?.name ?? id, avatarSrc: member?.avatar ?? undefined };
   }
-  useEffect(() => {
-    if (
-      section === "diff" &&
-      dataTarget &&
-      !dataSummary.isFetching &&
-      dataSummary.isSuccess
-    ) {
-      document
-        .getElementById(formId + "-data-" + dataTarget)
-        ?.scrollIntoView({ block: "start" });
-    }
-  }, [
-    formId,
-    section,
-    dataTarget,
-    dataSummary.isFetching,
-    dataSummary.isSuccess,
-  ]);
+  const dataJump = useDataDiffJump(section === "diff");
   const action = useAction(p);
   const stateKey = [...projectKey(p), "pull-state", pullId];
   const stateChanging =
@@ -1427,12 +1413,38 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
     )
       ? (privateReviews.data?.reviews ?? [])
       : [];
+  const currentSummary =
+    dataSummary.isSuccess &&
+    dataSummary.fetchStatus === "idle" &&
+    !unavailable &&
+    dataSummary.data.dataVersion === pr.dataVersion
+      ? dataSummary.data
+      : undefined;
   const readableData = new Set(
-    dataSummary.isSuccess && !dataSummary.isFetching && !unavailable
-      ? dataSummary.data.databases.flatMap((db) =>
-          db.access === "visible" ? [db.rdbId] : [],
-        )
-      : [],
+    currentSummary?.databases.flatMap((db) =>
+      db.access === "visible" ? [db.rdbId] : [],
+    ),
+  );
+  function openDataTarget(id: string, noteId?: string) {
+    setActive(undefined);
+    dataJump.request(id, noteId);
+    setDataError("");
+    setSection("diff");
+  }
+  const saved =
+    currentSummary &&
+    timeline.isSuccess &&
+    timeline.fetchStatus === "idle" &&
+    replies.isSuccess &&
+    replies.fetchStatus === "idle" &&
+    q.fetchStatus === "idle"
+      ? timeline.data
+      : undefined;
+  const savedNotes = reviewDataNotes(
+    pullId,
+    currentSummary,
+    saved?.dataComments,
+    { replies: replies.data?.threads, reviews: saved?.reviews, person },
   );
   const reviewNotes = new Map<string, ReactNode[]>();
   function addReviewNote(id: string, node: ReactNode) {
@@ -1440,17 +1452,17 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
     if (notes) notes.push(node);
     else reviewNotes.set(id, [node]);
   }
-  if (!timeline.isFetching && !timeline.isError)
-    for (const [i, note] of (timeline.data?.dataComments ?? []).entries()) {
-      if (!note.outdated && readableData.has(note.data_anchor.rdb))
-        addReviewNote(
-          note.data_anchor.changeId,
-          <SavedReviewDataComment
-            key={note.threadId ?? note.reviewId + ":" + i}
-            comment={note}
-          />,
-        );
-    }
+  for (const [i, { comment: note, targetId, byline }] of savedNotes.entries()) {
+    if (targetId)
+      addReviewNote(
+        note.data_anchor.changeId,
+        <DataDiffNote
+          key={note.threadId ?? note.reviewId + ":" + i}
+          comment={note}
+          byline={byline}
+        />,
+      );
+  }
   for (const note of dataNotes) {
     if (
       canWriteReview &&
@@ -1699,7 +1711,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
   ];
   return (
     <ThreadScreen
-      className="flex-1 overflow-hidden"
+      className="flex-1 overflow-clip"
       composer={
         <div className="flex max-h-[50%] min-w-0 shrink-0 flex-col">
           {joinReviewChannel ? (
@@ -2049,11 +2061,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
                       pullId={pr.threadId}
                       version={pr.dataVersion}
                       summary={dataSummary}
-                      onTargetSelect={(targetId) => {
-                        selectDataTarget(targetId);
-                        setDataError("");
-                        setSection("diff");
-                      }}
+                      onTargetSelect={openDataTarget}
                     />
                   ) : null}
                 </>
@@ -2227,12 +2235,14 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
         </SummarySection>
       )}
       {section === "summary" && currentData ? (
-        <PullDatabaseSummary
-          summary={currentData}
-          fileGroupCount={fileGroupCount}
-          total={summaryGroupCount}
-          sections={summarySections}
-        />
+        <div className={threadPaddingX[reviewSize]}>
+          <PullDatabaseSummary
+            summary={currentData}
+            fileGroupCount={fileGroupCount}
+            total={summaryGroupCount}
+            sections={summarySections}
+          />
+        </div>
       ) : null}
       {section === "comments" && currentData && currentData.dataVersion > 1 ? (
         <DataUpdateActivity
@@ -2302,20 +2312,12 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
               command: p.command,
               projectId: pr.projectId,
             }}
-            timeline={
-              timeline.isFetching
-                ? {
-                    ...timeline.data,
-                    dataComments: undefined,
-                    hiddenDataComments: undefined,
-                  }
-                : {
-                    ...timeline.data,
-                    dataComments: timeline.data.dataComments?.filter(
-                      (comment) => readableData.has(comment.data_anchor.rdb),
-                    ),
-                  }
-            }
+            timeline={timeline.data}
+            reviewData={{
+              notes: savedNotes,
+              hidden: saved?.hiddenDataComments,
+              select: openDataTarget,
+            }}
             threads={replies.data.threads}
             privateReviews={visiblePrivate
               .filter(
@@ -2521,7 +2523,7 @@ function PullReview(p: ScreenProps & { storageKey: string }) {
             pullId={pullId}
             version={pr.dataVersion}
             reviewNotes={reviewNotes}
-            prefix={formId + "-data-"}
+            jump={dataJump.jump}
             head={head}
             onDataComment={
               canWriteReview &&

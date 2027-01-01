@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { transcriptionClient } from "../src/transcription-client.ts";
+import { capture } from "../src/transcription-media.ts";
+import { recognizeMeeting } from "../src/transcription-processing.ts";
 import { transcriptionCommands as commands } from "../src/transcriptions.ts";
 
 const room = { channelId: "review", source: "room", isPrivate: true };
+const system = { ...room, source: "call", appId: "system-audio" };
+const playback = { ...system, microphoneId: "off" };
 const workspace = {
   scope: "workspace",
   selectionKey: "chosen",
@@ -41,6 +45,7 @@ async function until(check) {
 
 function recorder(t, platform = "mac") {
   const saved = new Map();
+  const preferences = new Map();
   const writes = [];
   const prompts = [];
   const posts = [];
@@ -48,6 +53,11 @@ function recorder(t, platform = "mac") {
   const page = new EventTarget();
   let captureId;
   const state = {
+    devices: { microphones: [], apps: [], permission: "granted" },
+    starts: [],
+    pauses: [],
+    resumes: [],
+    readTracks: [],
     final: 0,
     stops: 0,
     prepares: 0,
@@ -62,7 +72,7 @@ function recorder(t, platform = "mac") {
   };
   const host = {
     async devices() {
-      return { microphones: [], apps: [], permission: "granted" };
+      return state.devices;
     },
     async prepareSpeech() {
       state.prepares++;
@@ -75,25 +85,54 @@ function recorder(t, platform = "mac") {
       }
       return [{ startMs: 0, endMs: 800, text: "Keep the current release." }];
     },
-    async start({ id }) {
-      captureId = id;
+    async start(input) {
+      state.starts.push(input);
+      captureId = input.id;
+    },
+    async pause(id) {
+      state.pauses.push(id);
+    },
+    async resume(id) {
+      state.resumes.push(id);
     },
     async stop() {
       state.stops++;
       await state.stopGate;
     },
-    async vault({ op, id, meta, track, startMs, pcm }) {
+    async vault({
+      op,
+      id,
+      meta,
+      track,
+      startMs,
+      pcm,
+      workspaceId,
+      memberId,
+      deleteAfterOrganizing,
+    }) {
+      const account = JSON.stringify([workspaceId, memberId]);
+      if (op === "retention") {
+        preferences.set(account, deleteAfterOrganizing);
+        return { deleteAfterOrganizing };
+      }
       if (op === "list")
-        return { rows: [...saved.values()].map((r) => JSON.stringify(r.meta)) };
+        return {
+          rows: [...saved.values()].map((r) => JSON.stringify(r.meta)),
+          deleteAfterOrganizing: preferences.get(account) ?? false,
+        };
       if (op === "forget") saved.delete(id);
       else if (op === "save" || op === "append") {
         const next = JSON.parse(meta);
+        // RecordingVault.swift rejects fields outside its metadata allowlist.
+        assert.equal("systemAudio" in next, false);
+        assert.equal("microphoneOff" in next, false);
         if (state.beforeSave) await state.beforeSave(next);
         const chunks = saved.get(id)?.chunks ?? [];
         if (op === "append") chunks.push({ track, startMs, pcm });
         writes.push(next);
         saved.set(id, { meta: next, chunks });
       } else if (op === "read") {
+        state.readTracks.push(track);
         state.reads++;
         return {
           chunks: saved.get(id).chunks.filter((x) => x.track === track),
@@ -120,6 +159,10 @@ function recorder(t, platform = "mac") {
       return { text: plan };
     },
     async command(def, raw) {
+      assert.doesNotMatch(
+        JSON.stringify(raw),
+        /"(?:systemAudio|microphoneOff|appId|microphoneId|pcm|track)"\s*:/,
+      );
       assert.equal("expires" in raw, false);
       if (def !== commands.create) assert.equal("incomplete" in raw, false);
       const input = def.input.parse(raw);
@@ -179,16 +222,17 @@ function recorder(t, platform = "mac") {
     prompts,
     posts,
     client: open(),
+    options,
     sent: (command) =>
       events.filter(([def]) => def === command).map(([, input]) => input),
-    send(track = "mic") {
+    send(track = "mic", startMs = 0) {
       page.dispatchEvent(
         new CustomEvent("work-system-transcription", {
           detail: {
             id: captureId,
             type: "audio",
             track,
-            startMs: 0,
+            startMs,
             pcm: Buffer.from(samples.buffer).toString("base64"),
           },
         }),
@@ -225,6 +269,187 @@ function recorder(t, platform = "mac") {
   return f;
 }
 
+test("only an explicit, currently supported Mac call can request system sound", async (t) => {
+  const { client, state, prompts } = recorder(t);
+  state.devices = {
+    permission: "denied",
+    systemAudio: true,
+    apps: [{ id: "system-audio", name: "Invalid app" }],
+    microphones: [{ id: "off", name: "Invalid mic" }],
+  };
+  assert.deepEqual(await client.devices(), {
+    permission: "denied",
+    systemAudio: true,
+    apps: [],
+    microphones: [],
+  });
+  await assert.rejects(client.start({ ...room, source: "call" }), /source/);
+  for (const source of ["mac", "room", "file"])
+    await assert.rejects(client.start({ ...playback, source }), /Mac/);
+  for (const input of [room, { ...system, appId: "meeting" }])
+    await assert.rejects(
+      client.start({ ...input, microphoneId: "off" }),
+      /microphone/,
+    );
+  for (const systemAudio of [undefined, false, "true"]) {
+    state.devices.systemAudio = systemAudio;
+    await assert.rejects(client.start(playback), /unavailable/);
+    client.resetError();
+  }
+  await assert.rejects(
+    capture(playback, assert.fail, assert.fail, "attachment"),
+    /Mac/,
+  );
+  assert.deepEqual(state.starts, []);
+  assert.equal(state.prepares, 0);
+  assert.deepEqual(prompts, []);
+});
+
+for (const platform of ["web", "ipad", "ios", "android"]) {
+  test(`${platform} cannot discover, start or accept system capture even with a native bridge`, async (t) => {
+    const f = recorder(t, platform);
+    f.state.devices.systemAudio = true;
+    assert.equal((await f.client.devices()).systemAudio, undefined);
+    await assert.rejects(f.client.start(system), /Mac/);
+    await assert.rejects(f.client.start({ ...playback, source: "mac" }), /Mac/);
+    await assert.rejects(paired(f, true, { appId: system.appId }), /Mac/);
+    assert.deepEqual(f.sent(commands.request), []);
+    assert.deepEqual(f.sent(commands.sync), []);
+    assert.deepEqual(f.state.starts, []);
+  });
+}
+
+test("a Mac without a bridge cannot fall back to a browser picker or microphone", async (t) => {
+  const f = recorder(t);
+  Reflect.deleteProperty(globalThis, "workSystemTranscription");
+  await assert.rejects(f.client.start(playback), /Mac/);
+  await assert.rejects(capture(system, assert.fail, assert.fail), /Mac/);
+  await assert.rejects(
+    capture({ ...room, microphoneId: "off" }, assert.fail, assert.fail),
+    /microphone/,
+  );
+  assert.deepEqual(f.state.starts, []);
+});
+
+test("system only keeps the app track from live captions through pause, Stop and local model choice", async (t) => {
+  const f = recorder(t);
+  const { client, state } = f;
+  state.devices = { ...state.devices, systemAudio: true, permission: "denied" };
+  await client.start(playback);
+  const rootId = client.snapshot().rootId;
+  const [{ id, ...input }] = state.starts;
+  assert.deepEqual(input, {
+    source: "call",
+    appId: "system-audio",
+    microphoneId: "off",
+  });
+  f.send("app");
+  f.send("app", 1000);
+  f.send("app", 2000);
+  await until(() => client.snapshot().turns.length);
+  assert.notEqual(client.snapshot().turns[0].speaker.id, "me");
+  await client.pause();
+  assert.equal(client.snapshot().phase, "paused");
+  assert.equal(client.snapshot().systemAudio, true);
+  assert.equal(client.snapshot().microphoneOff, true);
+  await client.resume();
+  assert.deepEqual(state.pauses, [id]);
+  assert.deepEqual(state.resumes, [id]);
+  assert.equal(state.starts.length, 1);
+  assert.equal(client.snapshot().microphoneOff, true);
+  assert.deepEqual(state.readTracks, ["app"]);
+  assert.equal(state.final, 0);
+  await client.stop();
+  await until(() => f.posts.length);
+  assert.equal(client.snapshot().systemAudio, undefined);
+  assert.equal(client.snapshot().microphoneOff, undefined);
+  assert.equal(f.sent(commands.create)[0].source, "call");
+  assert.equal(f.sent(commands.create)[0].model, null);
+  assert.equal(f.prompts[0].incomplete, undefined);
+  assert.equal(state.final, 0);
+  await client.organize(rootId, workspace);
+  await until(() => f.sent(commands.complete).length);
+  const [{ result }] = f.sent(commands.complete);
+  assert.equal(result.turns.length, 1);
+  assert.notEqual(result.turns[0].speaker, "me");
+  assert.deepEqual(state.readTracks, ["app", "app"]);
+  assert.equal(state.final, 1);
+  assert.deepEqual(f.sent(commands.create).at(-1).model, workspace);
+});
+
+test("mixed capture keeps both inputs and never carries system selection into other recordings", async (t) => {
+  const f = recorder(t);
+  const { client, state } = f;
+  state.devices.systemAudio = true;
+  for (const microphoneId of [undefined, "default", "mic-41"]) {
+    await client.start({ ...system, microphoneId });
+    assert.equal(state.starts.at(-1).microphoneId, microphoneId);
+    assert.equal(client.snapshot().systemAudio, true);
+    assert.equal(client.snapshot().microphoneOff, undefined);
+    f.send("app");
+    f.send("mic");
+    await setImmediate();
+    const { meta, chunks } = f.saved.get(client.snapshot().rootId);
+    assert.deepEqual(
+      chunks.map(({ track }) => track),
+      ["app", "mic"],
+    );
+    assert.deepEqual(await decodedTracks(meta), ["mic", "app"]);
+    await client.discard();
+  }
+  const app = { ...system, appId: "meeting", microphoneId: "mic-41" };
+  await client.start(app);
+  assert.equal(client.snapshot().systemAudio, undefined);
+  assert.equal(state.starts.at(-1).appId, "meeting");
+  f.send("app");
+  f.send("mic");
+  await setImmediate();
+  const { meta } = f.saved.get(client.snapshot().rootId);
+  assert.equal("systemAudio" in meta, false);
+  assert.equal("microphoneOff" in meta, false);
+  assert.deepEqual(await decodedTracks(meta), ["mic", "app"]);
+  await client.discard();
+  await client.start(room);
+  assert.equal(state.starts.at(-1).appId, undefined);
+  assert.equal(state.starts.at(-1).microphoneId, undefined);
+  await client.discard();
+  const voice = await client.recordVoice(assert.fail);
+  assert.equal(state.starts.at(-1).source, "room");
+  assert.equal(state.starts.at(-1).appId, undefined);
+  assert.equal(state.starts.at(-1).microphoneId, undefined);
+  await voice.cancel();
+});
+
+async function decodedTracks(row) {
+  const tracks = [];
+  await recognizeMeeting(row, new AbortController().signal, {
+    async resetForFinal() {},
+    async recognize(track, pcm) {
+      assert.deepEqual(pcm, samples);
+      tracks.push(track);
+      return [];
+    },
+    async organize(turns) {
+      return { turns };
+    },
+    dispose() {},
+  });
+  return tracks;
+}
+
+test("an unexpected microphone frame fails closed before decoding or saving it", async (t) => {
+  const f = recorder(t);
+  f.state.devices.systemAudio = true;
+  await f.client.start(playback);
+  f.send("mic");
+  assert.equal(f.client.snapshot().phase, "paused");
+  assert.equal(f.client.snapshot().cannotResume, true);
+  assert.equal(f.state.stops, 1);
+  assert.deepEqual(f.saved.get(f.client.snapshot().rootId).chunks, []);
+  assert.deepEqual(f.state.readTracks, []);
+  await f.client.discard();
+});
+
 test("Stop opens selection synchronously, queues an immediate choice and releases capture before a slow receipt", async (t) => {
   const f = recorder(t);
   const { client, state, prompts, writes } = f;
@@ -250,7 +475,6 @@ test("Stop opens selection synchronously, queues an immediate choice and release
       rootId: id,
       channelId: "review",
       isPrivate: true,
-      expires: f.saved.get(id).meta.expires,
     },
   ]);
   assert.equal(state.stops, 1);
@@ -292,7 +516,7 @@ test("Stop opens selection synchronously, queues an immediate choice and release
     writes.find((row) => row.model),
     { ...rest, model: queuedModel },
   );
-  assert.equal(f.saved.has(id), false);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
   await client.discard();
 });
 
@@ -335,7 +559,7 @@ test("dismissal, null retry, reconnect and relaunch never authorize or prompt ag
   f.assertWaiting();
   f.state.create = async () => "ready";
   await f.client.retry(id);
-  assert.equal(f.saved.size, 0);
+  assert.equal(f.saved.get(id).meta.state, "archived");
   assert.equal(await f.client.getSelection(id), undefined);
   f.assertWaiting();
 });
@@ -368,7 +592,7 @@ test("offline Organize survives relaunch, keeps exact personal IDs and waits for
   assert.equal(await f.client.getSelection(id), undefined);
   assert.equal(f.prompts.length, 1);
   approval.resolve("receiving");
-  await until(() => !f.saved.size);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
   assert.equal(f.state.personal.length, 1);
   assert.equal(f.state.personal[0].aiModelId, personal.aiModelId);
   assert.equal(f.state.personal[0].modelId, personal.modelId);
@@ -407,10 +631,7 @@ test("file selection precedes decoding and a rejected route reopens without fall
   assert.equal("expires" in f.prompts[0], false);
   assert.deepEqual(await f.client.getSelection(rootId), f.prompts[0]);
   await until(() => decoding);
-  const selection = {
-    ...f.prompts[0],
-    expires: f.saved.get(rootId).meta.expires,
-  };
+  const selection = f.prompts[0];
   assert.deepEqual(await f.client.getSelection(rootId), selection);
   decode.resolve();
   await start;
@@ -442,20 +663,20 @@ test("file selection precedes decoding and a rejected route reopens without fall
   f.assertWaiting();
   f.state.create = async () => "receiving";
   await f.client.organize(rootId, workspace);
-  await until(() => !f.saved.size);
+  await until(() => f.saved.get(rootId)?.meta.state === "archived");
   assert.equal(f.sent(commands.complete).length, 1);
   assert.equal(f.sent(commands.create).length, 4);
   assert.deepEqual(f.sent(commands.create)[2], f.sent(commands.create)[0]);
 });
 
-async function paired(f, isPrivate = true) {
+async function paired(f, isPrivate = true, inputs = { appId: "meeting" }) {
   f.state.pairedPrivate = isPrivate;
   const close = f.client.host("Recording Mac");
   await until(() => f.client.snapshot().request);
   close();
   await f.client.accept({
     id: f.state.pairedId,
-    appId: "meeting",
+    ...inputs,
     isPrivate: false,
   });
   f.send("app");
@@ -465,6 +686,62 @@ async function paired(f, isPrivate = true) {
   if (isPrivate)
     await assert.rejects(f.client.setPrivate(false), /stays private/);
 }
+
+test("the accepting Mac owns system-only consent and can recover without reopening inputs", async (t) => {
+  const f = recorder(t);
+  const { state } = f;
+  state.devices.systemAudio = true;
+  await paired(f, true, { appId: system.appId, microphoneId: "off" });
+  const id = state.pairedId;
+  assert.equal(f.client.snapshot().source, "mac");
+  assert.equal(f.client.snapshot().microphoneOff, true);
+  assert.equal(state.starts[0].source, "call");
+  assert.equal(state.starts[0].microphoneId, "off");
+  assert.equal(state.starts[0].appId, "system-audio");
+  const saved = structuredClone(f.saved.get(id));
+  await f.client.discard();
+  f.saved.set(id, saved);
+  state.phase = "stopping";
+  state.devices.systemAudio = false;
+  f.restart();
+  await until(() => f.client.snapshot().phase === "paused");
+  // The interrupted job has no active source. Re-open only stored audio.
+  assert.equal(f.client.snapshot().systemAudio, undefined);
+  assert.equal(f.client.snapshot().microphoneOff, undefined);
+  assert.equal(f.client.snapshot().cannotResume, true);
+  await f.client.resume();
+  assert.deepEqual(state.resumes, []);
+  assert.equal(state.starts.length, 1);
+  await f.client.stop();
+  await until(() => f.posts.length);
+  f.assertWaiting();
+  const [post] = f.sent(commands.create);
+  assert.equal(post.source, "mac");
+  assert.equal(post.stopPermit, "frozen");
+  assert.equal(post.isPrivate, true);
+  assert.equal(post.incomplete, true);
+  await f.client.organize(id, workspace);
+  await until(() => f.sent(commands.complete).length);
+  assert.deepEqual(state.readTracks, ["mic", "app"]);
+  assert.notEqual(f.sent(commands.complete)[0].result.turns[0].speaker, "me");
+  assert.equal(state.starts.length, 1);
+  assert.equal(state.final, 1);
+});
+
+test("paired mixed system audio and older one-track calls decode only recorded data", async (t) => {
+  const f = recorder(t);
+  f.state.devices.systemAudio = true;
+  await paired(f, false, { appId: system.appId, microphoneId: "mic-12" });
+  assert.equal(f.client.snapshot().systemAudio, true);
+  assert.equal(f.client.snapshot().microphoneOff, undefined);
+  assert.equal(f.state.starts[0].microphoneId, "mic-12");
+  const { meta } = f.saved.get(f.state.pairedId);
+  assert.deepEqual(await decodedTracks(meta), ["app"]);
+  f.send("mic");
+  await setImmediate();
+  assert.deepEqual(await decodedTracks(meta), ["mic", "app"]);
+  await f.client.discard();
+});
 
 test("remote Stop opens only on the recording Mac before input closes and preserves the private permit", async (t) => {
   t.mock.timers.enable({ apis: ["setInterval"] });
@@ -481,7 +758,6 @@ test("remote Stop opens only on the recording Mac before input closes and preser
       rootId: id,
       channelId: "review",
       isPrivate: true,
-      expires: f.saved.get(id).meta.expires,
     },
   ]);
   assert.equal(f.state.stops, 1);
@@ -532,7 +808,7 @@ test("an interrupted recording Mac recovers privately and needs Stop, without as
   assert.equal(await f.client.getSelection(id), undefined);
   const stop = f.client.stop();
   assert.equal(f.prompts.length, 1);
-  assert.equal(f.prompts[0].expires, expires);
+  assert.equal("expires" in f.prompts[0], false);
   assert.equal(f.prompts[0].incomplete, true);
   await stop;
   await until(() => f.posts.length);
@@ -597,15 +873,8 @@ test("a lost selection response retains the confirmed workspace choice and never
   assert.equal(f.state.final, 1);
 });
 
-test("expired and revoked local recordings cannot be selected or dispatch text", async (t) => {
+test("revocation archives an unbound original without dispatching text", async (t) => {
   const f = recorder(t);
-  const expired = await f.start();
-  await f.client.stop();
-  await until(() => f.posts.includes(expired));
-  f.saved.get(expired).meta.expires = Date.now() - 1;
-  assert.equal(await f.client.getSelection(expired), undefined);
-  await assert.rejects(f.client.organize(expired, workspace), /recording/);
-  assert.equal(f.saved.has(expired), false);
   const id = await f.start();
   await f.client.stop();
   await until(() => f.posts.includes(id));
@@ -613,7 +882,7 @@ test("expired and revoked local recordings cannot be selected or dispatch text",
     throw Object.assign(new Error("No access"), { code: "forbidden" });
   };
   await f.client.organize(id, workspace);
-  await until(() => !f.saved.size);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
   assert.equal(await f.client.getSelection(id), undefined);
   f.assertWaiting();
 });
@@ -630,7 +899,6 @@ test("a private audience update in flight cannot delay the prompt or post public
       rootId: id,
       channelId: room.channelId,
       isPrivate: true,
-      expires: f.saved.get(id).meta.expires,
     },
   ]);
   assert.equal(f.state.stops, 1);
@@ -664,7 +932,7 @@ test("a failed acceptance save never starts processing and retries the same expl
   assert.equal("model" in f.saved.get(id).meta, false);
   f.state.beforeSave = undefined;
   f.restart();
-  await until(() => !f.saved.size);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
   assert.deepEqual(
     f.sent(commands.create).map(({ model }) => model),
     [null, workspace, workspace],
@@ -764,7 +1032,6 @@ test("host-initiated public Stop shows the public audience and preserves the pai
       rootId: id,
       channelId: room.channelId,
       isPrivate: false,
-      expires: f.saved.get(id).meta.expires,
     },
   ]);
   assert.deepEqual(await f.client.getSelection(id), f.prompts[0]);
@@ -940,4 +1207,208 @@ test("a lost bind followed by a stale route keeps the paid choice until the pinn
   assert.equal(f.state.final, 1);
   assert.equal(f.sent(commands.organize).length, 1);
   assert.equal(f.sent(commands.complete).length, 1);
+});
+
+test("archived originals are scoped, terminal, and removed only by an explicit local delete", async (t) => {
+  const f = recorder(t);
+  const { client } = f;
+  const changed = t.mock.fn();
+  const unsubscribe = client.subscribeRetention(changed);
+  assert.deepEqual(await client.getRecordingRetention(), {
+    deleteAfterOrganizing: false,
+    originals: [],
+  });
+  const id = await f.start();
+  await assert.rejects(client.deleteOriginal(id), /not available/);
+  await client.stop();
+  await until(() => f.posts.includes(id));
+  await assert.rejects(client.deleteOriginal(id), /not available/);
+  await client.organize(id, workspace);
+  await until(() => changed.mock.callCount() === 1);
+  const saved = f.saved.get(id);
+  assert.equal(saved.meta.state, "archived");
+  assert.deepEqual(saved.meta.model, workspace);
+  assert.ok(saved.chunks.length);
+  const original = {
+    rootId: id,
+    channelId: room.channelId,
+    durationMs: saved.meta.durationMs,
+    recordedAt: saved.meta.recordedAt,
+    isPrivate: true,
+    incomplete: false,
+    source: "room",
+  };
+  assert.deepEqual((await client.getRecordingRetention()).originals, [
+    original,
+  ]);
+  unsubscribe();
+  const count = f.sent(commands.create).length;
+  await client.setDeleteAfterOrganizing(true);
+  assert.equal(changed.mock.callCount(), 1);
+  for (const other of [{ memberId: "other" }, { workspaceId: "other" }]) {
+    const peer = transcriptionClient({ ...f.options, ...other });
+    assert.deepEqual(await peer.getRecordingRetention(), {
+      deleteAfterOrganizing: false,
+      originals: [],
+    });
+    await assert.rejects(peer.deleteOriginal(id), /not available/);
+    peer.dispose();
+  }
+  f.restart();
+  await assert.rejects(client.getRecordingRetention(), /Reopen/);
+  await assert.rejects(client.deleteOriginal(id), /Reopen/);
+  assert.deepEqual(await f.client.getRecordingRetention(), {
+    deleteAfterOrganizing: true,
+    originals: [original],
+  });
+  assert.equal(await f.client.getSelection(id), undefined);
+  await assert.rejects(f.client.organize(id, workspace), /recording/);
+  await assert.rejects(f.client.retry(id), /recording/);
+  await f.client.deleteOriginal(id);
+  f.restart();
+  assert.deepEqual((await f.client.getRecordingRetention()).originals, []);
+  assert.equal(f.saved.has(id), false);
+  assert.equal(f.sent(commands.create).length, count);
+  assert.equal(f.sent(commands.complete).length, 1);
+  assert.equal(f.sent(commands.organize).length, 1);
+});
+
+test("opt-in applies to subsequent successful delivery only, even across restarts", async (t) => {
+  const f = recorder(t, "android");
+  const first = await f.start();
+  await f.client.stop();
+  await f.client.organize(first, workspace);
+  await until(() => f.saved.get(first)?.meta.state === "archived");
+  await f.client.setDeleteAfterOrganizing(true);
+  f.restart();
+  const id = await f.start();
+  await f.client.stop();
+  await until(() => f.posts.includes(id));
+  await f.client.retry(id);
+  assert.ok(f.saved.get(id).chunks.length);
+  await f.client.organize(id, workspace);
+  await until(() => !f.saved.has(id));
+  assert.equal(f.sent(commands.complete).length, 2);
+  assert.equal(f.saved.get(first).meta.state, "archived");
+  await f.client.setDeleteAfterOrganizing(false);
+  const last = await f.start();
+  await f.client.stop();
+  await f.client.organize(last, workspace);
+  await until(() => f.saved.get(last)?.meta.state === "archived");
+  assert.equal(f.saved.size, 2);
+});
+
+test("legacy unbound failure requires the exact selecting receipt and a new explicit choice", async (t) => {
+  const f = recorder(t);
+  const id = await f.start();
+  await f.client.stop();
+  await until(() => f.posts.includes(id));
+  const saved = f.saved.get(id).meta;
+  saved.state = "failed";
+  saved.expires = Date.now() - 90 * 86400000;
+  saved.source = "mac";
+  saved.stopPermit = "signed-stop";
+  saved.incomplete = true;
+  f.restart();
+  f.state.create = async () => "failed";
+  assert.equal(await f.client.getSelection(id), undefined);
+  f.state.create = async () => {
+    throw new TypeError("Offline");
+  };
+  assert.equal(await f.client.getSelection(id), undefined);
+  await assert.rejects(f.client.organize(id, workspace), /recording/);
+  assert.equal(f.saved.get(id).meta.state, "failed");
+  f.state.create = async ({ model }) => (model ? "receiving" : "selecting");
+  const selection = await f.client.getSelection(id);
+  assert.deepEqual(selection, {
+    rootId: id,
+    channelId: saved.channelId,
+    isPrivate: true,
+    incomplete: true,
+  });
+  const receipt = f.sent(commands.create).at(-1);
+  assert.deepEqual(receipt, {
+    ...f.sent(commands.create)[0],
+    model: null,
+    source: "mac",
+    stopPermit: "signed-stop",
+    incomplete: true,
+  });
+  assert.equal(f.saved.get(id).meta.expires, saved.expires);
+  f.assertWaiting();
+  assert.equal(f.prompts.length, 1);
+  await f.client.organize(id, workspace);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
+  assert.deepEqual(f.sent(commands.create).at(-1), {
+    ...receipt,
+    model: workspace,
+  });
+  assert.equal(f.sent(commands.organize).length, 1);
+});
+
+test("an old selection remains usable after the idle decoder is released", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const f = recorder(t, "ios");
+  const now = Date.now();
+  const id = await f.start();
+  await f.client.stop();
+  await until(() => f.posts.includes(id));
+  const stamp = f.saved.get(id).meta.expires;
+  assert.ok(stamp >= now && stamp <= Date.now());
+  const held = f.client.publisher.decoder;
+  assert.ok(held);
+  const release = t.mock.method(held.engine, "dispose");
+  t.mock.timers.tick(5 * 60000);
+  assert.equal(release.mock.callCount(), 1);
+  assert.equal(f.client.publisher.decoder, undefined);
+  t.mock.method(Date, "now", () => now + 180 * 86400000);
+  f.restart();
+  assert.deepEqual(await f.client.getSelection(id), f.prompts[0]);
+  f.assertWaiting();
+  await f.client.organize(id, workspace);
+  await until(() => f.saved.get(id)?.meta.state === "archived");
+  assert.equal(f.saved.get(id).meta.expires, stamp);
+  assert.equal(f.sent(commands.organize).length, 1);
+});
+
+test("switching away stops capture and preserves interrupted audio until explicit discard", async (t) => {
+  const f = recorder(t);
+  const id = await f.start();
+  const audio = structuredClone(f.saved.get(id).chunks);
+  await f.client.setDeleteAfterOrganizing(true);
+  f.client.dispose();
+  await until(() => f.state.stops === 1);
+  assert.deepEqual(f.saved.get(id).chunks, audio);
+  f.restart();
+  await until(() => f.client.snapshot().phase === "paused");
+  assert.equal(f.client.snapshot().cannotResume, true);
+  assert.equal(await f.client.getSelection(id), undefined);
+  await assert.rejects(f.client.deleteOriginal(id), /not available/);
+  await f.client.discard();
+  f.restart();
+  await setImmediate();
+  assert.equal(f.saved.has(id), false);
+  assert.equal(f.client.snapshot().phase, "idle");
+  assert.equal(f.sent(commands.create).length, 0);
+  f.assertWaiting();
+});
+
+test("a delayed null receipt cannot revive a discarded legacy selection", async (t) => {
+  const f = recorder(t);
+  const id = await f.start();
+  await f.client.stop();
+  await until(() => f.posts.includes(id));
+  const row = f.saved.get(id).meta;
+  row.state = "failed";
+  const gate = Promise.withResolvers();
+  f.state.create = async () => gate.promise;
+  const reading = f.client.getSelection(id);
+  await until(() => f.sent(commands.create).length === 2);
+  row.state = "discarding";
+  gate.resolve("selecting");
+  assert.equal(await reading, undefined);
+  f.restart();
+  await until(() => !f.saved.has(id));
+  assert.equal(await f.client.getSelection(id), undefined);
+  f.assertWaiting();
 });

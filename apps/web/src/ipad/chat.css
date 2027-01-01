@@ -57,8 +57,35 @@ html[data-platform="ipad"] {
   }
   [data-slot="composer-context"] [role="tab"] {
     min-height: 36px;
-    min-width: 44px;
+    min-width: var(--ipad-hit);
     font-size: 13px;
+  }
+  /* The channel controls keep their desktop faces inside a full touch row. */
+  [data-ipad-composer] {
+    [data-slot="composer-context"]:has([aria-label="Message type"]) {
+      padding-block: 0;
+    }
+    [data-slot="composer-context-controls"]:has([aria-label="Message type"]) {
+      min-height: var(--ipad-hit);
+    }
+    [role="tablist"]:is(
+        [aria-label="Message type"],
+        [aria-label="Writing mode"]
+      ) {
+      height: calc(8 * var(--spacing));
+      [role="tab"] {
+        min-height: 0;
+        font-size: var(--text-sm);
+        &::before {
+          content: "";
+          position: absolute;
+          top: 50%;
+          transform: translateY(-50%);
+          height: var(--ipad-hit);
+          inset-inline: -1px;
+        }
+      }
+    }
   }
   [data-slot="composer-issue-fields"] button,
   [data-slot="composer-current-issue-area"] button {
@@ -306,35 +333,71 @@ html[data-platform="ipad"] {
   }
   [data-slot="thread-actions"] {
     gap: 0;
-    color: var(--sidebar-foreground);
+    color: var(--foreground);
     align-items: center;
+    margin-inline-start: -8px;
   }
   [data-slot="thread-actions"] :where(button) {
     position: relative;
-    height: 32px;
-    padding-inline: 8px;
+    isolation: isolate;
+    flex: none;
+    min-width: 44px;
+    height: 44px;
+    padding-inline: 10px;
+    gap: 4px;
+    color: inherit;
+    background: transparent;
   }
   [data-slot="thread-actions"] :where(button)::after {
     content: "";
     position: absolute;
-    inset: -6px 0;
+    inset: 8px 4px;
+    z-index: -1;
+    border-radius: var(--radius-md);
+  }
+  [data-slot="thread-actions"]
+    :where(button):is(:active, [aria-expanded="true"])::after {
+    background: var(--muted);
   }
   [data-slot="thread-actions"] [data-variant="outline"] {
     border-color: var(--ipad-rule);
   }
+  [data-slot="thread-header"] [data-original-transcript] {
+    width: var(--ipad-hit);
+    height: var(--ipad-hit);
+    margin-block: -10px;
+    margin-inline-start: -8px;
+  }
   [data-slot="thread-row-actions"] {
-    padding-block: 10px 6px;
+    padding-block: 2px 0;
   }
   [data-slot="replier-stack"] > [data-slot="avatar"] {
-    width: 22px;
-    height: 22px;
+    width: 20px;
+    height: 20px;
   }
   [data-slot="replier-stack"] > [data-slot="avatar"]:not(:last-child) {
-    margin-right: -5px;
+    margin-right: -8px;
   }
   [data-slot="thread-actions"] [data-slot="avatar-fallback"] {
     font-size: 10px;
+    line-height: 12px;
     font-weight: 500;
+  }
+  [data-slot="thread-actions"] [data-slot="unread-replies"] {
+    background: var(--badge-blue);
+  }
+  [data-slot="conversation-day"] {
+    min-height: 44px;
+  }
+  [data-slot="conversation-day"]
+    [data-slot="date-divider"]
+    :where(button)::after {
+    content: "";
+    position: absolute;
+    height: 44px;
+    inset-inline: 0;
+    top: 50%;
+    transform: translateY(-50%);
   }
   [data-slot="thread-list"],
   [data-slot="thread-screen-body"] {

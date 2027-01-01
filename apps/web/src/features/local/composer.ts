@@ -313,6 +313,7 @@ export async function getAgentComposerOptions(
 ) {
   const { agents: registered, selected: last } =
     await agentPreferences(session);
+  const inspectionErrors = new Map<string, unknown>();
   const catalogs = new Map<
     string,
     Promise<z.infer<typeof inspected> | undefined>
@@ -327,7 +328,12 @@ export async function getAgentComposerOptions(
     if (!catalogs.has(key))
       catalogs.set(
         key,
-        inspectHarness(session, a.harness, a.aiModelId).catch(() => undefined),
+        inspectHarness(session, a.harness, a.aiModelId).catch(
+          (error: unknown) => {
+            inspectionErrors.set(key, error);
+            return undefined;
+          },
+        ),
       );
   }
   const results = new Map(
@@ -392,12 +398,18 @@ export async function getAgentComposerOptions(
           r.aiModelId === selection.aiModelId,
       )
     : registered[0];
-  const unavailableHarness =
-    !a && selectedRegistered
-      ? harnessNames[selectedRegistered.harness]
-      : undefined;
+  // A failed read is different from a harness reporting that it is missing.
+  // A working alternative must still be selectable if one inspection fails.
+  const target = selectedRegistered ?? registered[0];
+  if (target && inspectionErrors.size === catalogs.size)
+    throw inspectionErrors.get(catalogOf(target));
+  const missing =
+    selectedRegistered?.harness ??
+    (!agents.length ? target?.harness : undefined);
+  const unavailableHarness = !a && missing ? harnessNames[missing] : undefined;
   return {
     agents,
+    registrationCount: registered.length,
     settings: saved,
     unavailableHarness,
     selected:

@@ -62,7 +62,7 @@ import {
   XIcon,
 } from "lucide-react";
 import * as React from "react";
-import "./composer.css";
+import { ComposerAgentNotice } from "./composer-agent-notice";
 import {
   type ComposerAgentRun,
   ComposerRequestNotice,
@@ -123,6 +123,8 @@ export interface ComposerPromptDelivery {
 
 /** Prompt settings for a local Agent. The toolbar shows them in place of Private and Send to channel. */
 export interface ComposerAgentPrompt extends ComposerPromptSettingsProps {
+  /** Keep delivery and usage accessible while a resumed prompt has no usable agent. */
+  hidePermissions?: boolean;
   /** Selection for the next prompt. Uses the same Breadcrumb as Write with AI. */
   model?: ComposerAIModel;
   /** Only applies to a prompt continuing an active run. The host submits the selected mode on Send or the editor's send key. */
@@ -612,6 +614,10 @@ export function Composer({
   const isThreadDraft =
     contextBar.context === "data-channel" ||
     (contextBar.compose ?? "thread") === "thread";
+  const inlineModes =
+    isThreadDraft &&
+    contextBar.context === "channel" &&
+    !!contextBar.writingMode?.transcription;
   const writesWithAI =
     contextBar.writingMode?.value === "write-with-ai" &&
     (contextBar.context === "pull-request" || isThreadDraft);
@@ -619,6 +625,17 @@ export function Composer({
   const privatePost = isPrivate || requirePrivate;
   const nextPrompt =
     requirePrivate || (isPrivate && isThreadDraft) ? agentPrompt : undefined;
+  const lookup = contextBar.writingMode?.agentLookup;
+  const agentNotice = lookup && lookup.state !== "loading" ? lookup : undefined;
+  const usage = nextPrompt?.contextUsage;
+  const showUsage = Boolean(
+    usage &&
+      (usage.lastTotalTokens != null ||
+        usage.modelContextWindow != null ||
+        usage.limits?.length ||
+        usage.warnings?.length ||
+        usage.onCompact),
+  );
   const plan = nextPrompt ?? planMode;
   // What's sent here becomes the Agent's prompt: Write with AI, a Write that continues the
   // AI thread's session, or Edit and resend (P-178). It is always private and never sent to the
@@ -706,7 +723,18 @@ export function Composer({
   // Like Codex, the toolbar keeps one row and folds its labels one step at a time while it overflows.
   React.useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
-    if (!toolbar || toolbar.scrollWidth <= toolbar.clientWidth) return;
+    if (!toolbar?.clientWidth) return;
+    // Overflow can consume the trailing padding before scrollWidth changes.
+    const style = getComputedStyle(toolbar);
+    const room =
+      toolbar.getBoundingClientRect().width -
+      Number.parseFloat(style.paddingLeft) -
+      Number.parseFloat(style.paddingRight);
+    const demand = Array.from(toolbar.children).reduce(
+      (sum, item) => sum + item.getBoundingClientRect().width,
+      toolbar.childElementCount > 1 ? Number.parseFloat(style.columnGap) : 0,
+    );
+    if (demand <= room) return;
     const next =
       composerToolbarDensities[
         composerToolbarDensities.indexOf(toolbarDensity) + 1
@@ -720,6 +748,11 @@ export function Composer({
     editing?.id,
     plan?.planMode,
     talksToAgent,
+    nextPrompt?.permissionMode,
+    nextPrompt?.hidePermissions,
+    showUsage,
+    usage?.lastTotalTokens,
+    usage?.modelContextWindow,
     Boolean(stopRun),
   ].join("|");
   React.useLayoutEffect(() => {
@@ -757,6 +790,7 @@ export function Composer({
   return (
     <div
       data-slot="composer"
+      data-agent-composer={talksToAgent || undefined}
       data-size={size}
       data-state={state}
       className={cn(
@@ -793,12 +827,24 @@ export function Composer({
           </span>
         </p>
       )}
+      {inlineModes && (
+        <ComposerContext
+          size={size === "standard" ? "default" : "small"}
+          {...contextBar}
+          className={cn(
+            "border-t",
+            contextBar.tablet ? "border-input" : upwardShadow,
+            contextBar.className,
+          )}
+        />
+      )}
       <div
         data-slot="composer-panel"
         className={cn(
           // token-check-ignore-next-line: the editor panel is capped at half the viewport; the queue above it scrolls separately.
-          "flex max-h-[50vh] min-h-0 flex-col border-t",
-          upwardShadow,
+          "flex max-h-[50vh] min-h-0 flex-col",
+          !(inlineModes && contextBar.tablet) && "border-t",
+          !inlineModes && upwardShadow,
         )}
       >
         {failure && (
@@ -815,7 +861,7 @@ export function Composer({
             </Alert>
           </div>
         )}
-        {state === "focus" && (
+        {state === "focus" && !inlineModes && (
           <div
             data-slot="composer-context-area"
             // Anchor above the whole composer so the queue and attribution stay usable.
@@ -937,7 +983,11 @@ export function Composer({
               data-slot="composer-field"
               className={cn(
                 "flex flex-col gap-3 overflow-y-auto pb-3 text-sm @max-[14rem]/composer:min-h-13",
-                size === "floating" ? "min-h-0" : "min-h-13",
+                agentNotice
+                  ? "min-h-8"
+                  : size === "floating"
+                    ? "min-h-0"
+                    : "min-h-13",
               )}
               inert={locked}
             >
@@ -1003,6 +1053,12 @@ export function Composer({
             )}
           </div>
         </div>
+        {agentNotice && (
+          <ComposerAgentNotice
+            lookup={agentNotice}
+            small={size !== "standard"}
+          />
+        )}
         {error && (
           <p
             role="alert"
@@ -1021,7 +1077,8 @@ export function Composer({
           data-density={toolbarDensity}
           // The tools line up with the context bar's tabs above, at the composer's edge padding.
           className={cn(
-            "flex shrink-0 items-end justify-between gap-2 pb-4 @max-[14rem]/composer:gap-1 @max-[14rem]/composer:px-2",
+            talksToAgent ? "items-center" : "items-end",
+            "flex shrink-0 justify-between gap-2 pb-4 @max-[14rem]/composer:gap-1 @max-[14rem]/composer:px-2",
             paddingX,
           )}
         >
@@ -1029,7 +1086,7 @@ export function Composer({
           {!locked && (
             <div
               data-slot="composer-tools"
-              className="flex min-w-0 items-center gap-2 @max-[14rem]/composer:gap-1 @max-[14rem]/composer:[&>button]:size-6"
+              className="flex flex-none items-center gap-2 @max-[14rem]/composer:gap-1 @max-[14rem]/composer:[&>button]:size-6"
             >
               <Button
                 variant="ghost"
@@ -1080,23 +1137,23 @@ export function Composer({
           )}
           <div
             data-slot="composer-send-options"
-            className="ml-auto flex items-center gap-2 @max-[14rem]/composer:gap-1"
+            className="ml-auto flex flex-none items-center gap-2 @max-[14rem]/composer:gap-1"
           >
-            {nextPrompt && (
-              <>
-                <ComposerPermissionMenu
-                  density={toolbarDensity}
-                  permissionMode={nextPrompt.permissionMode}
-                  onPermissionModeChange={nextPrompt.onPermissionModeChange}
-                  fullAccessUnavailable={nextPrompt.fullAccessUnavailable}
-                  policyNoticeId={policyNoticeId}
-                />
-                <ComposerContextUsage
-                  density={toolbarDensity}
-                  {...nextPrompt.contextUsage}
-                  runActive={runActive}
-                />
-              </>
+            {nextPrompt && !nextPrompt.hidePermissions && (
+              <ComposerPermissionMenu
+                density={toolbarDensity}
+                permissionMode={nextPrompt.permissionMode}
+                onPermissionModeChange={nextPrompt.onPermissionModeChange}
+                fullAccessUnavailable={nextPrompt.fullAccessUnavailable}
+                policyNoticeId={policyNoticeId}
+              />
+            )}
+            {showUsage && (
+              <ComposerContextUsage
+                density={toolbarDensity}
+                {...usage}
+                runActive={runActive}
+              />
             )}
             {showPrivate && !talksToAgent && (
               <SendOption

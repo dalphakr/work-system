@@ -1,9 +1,9 @@
 // Feed virtual HAL buffers through the product callback and converter. No
 // microphone, tap, browser, workspace, real account or permission is opened.
+#import "transcription-hal.h"
 #import "../src-tauri/src/meeting_sources.m"
 #import "../src-tauri/src/meeting_audio.m"
 #import "../src-tauri/src/transcription.m"
-#import <assert.h>
 
 static int vaultReads;
 static BOOL switched;
@@ -31,9 +31,12 @@ static bool testOwner(uint16_t port, const char *workspace, const char *member, 
 
 @interface WSMeetingAudio (Virtual)
 - (void)feed:(float *)mic app:(float *)app frames:(UInt32)frames time:(double)time;
+- (void)checkOnNextRead;
 @end
 
 @implementation WSMeetingAudio (Virtual)
+- (void)checkOnNextRead { _lastCheck = -1; }
+
 - (void)feed:(float *)mic app:(float *)app frames:(UInt32)frames time:(double)time {
     struct { UInt32 count; AudioBuffer buffers[2]; } list = {
         app ? 2 : 1, {{2, frames * 8, mic}, {1, frames * 4, app}}
@@ -256,6 +259,235 @@ static void isolation(void) {
     assert(vaultReads == 2);
 }
 
+static void assertClosed(void) {
+    assert(!hal.running && !hal.proc && !hal.aggregate && !hal.tap);
+}
+
+// Use the same main-frame message entry point and serial capture queue as WK.
+static id sendAction(WSTranscription *bridge, NSString *action, NSDictionary *options, BOOL fails) {
+    MockFrame *frame = (id)bridge.host;
+    frame.body = @{@"memberId":@"one", @"workspaceId":@"w", @"nonce":bridge.nonce,
+                   @"action":action, @"id":@"fixture", @"options":options ?: @{}};
+    __block BOOL done = NO;
+    __block id answer;
+    [bridge userContentController:(id)frame didReceiveScriptMessage:(id)frame replyHandler:^(id result, NSString *error) {
+        assert(!done && (error != nil) == fails);
+        answer = error ?: result;
+        done = YES;
+    }];
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:2];
+    while (!done && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
+    assert(done);
+    return answer;
+}
+
+// Use half a second of speech or enough digital silence to detect a denied tap.
+// The hardware clock need not start at zero.
+static void feedHAL(BOOL silence) {
+    assert(hal.running && hal.proc);
+    UInt32 count = silence ? hal.rate : hal.rate / 2;
+    float mic[1024], tap[512];
+    for (int i = 0; i < 512; i++) {
+        mic[2*i] = 0.125f;
+        mic[2*i+1] = 0.375f;
+        tap[i] = silence ? 0 : -0.5f;
+    }
+    for (UInt32 pos = 0; pos < count; pos += 512) {
+        UInt32 frames = MIN(512, count - pos);
+        struct { UInt32 count; AudioBuffer buffers[2]; } input = {0};
+        if (hal.device == Mic || hal.withMic)
+            input.buffers[input.count++] = (AudioBuffer){2, frames * 8, mic};
+        if (hal.device == Aggregate)
+            input.buffers[input.count++] = (AudioBuffer){1, frames * 4, tap};
+        AudioTimeStamp stamp = {.mSampleTime = 32768 + pos, .mFlags = kAudioTimeStampSampleTimeValid};
+        AudioBufferList output = {0};
+        assert(!hal.proc(hal.device, &stamp, (void *)&input, &stamp, &output, &stamp, hal.context));
+    }
+}
+
+static void checkTracks(NSArray *events, NSArray *tracks, unsigned offset) {
+    assertClosed();
+    assert([[events valueForKey:@"track"] isEqual:tracks]);
+    for (NSDictionary *event in events) {
+        assert([event[@"type"] isEqual:@"audio"] && [event[@"startMs"] isEqual:@(offset)]);
+        NSData *data = [[NSData alloc] initWithBase64EncodedString:event[@"pcm"] options:0];
+        assert(data.length == 16000);
+        int expected = [event[@"track"] isEqual:@"mic"] ? 8192 : -16384;
+        assert(abs(((const int16_t *)data.bytes)[4000] - expected) < 10);
+    }
+}
+
+static void expectInterruption(WSTranscription *bridge, NSString *fragment) {
+    dispatch_sync(bridge.queue, ^{
+        WSMeetingStream *stream = bridge.stream;
+        [stream.audio checkOnNextRead];
+        [stream read:^(NSArray *events, NSString *error) {
+            assert(!error && [events.lastObject[@"type"] isEqual:@"interrupted"]);
+            assert([events.lastObject[@"message"] containsString:fragment]);
+        }];
+        [stream tick];
+        assert(!stream.audio);
+    });
+    assertClosed();
+}
+
+static void captureModes(void) {
+    __attribute__((objc_precise_lifetime)) MockFrame *frame = [MockFrame new];
+    frame.URL = [NSURL URLWithString:@"http://127.0.0.1:41325/"];
+    frame.port = 41325;
+    frame.isMainFrame = frame.isKeyWindow = YES;
+    WSTranscription *bridge = [WSTranscription new];
+    bridge.host = (id)frame;
+    bridge.port = 41325;
+    bridge.owner = testOwner;
+    switched = NO;
+    hal.rate = 48000;
+    hal.permission = AVAuthorizationStatusDenied;
+    NSDictionary *room = @{@"source":@"room"};
+    NSDictionary *only = @{@"source":@"call", @"appId":@"system-audio", @"microphoneId":@"off"};
+    NSDictionary *mixed = @{@"source":@"call", @"appId":@"system-audio", @"microphoneId":@"mic-11"};
+    NSDictionary *devices = sendAction(bridge, @"devices", nil, NO);
+    assert([devices[@"systemAudio"] isEqual:@YES] && ![devices[@"apps"] count]);
+    assert([devices[@"permission"] isEqual:@"denied"] && !hal.prompts);
+    hal.unsupported = YES;
+    assert([sendAction(bridge, @"devices", nil, NO)[@"systemAudio"] isEqual:@NO]);
+    sendAction(bridge, @"start", only, YES);
+    hal.unsupported = NO;
+    frame.isKeyWindow = NO;
+    sendAction(bridge, @"start", only, YES);
+    frame.isKeyWindow = YES;
+    hal.appOpen = hal.appAudio = YES;
+    devices = sendAction(bridge, @"devices", nil, NO);
+    assert([devices[@"apps"] count] == 1 && [devices[@"microphones"] count] == 1);
+    NSString *key = devices[@"apps"][0][@"id"];
+    assert([key hasPrefix:@"meeting-"] && [devices[@"microphones"][0][@"id"] isEqual:@"mic-11"]);
+    NSDictionary *focused = @{@"source":@"call", @"appId":key};
+    for (NSDictionary *bad in @[
+        @{@"source":@"call"}, @{@"source":@"call", @"appId":@42},
+        @{@"source":@"call", @"appId":@"system-audio "},
+        @{@"source":@"call", @"appId":@"system-audio", @"microphoneId":@"mic-999"},
+        @{@"source":@"room", @"microphoneId":@"off"},
+        @{@"source":@"call", @"appId":key, @"microphoneId":@"off"},
+        @{@"source":@"room", @"appId":@"system-audio"},
+        @{@"source":@"mac", @"appId":@"system-audio", @"microphoneId":@"off"}
+    ]) sendAction(bridge, @"start", bad, YES);
+    assert(!hal.starts && !hal.prompts && !hal.globalTaps && !hal.appTaps);
+    assertClosed();
+    fprintf(stderr, "Discovery and invalid sources: capability separate, no fallback or automatic start\n");
+
+    hal.appOpen = hal.appAudio = NO;
+    hal.forbidMic = hal.unplugged = hal.muted = YES;
+    bridge.owner = NULL;
+    sendAction(bridge, @"start", only, YES);
+    assert(!hal.globalTaps);
+    bridge.owner = testOwner;
+    sendAction(bridge, @"start", only, NO);
+    assert(hal.globalTaps == 1 && !hal.withMic);
+    feedHAL(NO);
+    checkTracks(sendAction(bridge, @"pause", nil, NO), @[@"app"], 0);
+    hal.rate = 44100;
+    hal.permission = AVAuthorizationStatusNotDetermined;
+    sendAction(bridge, @"resume", room, NO);
+    assert(hal.globalTaps == 2 && !hal.withMic);
+    feedHAL(NO);
+    checkTracks(sendAction(bridge, @"stop", nil, NO), @[@"app"], 500);
+    sendAction(bridge, @"resume", nil, YES);
+    sendAction(bridge, @"start", focused, YES);
+    assert(!hal.prompts && !hal.appTaps && hal.globalTaps == 2);
+    fprintf(stderr, "System only: 48000 to 44100 Hz across pause, app at 0/500 ms, zero mic queries or prompts\n");
+
+    for (enum Failure step = CreateTap; step <= StartIO; step++) {
+        hal.failure = step;
+        NSString *error = sendAction(bridge, @"start", only, YES);
+        assert([error isEqual:step == Format ? formatChanged : systemAccess]);
+        assertClosed();
+        assert(!bridge.stream);
+    }
+    // The previous system-only start failed. Setup now reports a mic denial.
+    // An explicit target takes precedence for just this user action.
+    NSDictionary *micSettings = @{@"target":@"microphone"};
+    frame.isKeyWindow = NO;
+    sendAction(bridge, @"settings", micSettings, YES);
+    assert(!settingsURL);
+    frame.isKeyWindow = YES;
+    sendAction(bridge, @"settings", micSettings, NO);
+    assert([settingsURL.absoluteString hasSuffix:@"?Privacy_Microphone"] && !hal.prompts);
+    sendAction(bridge, @"settings", nil, NO);
+    assert([settingsURL.absoluteString hasSuffix:@"?Privacy_ScreenCapture"]);
+    fprintf(stderr, "Settings after system-only failure: foreground mic target overrides the recorded fallback\n");
+    hal.failure = None;
+    sendAction(bridge, @"start", only, NO);
+    hal.rate = 48000;
+    expectInterruption(bridge, formatChanged);
+    sendAction(bridge, @"stop", nil, NO);
+    sendAction(bridge, @"start", only, NO);
+    feedHAL(YES);
+    NSArray *tail = sendAction(bridge, @"stop", nil, NO);
+    assert([tail.lastObject[@"type"] isEqual:@"interrupted"]);
+    assert([tail.lastObject[@"message"] isEqual:systemAccess]);
+    assertClosed();
+    assert(!hal.prompts);
+    fprintf(stderr, "Tap-only failures: six cleanup paths, system settings, rate change, silent tap\n");
+
+    hal.forbidMic = hal.unplugged = hal.muted = NO;
+    unsigned before = hal.globalTaps;
+    assert([sendAction(bridge, @"start", mixed, YES) isEqual:denied]);
+    assert(hal.prompts == 1 && hal.globalTaps == before);
+    assert([sendAction(bridge, @"start", mixed, YES) isEqual:denied]);
+    sendAction(bridge, @"settings", nil, NO);
+    assert([settingsURL.absoluteString hasSuffix:@"?Privacy_Microphone"]);
+    assert(hal.prompts == 1 && hal.globalTaps == before);
+    hal.permission = AVAuthorizationStatusNotDetermined;
+    onGrant = ^{ frame.isKeyWindow = NO; };
+    assert([sendAction(bridge, @"start", mixed, YES) isEqual:closed]);
+    assert(hal.globalTaps == before && !bridge.stream);
+    onGrant = nil;
+    frame.isKeyWindow = YES;
+    sendAction(bridge, @"start", mixed, NO);
+    assert(hal.withMic && hal.globalTaps == before + 1);
+    sendAction(bridge, @"settings", nil, NO);
+    assert([settingsURL.absoluteString hasSuffix:@"?Privacy_ScreenCapture"]);
+    feedHAL(NO);
+    checkTracks(sendAction(bridge, @"pause", nil, NO), (@[@"mic", @"app"]), 0);
+    sendAction(bridge, @"resume", only, NO);
+    assert(hal.withMic && hal.globalTaps == before + 2);
+    hal.unplugged = YES;
+    expectInterruption(bridge, @"disconnected");
+    sendAction(bridge, @"resume", only, YES);
+    assertClosed();
+    hal.unplugged = NO;
+    sendAction(bridge, @"resume", nil, NO);
+    feedHAL(NO);
+    checkTracks(sendAction(bridge, @"stop", nil, NO), (@[@"mic", @"app"]), 500);
+    sendAction(bridge, @"start", @{@"source":@"call", @"appId":@"system-audio", @"microphoneId":@"default"}, NO);
+    assert(hal.withMic && hal.globalTaps == before + 4);
+    sendAction(bridge, @"stop", nil, NO);
+    assertClosed();
+    fprintf(stderr, "System and mic: explicit/default mic, denial, focus loss, synchronized tracks, unplug and same-source resume\n");
+
+    before = hal.globalTaps;
+    hal.appOpen = YES;
+    sendAction(bridge, @"start", focused, YES);
+    hal.appAudio = YES;
+    sendAction(bridge, @"start", focused, NO);
+    assert(hal.withMic && hal.appTaps == 1);
+    feedHAL(NO);
+    checkTracks(sendAction(bridge, @"pause", nil, NO), (@[@"mic", @"app"]), 0);
+    sendAction(bridge, @"resume", only, NO);
+    assert(hal.appTaps == 2);
+    hal.appOpen = NO;
+    expectInterruption(bridge, @"app closed");
+    sendAction(bridge, @"resume", only, YES);
+    sendAction(bridge, @"stop", nil, NO);
+    sendAction(bridge, @"start", room, NO);
+    assert(hal.device == Mic && !hal.tap);
+    feedHAL(NO);
+    checkTracks(sendAction(bridge, @"stop", nil, NO), @[@"mic"], 0);
+    assert(hal.globalTaps == before && hal.appTaps == 2);
+    fprintf(stderr, "App isolation and room/voice: selected process only, closed app stops, mic alone has no tap\n");
+}
+
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         if (argc > 1) {
@@ -270,6 +502,7 @@ int main(int argc, const char *argv[]) {
         helperSelection();
         lifecycle();
         isolation();
+        captureModes();
         simulate(16000, NO, 0, NULL, NULL, 16578);
         simulate(44100, YES, 16578, NULL, NULL, 44100 * 4 + 2131);
         simulate(48000, YES, 0, NULL, NULL, 48000 * 2 + 27);

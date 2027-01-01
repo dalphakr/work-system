@@ -185,7 +185,6 @@ final class WorkspaceController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     func resume() {
-        room.foreground()
         foreground = true
         chrome.reportInsets(force: true)
         send(["event":"resume"])

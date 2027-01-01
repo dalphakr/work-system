@@ -1,14 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import type { TranscriptionPost } from "@work-system/protocol/transcriptions";
-import {
-  AudioLinesIcon,
-  CircleAlertIcon,
-  ClockIcon,
-  CloudOffIcon,
-  LoaderCircleIcon,
-  RotateCwIcon,
-} from "lucide-react";
+import { AudioLinesIcon, RotateCwIcon } from "lucide-react";
 import {
   useEffect,
   useLayoutEffect,
@@ -19,17 +12,8 @@ import {
 import { messageOf, refreshChat, type Thread } from "./api";
 import { isForeground } from "./native";
 import { PrivateBadge } from "./private-badge";
-import {
-  countLabel,
-  duration,
-  processingRecording,
-  wallTime,
-} from "./transcription";
-import {
-  recordingFailure,
-  remainingTime,
-  waitingForMacConsent,
-} from "./transcription-model";
+import { processingRecording, wallTime } from "./transcription";
+import { recordingFailure, waitingForMacConsent } from "./transcription-model";
 import { ModelPanel, useLegacyConfirmation } from "./transcription-privacy";
 import { recordingNotice } from "./transcription-selection";
 import {
@@ -38,6 +22,7 @@ import {
   usePhoneRecordings,
   useRecording,
 } from "./transcription-session";
+import { StatusPanel } from "./transcription-status-panel";
 import { Avatar } from "./ui";
 import { useApp, useTask } from "./workspace";
 
@@ -48,20 +33,6 @@ export function TranscriptBadge() {
       Transcript
     </span>
   );
-}
-
-function Remaining({ expires }: { expires: number }) {
-  const [now, tick] = useState(() => Date.now());
-  useEffect(() => {
-    const remaining = expires - now;
-    if (remaining <= 0) return;
-    const unit =
-      remaining <= 60_000 ? 1000 : remaining <= 3_600_000 ? 60_000 : 3_600_000;
-    const timer = setTimeout(() => tick(Date.now()), remaining % unit || unit);
-    return () => clearTimeout(timer);
-  }, [now, expires]);
-  const time = remainingTime(expires, now);
-  return time && <> · {time} left to organize</>;
 }
 
 function watchNetwork(listener: () => void) {
@@ -95,8 +66,16 @@ export function Status({
     post.canManage &&
     (post.source === "room" || post.source === "file") &&
     (selecting || pending);
+  const [checked, setChecked] = useState<string>();
   useEffect(() => {
-    if (eligible) void recordings.refresh(post.rootId);
+    if (!eligible) return;
+    let active = true;
+    void recordings.refresh(post.rootId).then(() => {
+      if (active) setChecked(post.rootId);
+    });
+    return () => {
+      active = false;
+    };
   }, [recordings, eligible, post.rootId]);
   const selection =
     eligible && entry?.phase === "selecting" ? entry : undefined;
@@ -119,12 +98,10 @@ export function Status({
     entry,
     offline || connection === "offline" || pendingNetwork,
   );
-  const deadline =
-    notice?.kind === "queued" ? notice.expires : selection?.expires;
   const partial = !!(post.incomplete || selection?.incomplete);
-  const legacy = useLegacyConfirmation(post.rootId, partial);
+  const { durationMs } = post;
+  const legacy = useLegacyConfirmation(post.rootId, partial, durationMs);
   const failure = recordingFailure(post, recorder);
-  const attention = waiting || pending || !!failure;
   const canRetry =
     recorder && post.canManage && !waiting && (pending || failure?.retry);
   const paired = () => {
@@ -136,124 +113,122 @@ export function Status({
     );
   };
   const remoteActive = useSyncExternalStore(client.subscribe, paired);
-  const step =
-    selecting || post.status === "receiving"
-      ? 0
-      : post.status === "separating"
+  if (post.status === "ready") return null;
+  if (notice || (pendingNetwork && pending && eligible && !entry))
+    return (
+      <StatusPanel
+        durationMs={durationMs}
+        icon="offline"
+        title="Waiting for connection"
+        reason="Saved on this device."
+        modelName={notice?.name}
+      />
+    );
+  if (selection)
+    return (
+      <ModelPanel entry={selection} partial={partial} durationMs={durationMs} />
+    );
+  if (canRetry && legacy.panel) return legacy.panel;
+  if (
+    waiting ||
+    (selecting && post.source === "mac" && recorder && post.canManage)
+  )
+    return (
+      <StatusPanel
+        title="Waiting for your Mac"
+        durationMs={durationMs}
+        reason={
+          waiting
+            ? "Allow the workspace model there to create these private threads."
+            : "Choose a model on the recording Mac."
+        }
+      />
+    );
+  if (selecting && !eligible)
+    return (
+      <StatusPanel title="Waiting for the organizer" durationMs={durationMs} />
+    );
+  if (selecting && !entry)
+    return checked === post.rootId ? (
+      <StatusPanel
+        title="Recording unavailable"
+        durationMs={durationMs}
+        icon="error"
+      />
+    ) : (
+      <StatusPanel
+        title="Loading models"
+        durationMs={durationMs}
+        icon="loading"
+      />
+    );
+  if (!failure && !pending) {
+    const step =
+      selecting || post.status === "receiving"
         ? 1
-        : 2;
-  const reason = waiting
-    ? "Allow the workspace model there to create these private threads."
-    : pending
-      ? (post.error ?? "Waiting to post from this device.")
-      : failure?.reason;
+        : post.status === "separating"
+          ? 2
+          : 3;
+    return (
+      <StatusPanel
+        durationMs={durationMs}
+        title={
+          step === 1
+            ? "Saving transcript"
+            : step === 2
+              ? "Grouping speakers"
+              : "Organizing replies"
+        }
+        step={step}
+      />
+    );
+  }
   return (
-    <>
-      <div className="tx-meta">
-        {duration(post.durationMs)}
-        {deadline !== undefined && <Remaining expires={deadline} />}
-        {post.speakerCount > 0 &&
-          ` · ${countLabel(post.speakerCount, "speaker")}`}
-      </div>
-      {post.incomplete && !selection && !legacy.panel && (
-        <small>Part of this recording is missing.</small>
+    <StatusPanel
+      durationMs={durationMs}
+      icon="error"
+      title={pending ? "Waiting to post" : "Couldn’t organize"}
+      reason={
+        pending
+          ? (post.error ?? "Waiting to post from this device.")
+          : failure?.reason
+      }
+      error={task.error && canRetry ? messageOf(task.error) : undefined}
+    >
+      {canRetry && (
+        <button
+          type="button"
+          className="tx-outline"
+          disabled={task.pending || (!pending && remoteActive)}
+          onClick={() =>
+            task.run(async () => {
+              // A phone retry during a paired recording is a remote
+              // Stop. Never route a stale failed row to that session.
+              if (pending) {
+                const current = client.snapshot();
+                if (
+                  current.rootId !== post.rootId ||
+                  current.phase !== "pending"
+                )
+                  return;
+                if (await client.getSelection(post.rootId)) {
+                  await recordings.refresh(post.rootId);
+                  return;
+                }
+                await client.retry(post.rootId, legacy.confirm);
+              } else {
+                if (paired()) return;
+                await client.retry(post.rootId, legacy.confirm);
+              }
+              await refreshChat(cache);
+            })
+          }
+        >
+          <RotateCwIcon size={16} aria-hidden />
+          Try again
+        </button>
       )}
-      {notice ? (
-        <div className="tx-ready tx-ready-plain" role="status">
-          <div className="tx-ready-title">
-            {notice.kind === "queued" ? (
-              <CloudOffIcon size={16} />
-            ) : (
-              <ClockIcon size={16} />
-            )}
-            <b>
-              {notice.kind === "queued"
-                ? "Waiting for connection"
-                : "Recording expired"}
-            </b>
-          </div>
-          <p>
-            {notice.kind === "queued"
-              ? `Organizes with ${notice.name} when you’re back online.`
-              : "It wasn’t organized within 24 hours."}
-          </p>
-        </div>
-      ) : selection ? (
-        <ModelPanel entry={selection} partial={partial} />
-      ) : canRetry && legacy.panel ? (
-        legacy.panel
-      ) : (
-        post.status !== "ready" &&
-        (!selecting || (eligible && !!entry)) && (
-          <div className="tx-progress" role="status">
-            {attention ? (
-              <CircleAlertIcon size={16} className="tx-error" />
-            ) : (
-              <LoaderCircleIcon size={16} className="spin" />
-            )}
-            <div>
-              <b>
-                {waiting
-                  ? "Waiting for your Mac"
-                  : pending
-                    ? "Waiting to post"
-                    : failure
-                      ? "Couldn’t create the thread from this transcript."
-                      : "Analyzing conversation"}
-              </b>
-              <div>
-                {attention
-                  ? reason
-                  : [
-                      "Saving transcript",
-                      "Grouping speakers",
-                      "Organizing replies",
-                    ][step]}
-              </div>
-              {canRetry && (
-                <button
-                  type="button"
-                  className="tx-outline"
-                  disabled={task.pending || (!pending && remoteActive)}
-                  onClick={() =>
-                    task.run(async () => {
-                      // A phone retry during a paired recording is a remote
-                      // Stop. Never route a stale failed row to that session.
-                      if (pending) {
-                        const current = client.snapshot();
-                        if (
-                          current.rootId !== post.rootId ||
-                          current.phase !== "pending"
-                        )
-                          return;
-                        if (await client.getSelection(post.rootId)) {
-                          await recordings.refresh(post.rootId);
-                          return;
-                        }
-                        await client.retry(post.rootId, legacy.confirm);
-                      } else {
-                        if (paired()) return;
-                        await client.retry(post.rootId, legacy.confirm);
-                      }
-                      await refreshChat(cache);
-                    })
-                  }
-                >
-                  <RotateCwIcon size={14} />
-                  Try again
-                </button>
-              )}
-              {task.error && canRetry && (
-                <span role="alert" className="tx-error">
-                  {messageOf(task.error)}
-                </span>
-              )}
-            </div>
-            {!attention && <span>{step + 1} of 3</span>}
-          </div>
-        )
-      )}
-    </>
+    </StatusPanel>
   );
 }
 
@@ -462,7 +437,6 @@ function LocalPost({
         <TranscriptBadge />
       </div>
       <div className="m-post-content">
-        <strong className="tx-feed-title">Transcribed conversation</strong>
         <Status
           key={receipt.rootId}
           post={receipt}

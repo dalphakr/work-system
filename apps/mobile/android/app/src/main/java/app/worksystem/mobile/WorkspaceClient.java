@@ -267,7 +267,9 @@ final class WorkspaceClient {
             if (closed) throw new IOException();
             switch(op) {
                 case "restore":
-                    return object("origin",origin.isEmpty()?null:origin,"platform","android","hasCamera",hasCamera);
+                    return object("origin", origin.isEmpty() ? null : origin, "platform", "android",
+                            "hasCamera", hasCamera, "appVersion",
+                            BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")");
                 case "bind":
                     String value = WorkspaceOrigin.validate(message.getString("origin"),
                             message.optBoolean("localConfirmed",false));

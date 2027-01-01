@@ -1,9 +1,17 @@
+import { cloudAgentServiceNames } from "@work-system/protocol/cloud-agent-author";
 import {
   conversationCommands as c,
   type ThreadReaction,
 } from "@work-system/protocol/conversations";
 import { type Issue, issueCommands } from "@work-system/protocol/projects";
+import { replyIdentities } from "@work-system/protocol/reply-authors";
 import type { TranscriptionSpeaker } from "@work-system/protocol/transcriptions";
+import { ThreadActions } from "@work-system/ui/patterns/thread/thread-actions";
+import { unknownSpeakerName } from "@work-system/ui/patterns/transcription/format";
+import {
+  hasOriginalTranscript,
+  OriginalTranscriptButton,
+} from "@work-system/ui/patterns/transcription/original-action";
 import {
   BookmarkCheckIcon,
   BookmarkIcon,
@@ -19,7 +27,6 @@ import {
   ListTodoIcon,
   MessageCircleIcon,
   PencilIcon,
-  SendIcon,
   SmilePlusIcon,
   Trash2Icon,
   UserMinusIcon,
@@ -31,6 +38,7 @@ import {
   PostActions,
   useMessageMenu,
   useReaction,
+  useShareThread,
 } from "./actions";
 import type { Channel, Thread } from "./api";
 import { DocumentBody } from "./body";
@@ -63,7 +71,8 @@ import { PrivateBadge } from "./private-badge";
 import { PublicationShortcut } from "./private-publication";
 import { visibleTo } from "./private-threads";
 import { processingRecording } from "./transcription";
-import { SpeakerFace } from "./transcription-dialog";
+import { SpeakerFace, showTranscript } from "./transcription-dialog";
+import { isRecordingPlaceholder } from "./transcription-model";
 import { Status, TranscriptBadge } from "./transcription-status";
 import { Avatar, IconButton, Problem, State } from "./ui";
 import {
@@ -301,15 +310,29 @@ function Reaction({
     </button>
   );
 }
-function ReactionBar({
+export function TranscriptMetadata({
   post,
-  writable,
-  root,
+  children,
 }: {
-  post: Thread;
-  writable: boolean;
-  root: boolean;
+  post?: Thread;
+  children: ReactNode;
 }) {
+  const ui = useApp();
+  if (
+    !post ||
+    !hasOriginalTranscript(post) ||
+    !visibleTo(post, ui.me.member.id)
+  )
+    return children;
+  return (
+    <span className="m-source-meta">
+      {children}
+      <OriginalTranscriptButton onOpen={() => showTranscript(ui, post)} />
+    </span>
+  );
+}
+
+function ReactionBar({ post, writable }: { post: Thread; writable: boolean }) {
   const ui = useApp(),
     reaction = useReaction(post);
   return (
@@ -340,7 +363,7 @@ function ReactionBar({
             </span>
           </button>
         )}
-        {root && writable && post.isPrivate && !post.transcription && (
+        {writable && post.isPrivate && !post.transcription && (
           <PublicationShortcut post={post} />
         )}
       </div>
@@ -348,117 +371,90 @@ function ReactionBar({
     </>
   );
 }
-function Actions({
+export function RowActions({
   post,
-  root,
   unread,
   writable,
   people,
   open,
 }: {
   post: Thread;
-  root: boolean;
   unread: boolean;
   writable: boolean;
   people: People;
   open: () => void;
 }) {
   const ui = useApp();
-  const authors: Author[] =
-    post.replyAuthors ??
-    (post.replyAuthorIds ?? []).map((authorId) => ({
-      authorId,
-      authorAgent: null,
-    }));
+  const share = useShareThread(post);
+  if (post.deletedAt || post.type === "activity") return null;
   const linked =
     (post.linkCounts?.draftPullRequests ?? 0) +
     (post.linkCounts?.openPullRequests ?? 0) +
     (post.linkCounts?.mergedPullRequests ?? 0);
-  const replyCount = post.replyCount;
-  const replies = replyCount > 0 && !root;
-  if (
-    !replies &&
-    !post.reactions.length &&
-    !root &&
-    !post.shareCount &&
-    !linked
-  )
-    return null;
   return (
-    <>
-      {(post.reactions.length > 0 || (root && writable)) && !post.deletedAt && (
-        <ReactionBar root={root} post={post} writable={writable} />
+    <div className="m-row-actions">
+      <ThreadActions
+        showLinks={false}
+        reactions={{
+          count: post.reactions.reduce((sum, group) => sum + group.count, 0),
+          emojis: post.reactions.map(({ emoji }) => emoji),
+          people: [],
+        }}
+        replies={{
+          count: post.replyCount,
+          people: replyIdentities(post).map(({ id, local, author: who }) => {
+            if (local)
+              return { id, name: who.authorAgent || "Agent", isAgent: true };
+            const cloud = who.authorCloudAgent;
+            if (cloud)
+              return {
+                id,
+                name: who.authorAgent || "Agent",
+                cloudAgent: {
+                  service: cloudAgentServiceNames[cloud.service],
+                  connectedBy: people.get(who.authorId ?? "")?.name ?? "Member",
+                  disconnected: cloud.disconnected,
+                },
+              };
+            const { name, url } = byline({ ...who, authorAgent: null }, people);
+            return {
+              id,
+              name,
+              avatarSrc: url ?? who.githubAuthor?.avatarUrl ?? undefined,
+              unknownSpeaker:
+                !!who.speaker &&
+                !who.speaker.memberId &&
+                unknownSpeakerName(name),
+              isGitHub: !!who.githubAuthor && !who.authorId,
+            };
+          }),
+        }}
+        unreadReplies={unread}
+        shares={post.shareCount}
+        isPrivate={post.isPrivate}
+        canShare={!post.dataReviewDiscussion}
+        onAction={(action) => {
+          if (action === "share") return share();
+          if (!writable) return open();
+          if (action === "reply")
+            ui.go({ kind: "thread", id: post.id, reply: true });
+          if (action === "react")
+            ui.show("Add reaction", <PickReaction post={post} />, {
+              large: true,
+            });
+        }}
+      />
+      {linked > 0 && (
+        <button
+          type="button"
+          aria-label={`Pull requests ${linked}`}
+          onClick={open}
+        >
+          <GitPullRequestIcon size={15} />
+          {linked}
+        </button>
       )}
-      {(replies || (!root && (!!post.shareCount || !!linked))) && (
-        <div className="m-action-list m-post-links">
-          {replies && (
-            <button
-              type="button"
-              data-unread={unread || undefined}
-              aria-label={
-                replyCount +
-                (replyCount === 1 ? " reply" : " replies") +
-                (unread ? ", unread" : "")
-              }
-              onClick={open}
-            >
-              <span>
-                <span className="m-reply-faces">
-                  {authors.length ? (
-                    authors
-                      .slice(0, 3)
-                      .map((who) => (
-                        <Face
-                          key={
-                            who.speaker?.id ??
-                            who.authorCloudAgent?.id ??
-                            who.authorAgent ??
-                            who.authorId ??
-                            who.githubAuthor?.id
-                          }
-                          size={20}
-                          who={who}
-                          people={people}
-                        />
-                      ))
-                  ) : (
-                    <MessageCircleIcon size={16} />
-                  )}
-                  {unread && <span className="m-reply-dot" />}
-                </span>
-                {replyCount} {replyCount === 1 ? "reply" : "replies"}
-              </span>
-            </button>
-          )}
-          {!root && post.shareCount > 0 && (
-            <button
-              type="button"
-              aria-label={`Shares ${post.shareCount}`}
-              onClick={() =>
-                ui.go({ kind: "thread", id: post.id, section: "Shares" })
-              }
-            >
-              <span>
-                <SendIcon size={15} />
-                {post.shareCount}
-              </span>
-            </button>
-          )}
-          {!root && linked > 0 && (
-            <button
-              type="button"
-              aria-label={`Pull requests ${linked}`}
-              onClick={open}
-            >
-              <span>
-                <GitPullRequestIcon size={15} />
-                {linked}
-              </span>
-            </button>
-          )}
-        </div>
-      )}
-    </>
+    </div>
   );
 }
 
@@ -618,7 +614,7 @@ export function SharePost({
           )}
           <time dateTime={when}>{timeFormat.format(new Date(when))}</time>
         </span>
-        {post.body && (
+        {post.body && !isRecordingPlaceholder(post) && (
           <span className="m-ellipsis">{firstLine(post.body)}</span>
         )}
       </span>
@@ -642,9 +638,11 @@ export function ParentPost({ post, target }: { post: Thread; target: string }) {
             <time dateTime={when}>{timeFormat.format(new Date(when))}</time>
             {post.isPrivate && <PrivateBadge />}
           </span>
-          <span className="m-parent-excerpt">
-            {post.deletedAt ? "Message deleted" : firstLine(post.body)}
-          </span>
+          {(post.deletedAt || !isRecordingPlaceholder(post)) && (
+            <span className="m-parent-excerpt">
+              {post.deletedAt ? "Message deleted" : firstLine(post.body)}
+            </span>
+          )}
         </span>
       </button>
       {post.isIssue && !post.deletedAt && (
@@ -784,19 +782,9 @@ function Message({
           {root ? (
             <p>This thread was deleted.</p>
           ) : (
-            <>
-              <button type="button" className="m-deleted-link" onClick={open}>
-                This thread was deleted.
-              </button>
-              <Actions
-                post={post}
-                root={false}
-                unread={unread}
-                writable={false}
-                people={people}
-                open={open}
-              />
-            </>
+            <button type="button" className="m-deleted-link" onClick={open}>
+              This thread was deleted.
+            </button>
           )}
         </div>
       </article>
@@ -898,7 +886,9 @@ function Message({
               {source.location} · {postDate(source.postedAt)}
             </span>
           </small>
-          <span className="m-share-snippet">{firstLine(source.body)}</span>
+          {!isRecordingPlaceholder(source) && (
+            <span className="m-share-snippet">{firstLine(source.body)}</span>
+          )}
         </button>
       )}
       {post.shared && !source && (
@@ -997,52 +987,54 @@ function Message({
         {post.authorAgent && ui.route.kind === "thread" && (
           <span className="f-badge m-agent-label">Agent</span>
         )}
-        <button
-          className="m-when"
-          type="button"
-          data-transcript={
-            (!root && post.transcription?.status === "ready") || undefined
-          }
-          data-apple-trigger={root ? undefined : system?.token}
-          onClick={(e) => {
-            if (root) return open();
-            // Otherwise the closing sheet restores the extended touch target
-            // as a keyboard focus ring over the first line of speech.
-            if (
-              post.transcription?.status === "ready" &&
-              document.documentElement.dataset.input === "touch" &&
-              e.detail > 0
-            )
-              e.currentTarget.blur();
-            if (system) {
-              system.present(e.currentTarget);
-              const draft = document.activeElement;
+        <TranscriptMetadata post={post}>
+          <button
+            className="m-when"
+            type="button"
+            data-transcript={
+              (!root && post.transcription?.status === "ready") || undefined
+            }
+            data-apple-trigger={root ? undefined : system?.token}
+            onClick={(e) => {
+              if (root) return open();
+              // Otherwise the closing sheet restores the extended touch target
+              // as a keyboard focus ring over the first line of speech.
               if (
-                draft instanceof HTMLElement &&
-                draft.matches(".m-writing[contenteditable=true]")
+                post.transcription?.status === "ready" &&
+                document.documentElement.dataset.input === "touch" &&
+                e.detail > 0
               )
-                draft.blur();
-            } else menu();
-          }}
-          aria-haspopup={root ? undefined : system ? "menu" : "dialog"}
-          aria-label={
-            root
-              ? `Reply to ${name} at ${displayTime(when)}`
-              : `Message actions for ${name}`
-          }
-          aria-description={displayTime(when)}
-        >
-          <time dateTime={when}>
-            {(root ? threadTime : timeFormat).format(new Date(when))}
-          </time>
-          <span className="m-removing-time" aria-hidden>
-            Deleting…
-          </span>
-          {!editing && !post.isPrivate && post.editedAt && (
-            <small>(edited)</small>
-          )}
-        </button>
-        {post.isPrivate && <PrivateBadge />}
+                e.currentTarget.blur();
+              if (system) {
+                system.present(e.currentTarget);
+                const draft = document.activeElement;
+                if (
+                  draft instanceof HTMLElement &&
+                  draft.matches(".m-writing[contenteditable=true]")
+                )
+                  draft.blur();
+              } else menu();
+            }}
+            aria-haspopup={root ? undefined : system ? "menu" : "dialog"}
+            aria-label={
+              root
+                ? `Reply to ${name} at ${displayTime(when)}`
+                : `Message actions for ${name}`
+            }
+            aria-description={displayTime(when)}
+          >
+            <time dateTime={when}>
+              {(root ? threadTime : timeFormat).format(new Date(when))}
+            </time>
+            <span className="m-removing-time" aria-hidden>
+              Deleting…
+            </span>
+            {!editing && !post.isPrivate && post.editedAt && (
+              <small>(edited)</small>
+            )}
+          </button>
+          {post.isPrivate && <PrivateBadge />}
+        </TranscriptMetadata>
         {processing && <TranscriptBadge />}
         {editing && (
           <span className="m-edit-marker">
@@ -1071,9 +1063,7 @@ function Message({
         )}
         {processing ? (
           <>
-            <button type="button" className="tx-feed-title" onClick={open}>
-              Transcribed conversation
-            </button>
+            {post.body && !isRecordingPlaceholder(post) && content}
             <Status
               post={processing}
               recorder={post.authorId === ui.me.member.id}
@@ -1087,14 +1077,19 @@ function Message({
           content
         )}
         {post.isIssue && <PostIssue post={post} root={root} open={open} />}
-        <Actions
-          post={post}
-          root={root}
-          writable={writable}
-          people={people}
-          unread={unread}
-          open={open}
-        />
+        {root ? (
+          (post.reactions.length > 0 || writable) && (
+            <ReactionBar post={post} writable={writable} />
+          )
+        ) : (
+          <RowActions
+            post={post}
+            writable={writable}
+            people={people}
+            unread={unread}
+            open={open}
+          />
+        )}
         {deletion?.error && <DeleteFailure id={post.id} outcome={deletion} />}
       </div>
     </article>

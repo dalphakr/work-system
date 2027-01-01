@@ -1,22 +1,10 @@
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbSeparator,
-} from "@work-system/ui/components/ui/breadcrumb";
-import { Button } from "@work-system/ui/components/ui/button";
+import { Button, buttonVariants } from "@work-system/ui/components/ui/button";
 import {
   DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuGroup,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@work-system/ui/components/ui/dropdown-menu";
 import { Separator } from "@work-system/ui/components/ui/separator";
+import { Spinner } from "@work-system/ui/components/ui/spinner";
 import {
   Tabs,
   TabsList,
@@ -29,6 +17,7 @@ import {
 } from "@work-system/ui/components/ui/tooltip";
 import { cn } from "@work-system/ui/lib/utils";
 import {
+  AudioLinesIcon,
   BotIcon,
   CircleCheckIcon,
   DiffIcon,
@@ -39,13 +28,14 @@ import {
   type LucideIcon,
   MessageCircleIcon,
   PencilIcon,
-  PlusIcon,
 } from "lucide-react";
-import type * as React from "react";
+import * as React from "react";
+import "./composer.css";
 import {
   ComposerIssueFields,
   type ComposerIssueFieldsProps,
 } from "./composer-issue-fields";
+import { ComposerModelPicker } from "./composer-model-picker";
 
 /** Where the composer is placed. Figma: `Context`. */
 export type ComposerContextValue =
@@ -203,6 +193,140 @@ const writingModeOptions: ReadonlyArray<TabOption<ComposerWritingModeValue>> = [
   { value: "write-with-ai", label: "Write with AI", icon: BotIcon },
 ];
 
+/** A temporary channel mode. The underlying writer keeps its own draft and delivery. */
+type TranscriptionMode =
+  | { active?: false; onSelect: () => void }
+  | { active: true; busy: boolean; draft: boolean; help: React.ReactNode };
+
+function useWritingModeFit(list: React.RefObject<HTMLDivElement | null>) {
+  const [iconsOnly, setIconsOnly] = React.useState(false);
+  React.useLayoutEffect(() => {
+    const row = list.current?.closest<HTMLElement>(
+      '[data-slot="composer-writing-mode"]',
+    );
+    if (!row) return;
+    const measure = () => {
+      const available = row.getBoundingClientRect().width;
+      if (!available) return;
+      // Measure the same nodes at their full intrinsic width, including the
+      // untruncated model path. Never use the collapsed width to decide fit.
+      row.setAttribute("data-measure-modes", "");
+      const required = row.getBoundingClientRect().width;
+      row.removeAttribute("data-measure-modes");
+      setIconsOnly(required > available);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const resize = new ResizeObserver(measure);
+    resize.observe(row);
+    const content = new MutationObserver(measure);
+    content.observe(row, {
+      childList: true,
+      characterData: true,
+      subtree: true,
+    });
+    document.fonts?.addEventListener("loadingdone", measure);
+    return () => {
+      resize.disconnect();
+      content.disconnect();
+      document.fonts?.removeEventListener("loadingdone", measure);
+    };
+  }, [list]);
+  return iconsOnly;
+}
+
+function ChannelWritingTabs({
+  value,
+  onValueChange,
+  transcription,
+  tablet,
+}: {
+  value: ComposerWritingModeValue;
+  onValueChange?: ComposerWritingModeProps["onValueChange"];
+  transcription: TranscriptionMode;
+  tablet?: boolean;
+}) {
+  const list = React.useRef<HTMLDivElement>(null);
+  const iconsOnly = useWritingModeFit(list);
+  const restoringFocus = React.useRef(false);
+  const focusTranscribe = React.useCallback((tab: HTMLButtonElement | null) => {
+    if (!tab) return;
+    restoringFocus.current = true;
+    tab.focus({ preventScroll: true });
+    restoringFocus.current = false;
+  }, []);
+  const modes = [
+    ...writingModeOptions,
+    { value: "transcribe" as const, label: "Transcribe", icon: AudioLinesIcon },
+  ];
+  return (
+    <Tabs
+      className="shrink-0"
+      value={transcription.active ? "transcribe" : value}
+      onValueChange={(next) => {
+        if (transcription.active && transcription.busy) return;
+        if (next === "transcribe" && !transcription.active)
+          transcription.onSelect();
+        else if (next === "write" || (next === "write-with-ai" && !tablet))
+          onValueChange?.(next);
+      }}
+    >
+      <TabsList
+        ref={list}
+        aria-label="Writing mode"
+        activateOnFocus={false}
+        data-icons-only={iconsOnly || undefined}
+      >
+        {modes.map(({ value: mode, label, icon: Icon }) => {
+          if (tablet && mode === "write-with-ai") return null;
+          const draft =
+            mode === "write" && transcription.active && transcription.draft;
+          const tab = (
+            <TabsTrigger
+              value={mode}
+              data-mode={mode}
+              ref={
+                mode === "transcribe" && transcription.active
+                  ? focusTranscribe
+                  : undefined
+              }
+              className={tablet ? "min-w-max flex-none" : undefined}
+              disabled={transcription.active && transcription.busy}
+              aria-label={label}
+              aria-description={draft ? "Return to your draft" : undefined}
+            >
+              {draft ? (
+                <span className="relative inline-flex shrink-0">
+                  <Icon />
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute -top-px left-3 size-1.5 rounded-full bg-foreground ring-2 ring-muted"
+                  />
+                </span>
+              ) : (
+                <Icon />
+              )}
+              <span data-slot="composer-mode-label">{label}</span>
+            </TabsTrigger>
+          );
+          return (
+            <Tooltip
+              key={mode}
+              disabled={!iconsOnly}
+              onOpenChange={(open, details) => {
+                if (open && restoringFocus.current) details.cancel();
+              }}
+            >
+              <TooltipTrigger render={tab} />
+              <TooltipContent>{label}</TooltipContent>
+            </Tooltip>
+          );
+        })}
+      </TabsList>
+    </Tabs>
+  );
+}
+
 const prStatusOptions: ReadonlyArray<TabOption<ComposerPRStatusValue>> = [
   { value: "draft", label: "Draft", icon: GitPullRequestDraftIcon },
   {
@@ -229,146 +353,96 @@ const reviewActionOptions: ReadonlyArray<TabOption<ComposerReviewActionValue>> =
     },
   ];
 
+/** The lookup belongs to the active prompt, independently of any draft or upload error. */
+export type ComposerAgentLookup =
+  | { state: "loading" }
+  | { state: "failed"; reason?: string; onRetry?: () => void }
+  | { state: "unavailable"; harness: string; onManageAgents: () => void };
+
 export interface ComposerWritingModeProps
   extends Omit<React.ComponentProps<"div">, "children"> {
+  transcription?: TranscriptionMode;
+  tablet?: boolean;
   value?: ComposerWritingModeValue;
   onValueChange?: (value: ComposerWritingModeValue) => void;
   /** Shown next to the tabs in Write with AI. Setup can replace it when registration is available. */
   aiModel?: ComposerAIModel;
   /** Model for this prompt, including a private Write reply that continues its AI thread. */
   promptModel?: ComposerAIModel;
+  agentLookup?: ComposerAgentLookup;
   /** Opens the Add agent dialog when the member has no registered local Agent. */
   onSetUpAgent?: () => void;
-}
-
-// In a narrow row only the model alias truncates, down to 64px. Below 384px of context controls
-// the harness and effort truncate too, down to 40px each. Below 320px, which a 480px main tab
-// reaches with the current Issue button, the floors drop to 48px and 32px so the steps never run
-// under that button. The model's large shrink factor keeps it taking most of the overflow.
-function AIModelStepMenu({
-  step,
-  label,
-  isModelAlias = false,
-  onManageAgents,
-}: {
-  step: ComposerAIModelStep;
-  label: string;
-  isModelAlias?: boolean;
-  onManageAgents?: () => void;
-}) {
-  const selected = step.options.find((option) => option.value === step.value);
-
-  return (
-    <BreadcrumbItem
-      className={
-        isModelAlias
-          ? "min-w-16 shrink-100 @max-xs/composer-context:min-w-12"
-          : "min-w-10 shrink-0 @max-sm/composer-context:shrink @max-xs/composer-context:min-w-8"
-      }
-    >
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger className="flex min-w-0 cursor-pointer items-center rounded-sm outline-none hover:bg-accent hover:text-accent-foreground focus-visible:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-accent-foreground">
-          <span className="truncate">{selected?.label ?? step.value}</span>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          side="top"
-          sideOffset={8}
-          align="start"
-          className="w-auto min-w-50"
-        >
-          <DropdownMenuGroup>
-            <DropdownMenuLabel>{label}</DropdownMenuLabel>
-            <DropdownMenuRadioGroup
-              value={step.value}
-              onValueChange={(next) => {
-                const option = step.options.find(
-                  (candidate) => candidate.value === next,
-                );
-                if (option) step.onValueChange?.(option.value);
-              }}
-            >
-              {step.options.map((option) => (
-                <DropdownMenuRadioItem
-                  key={option.value}
-                  value={option.value}
-                  disabled={option.disabled}
-                  closeOnClick
-                >
-                  {option.label}
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuGroup>
-          {onManageAgents && (
-            <>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onManageAgents}>
-                <BotIcon aria-hidden />
-                Manage agents
-              </DropdownMenuItem>
-            </>
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </BreadcrumbItem>
-  );
 }
 
 export function ComposerWritingMode({
   value = "write",
   onValueChange,
+  transcription,
+  tablet,
   aiModel,
   promptModel,
+  agentLookup,
   onSetUpAgent,
   className,
   ...props
 }: ComposerWritingModeProps) {
-  const writesWithAI = value === "write-with-ai";
+  const writesWithAI = !transcription?.active && value === "write-with-ai";
   const model = promptModel ?? (writesWithAI ? aiModel : undefined);
 
   return (
     <div
       data-slot="composer-writing-mode"
-      className={cn("flex min-w-0 items-center gap-2", className)}
+      className={cn(
+        "flex min-w-0 items-center gap-2",
+        (model || agentLookup || onSetUpAgent) && "flex-1",
+        transcription && "flex-1 gap-2.5",
+        className,
+      )}
       {...props}
     >
-      <SegmentedTabs
-        value={value}
-        onValueChange={onValueChange}
-        options={writingModeOptions}
-        label="Writing mode"
-      />
-      {model && (
-        <Breadcrumb aria-label="AI model" className="min-w-0">
-          <BreadcrumbList className="flex-nowrap gap-0.5">
-            <AIModelStepMenu
-              step={model.harness}
-              label="Harness"
-              onManageAgents={model.onManageAgents}
-            />
-            <BreadcrumbSeparator />
-            <AIModelStepMenu
-              step={model.model}
-              label="Model"
-              isModelAlias
-              onManageAgents={model.onManageAgents}
-            />
-            {model.reasoningEffort && (
-              <>
-                <BreadcrumbSeparator />
-                <AIModelStepMenu
-                  step={model.reasoningEffort}
-                  label="Effort"
-                  onManageAgents={model.onManageAgents}
-                />
-              </>
-            )}
-          </BreadcrumbList>
-        </Breadcrumb>
+      {transcription ? (
+        <ChannelWritingTabs
+          value={value}
+          onValueChange={onValueChange}
+          transcription={transcription}
+          tablet={tablet}
+        />
+      ) : (
+        <SegmentedTabs
+          value={value}
+          onValueChange={onValueChange}
+          options={writingModeOptions}
+          label="Writing mode"
+        />
       )}
-      {writesWithAI && !model && onSetUpAgent && (
-        <Button variant="ghost" onClick={onSetUpAgent}>
-          <PlusIcon data-icon="inline-start" />
+      {model && <ComposerModelPicker model={model} />}
+      {!model && agentLookup?.state === "loading" && (
+        <span
+          role="status"
+          aria-label="Loading agents"
+          className="flex shrink-0 items-center gap-1.5 text-sm whitespace-nowrap text-muted-foreground @max-[422px]/composer-context:ml-auto @max-[358px]/composer:gap-1 @max-[358px]/composer:text-xs"
+        >
+          <Spinner aria-hidden />
+          <span className="@max-[314px]/composer-context:hidden">
+            Loading agents…
+          </span>
+          <span className="hidden @max-[314px]/composer-context:inline">
+            Loading…
+          </span>
+        </span>
+      )}
+      {!model && !agentLookup && onSetUpAgent && (
+        <Button
+          data-agent-setup=""
+          variant="outline"
+          size="sm"
+          className={cn(
+            "@max-[422px]/composer-context:ml-auto",
+            !(transcription && writesWithAI) &&
+              "@max-[358px]/composer:h-6 @max-[358px]/composer:px-2 @max-[358px]/composer:text-xs",
+          )}
+          onClick={onSetUpAgent}
+        >
           Set up agent
         </Button>
       )}
@@ -452,7 +526,7 @@ export interface ComposerCurrentIssue {
 export interface ComposerContextProps
   extends Omit<React.ComponentProps<"div">, "children"> {
   context: ComposerContextValue;
-  /** The tablet keeps named message types and has no local writing mode. */
+  /** The tablet has no local Agent. */
   tablet?: boolean;
   size?: ComposerContextSize;
   /** Ignored when `context` is "pull-request", which always writes a review. */
@@ -489,6 +563,10 @@ export function ComposerContext({
   const isPullRequest = context === "pull-request";
   const isDataChannel = context === "data-channel";
   const activeCompose = isPullRequest || isDataChannel ? "thread" : compose;
+  const transcription =
+    context === "channel" && activeCompose === "thread"
+      ? writingMode?.transcription
+      : undefined;
   const availableComposeOptions = isDataChannel
     ? dataChannelComposeOptions
     : composeOptions
@@ -497,7 +575,10 @@ export function ComposerContext({
           option.value === "issue"
             ? {
                 ...option,
-                disabled: Boolean(issueDisabled),
+                disabled: Boolean(
+                  issueDisabled ||
+                    (transcription?.active && transcription.busy),
+                ),
                 disabledReason:
                   typeof issueDisabled === "string" ? issueDisabled : undefined,
               }
@@ -512,9 +593,17 @@ export function ComposerContext({
     <div
       data-slot="composer-context"
       data-size={size}
+      data-channel-modes={
+        transcription
+          ? transcription.active
+            ? "transcribe"
+            : (writingMode?.value ?? "write")
+          : undefined
+      }
       className={cn(
         "flex items-start gap-2.5 py-1",
         size === "default" ? "px-6" : "px-4",
+        transcription && "shrink-0",
         className,
       )}
       {...props}
@@ -522,9 +611,9 @@ export function ComposerContext({
       <div
         data-slot="composer-context-controls"
         className={cn(
-          // One row at every width (P-176). The writing mode takes the room left, so the model steps truncate.
+          // Keep the switches together. Only agent setup moves below them in narrow channels.
           "@container/composer-context flex min-w-0 flex-1 items-center",
-          size === "default" ? "gap-2.5" : "gap-2",
+          size === "default" || transcription ? "gap-2.5" : "gap-2",
         )}
       >
         {isPullRequest ? (
@@ -534,39 +623,85 @@ export function ComposerContext({
             value={activeCompose}
             onValueChange={onComposeChange}
             options={availableComposeOptions}
-            showLabels={tablet}
             label="Message type"
           />
         )}
-        {activeCompose === "thread" && !tablet && (
+        {activeCompose === "thread" && (!tablet || transcription) && (
           <div
-            data-slot="composer-writing-controls"
+            data-slot={
+              transcription
+                ? "composer-channel-writing-controls"
+                : "composer-writing-controls"
+            }
             className={cn(
               "flex min-w-0 flex-1 items-center",
-              size === "default" ? "gap-2.5" : "gap-2",
+              size === "default" || transcription ? "gap-2.5" : "gap-2",
             )}
           >
             <Separator orientation="vertical" />
-            <ComposerWritingMode {...writingMode} />
+            <ComposerWritingMode
+              {...writingMode}
+              tablet={tablet}
+              transcription={transcription}
+            />
+            {transcription?.active && transcription.help}
           </div>
         )}
         {activeCompose === "issue" && <ComposerIssueFields {...issueFields} />}
         {activeCompose === "pr" && <ComposerPRStatus {...prStatus} />}
       </div>
       {showCurrentIssue && (
-        <div data-slot="composer-current-issue-area" className="flex">
-          <CurrentIssueButton currentIssue={currentIssue} />
-        </div>
+        <CurrentIssueButton
+          currentIssue={currentIssue}
+          canFold={
+            size === "default" &&
+            !!transcription &&
+            !transcription.active &&
+            !tablet &&
+            writingMode?.value === "write-with-ai"
+          }
+        />
       )}
     </div>
   );
 }
 
+// Keep the same reservation through lookup, setup and model selection. The
+// standard row needs two 24px insets, 195px for the icon groups, rule and
+// gaps, and 99px for Set up agent.
+const projectAgentRowWidth = 48 + 195 + 99;
+
 function CurrentIssueButton({
   currentIssue,
+  canFold,
 }: {
   currentIssue: ComposerCurrentIssue;
+  canFold: boolean;
 }) {
+  const area = React.useRef<HTMLDivElement>(null);
+  const fullSize = React.useRef<HTMLSpanElement>(null);
+  const [compact, setCompact] = React.useState(false);
+  const folded = canFold && compact;
+  React.useLayoutEffect(() => {
+    const row = area.current?.parentElement;
+    // The icon's own width must never decide whether the label fits.
+    const natural = folded ? fullSize.current : area.current;
+    if (!canFold || !row || !natural) return;
+    const fit = () => {
+      const pane = row.getBoundingClientRect().width;
+      if (!pane) return;
+      // Keep the icon at the boundary when the only spare room is subpixel.
+      const free = pane - natural.getBoundingClientRect().width;
+      setCompact(Math.floor(free) <= projectAgentRowWidth);
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(row);
+    observer.observe(natural);
+    return () => observer.disconnect();
+  }, [canFold, folded]);
+
   const {
     id,
     branch,
@@ -593,82 +728,93 @@ function CurrentIssueButton({
   ) : (
     "No current issue"
   );
-  // The branch name alone doesn't say there is no current issue (04 7-3).
-  const branchTooltip = !id && branch ? "No current issue" : undefined;
-  const buttonClassName = cn(!id && "text-muted-foreground");
-
-  if (runtimeDisconnected) {
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              aria-disabled="true"
-              className={cn(buttonClassName, "opacity-50")}
-            />
-          }
-        >
-          {content}
-        </TooltipTrigger>
-        <TooltipContent>Restart Work System and try again.</TooltipContent>
+  const Mark = id ? Icon : GitBranchIcon;
+  const name = id
+    ? `Current issue ${id}`
+    : branch
+      ? `No current issue · ${branch}`
+      : "No current issue";
+  const hasMenu = !!menu && !runtimeDisconnected;
+  const linkFolder = !id && !branch && !menu && onClick;
+  const tooltip = runtimeDisconnected
+    ? "Restart Work System and try again."
+    : folded
+      ? linkFolder
+        ? "No current issue · Link local folder"
+        : name
+      : !id && branch
+        ? "No current issue"
+        : undefined;
+  const button = (
+    <Button
+      variant="ghost"
+      size={folded ? "icon-sm" : "default"}
+      data-folded-issue={folded || undefined}
+      aria-label={folded ? name : undefined}
+      aria-disabled={runtimeDisconnected || undefined}
+      className={cn(
+        !id && "text-muted-foreground",
+        runtimeDisconnected && "opacity-50",
+        canFold && "transition-colors",
+      )}
+      onClick={hasMenu || runtimeDisconnected ? undefined : onClick}
+    >
+      {folded ? (
+        <Mark
+          aria-hidden
+          className={cn(id && prStage === "open" && "text-success-foreground")}
+        />
+      ) : (
+        content
+      )}
+    </Button>
+  );
+  const trigger = hasMenu ? <DropdownMenuTrigger render={button} /> : button;
+  // Keep the same trigger mounted when the pane changes size under keyboard focus.
+  const control =
+    canFold || tooltip ? (
+      <Tooltip disabled={!tooltip}>
+        <TooltipTrigger render={trigger} />
+        <TooltipContent align={folded ? "end" : "center"}>
+          {folded ? (
+            <span data-slot="composer-issue-tooltip" className="wrap-anywhere">
+              {tooltip}
+            </span>
+          ) : (
+            tooltip
+          )}
+        </TooltipContent>
       </Tooltip>
+    ) : (
+      trigger
     );
-  }
-  if (menu) {
-    if (branchTooltip) {
-      return (
+
+  return (
+    <div
+      ref={area}
+      data-slot="composer-current-issue-area"
+      className={cn("flex", folded && "self-center")}
+    >
+      {hasMenu ? (
         <DropdownMenu modal={false}>
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <DropdownMenuTrigger
-                  render={
-                    <Button variant="ghost" className={buttonClassName} />
-                  }
-                />
-              }
-            >
-              {content}
-            </TooltipTrigger>
-            <TooltipContent>{branchTooltip}</TooltipContent>
-          </Tooltip>
+          {control}
           {menu}
         </DropdownMenu>
-      );
-    }
-    return (
-      <DropdownMenu modal={false}>
-        <DropdownMenuTrigger
-          render={<Button variant="ghost" className={buttonClassName} />}
+      ) : (
+        control
+      )}
+      {folded && (
+        <span
+          ref={fullSize}
+          aria-hidden
+          className={cn(
+            buttonVariants({ variant: "ghost" }),
+            "pointer-events-none invisible absolute right-full w-max",
+          )}
         >
           {content}
-        </DropdownMenuTrigger>
-        {menu}
-      </DropdownMenu>
-    );
-  }
-  if (branchTooltip) {
-    return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant="ghost"
-              className={buttonClassName}
-              onClick={onClick}
-            />
-          }
-        >
-          {content}
-        </TooltipTrigger>
-        <TooltipContent>{branchTooltip}</TooltipContent>
-      </Tooltip>
-    );
-  }
-  return (
-    <Button variant="ghost" className={buttonClassName} onClick={onClick}>
-      {content}
-    </Button>
+        </span>
+      )}
+    </div>
   );
 }

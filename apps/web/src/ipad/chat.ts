@@ -92,24 +92,43 @@ export function useTabletReplyScroll(container: RefObject<HTMLElement | null>) {
 export function useTabletReadingAnchor(
   container: RefObject<HTMLElement | null>,
   rowId: string | undefined,
+  openingUnread?: RefObject<HTMLElement | null>,
 ) {
   useLayoutEffect(() => {
     const pane = container.current;
-    if (!isIPad() || !pane || !rowId) return;
-    const list = pane.querySelector<HTMLElement>(
-      '[data-slot="thread-list"], [data-slot="thread-screen-body"]',
-    );
-    const row = list?.querySelector<HTMLElement>(
-      `[data-thread-row-focus="${CSS.escape(rowId)}"]`,
-    );
+    if (!isIPad() || !pane) return;
+    const marker = !rowId ? openingUnread?.current : null;
+    if (!rowId && !marker) return;
+    const list = marker
+      ? marker.closest<HTMLElement>('[data-slot="thread-list"]')
+      : pane.querySelector<HTMLElement>(
+          '[data-slot="thread-list"], [data-slot="thread-screen-body"]',
+        );
+    const row = rowId
+      ? list?.querySelector<HTMLElement>(
+          `[data-thread-row-focus="${CSS.escape(rowId)}"]`,
+        )
+      : marker;
     if (
       !list ||
       !row ||
       pane.querySelector("[data-ipad-composer]:focus-within")
     )
       return;
+    // A late issue card grows the bottom-aligned stack without resizing the
+    // list or the New divider. Only follow the rows present at opening.
+    const stack = marker?.parentElement;
+    const count = stack?.childElementCount;
     const observer = new ResizeObserver(() => {
       if (!list.clientHeight || !row.offsetHeight) return;
+      if (marker) {
+        if (stack?.childElementCount !== count) return observer.disconnect();
+        if (
+          marker.getBoundingClientRect().top < list.getBoundingClientRect().top
+        )
+          marker.scrollIntoView({ block: "start" });
+        return;
+      }
       // In a short source pane the post can be taller than its viewport.
       // Keep the nearest part of that post, without displacing a long
       // reply's unread marker in the thread pane.
@@ -121,26 +140,29 @@ export function useTabletReadingAnchor(
     });
     observer.observe(list);
     observer.observe(row);
+    if (stack) observer.observe(stack);
     const stop = () => observer.disconnect();
     const focus = (event: FocusEvent) => {
       if (
         event.target instanceof Element &&
-        event.target.closest("[data-ipad-composer]")
+        (marker || event.target.closest("[data-ipad-composer]"))
       )
         stop();
     };
     pane.addEventListener("focusin", focus);
+    if (marker) list.addEventListener("pointerdown", stop);
     list.addEventListener("touchmove", stop, { passive: true });
     list.addEventListener("wheel", stop, { passive: true });
     list.addEventListener("keydown", stop);
     return () => {
       stop();
       pane.removeEventListener("focusin", focus);
+      if (marker) list.removeEventListener("pointerdown", stop);
       list.removeEventListener("touchmove", stop);
       list.removeEventListener("wheel", stop);
       list.removeEventListener("keydown", stop);
     };
-  }, [container, rowId]);
+  }, [container, rowId, openingUnread]);
 }
 
 export function useTabletMention(

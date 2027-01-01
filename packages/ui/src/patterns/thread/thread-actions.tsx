@@ -100,7 +100,7 @@ const noLinks: ThreadLinkCounts = {
 
 /**
  * The share action shows the count once a thread has been shared.
- * Linked pull requests turn the Issue button into a group of four.
+ * Linked pull requests keep their group even when there are no issues.
  */
 export function ThreadActions({
   context = "thread",
@@ -146,7 +146,7 @@ export function ThreadActions({
             <Button
               variant="ghost"
               size="sm"
-              aria-label={`${reactions.count} reactions`}
+              aria-label={`${reactions.count} ${reactions.count === 1 ? "reaction" : "reactions"}`}
               disabled={Boolean(reactionHint)}
               focusableWhenDisabled={Boolean(reactionHint)}
               onClick={reactionHint ? undefined : () => onAction?.("react")}
@@ -273,11 +273,11 @@ function LinkButtons({
   const pullRequestCount =
     links.draftPullRequests + links.openPullRequests + links.mergedPullRequests;
 
-  const issueButton = (
+  const issueButton = links.issues > 0 && (
     <Button
       variant="outline"
       size="sm"
-      aria-label={`${links.issues} issues`}
+      aria-label={`${links.issues} ${links.issues === 1 ? "issue" : "issues"}`}
       onClick={() => onAction?.("issues")}
     >
       <ListTodoIcon />

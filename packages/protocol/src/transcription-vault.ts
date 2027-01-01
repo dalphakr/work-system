@@ -18,6 +18,9 @@ export type LocalMeeting = {
   channelId: string;
   language: string;
   source: TranscriptionSource;
+  // Local recording facts only. Never use them to select inputs for a new start.
+  systemAudio?: boolean;
+  microphoneOff?: boolean;
   isPrivate: boolean;
   // A queued choice is explicit but still subject to server approval.
   queuedModel?: Readonly<TranscriptionModel>;
@@ -27,7 +30,15 @@ export type LocalMeeting = {
   durationMs: number;
   recordedAt?: string;
   incomplete: boolean;
-  state: "recording" | "discarding" | "pending" | "processing" | "failed";
+  state:
+    | "recording"
+    | "discarding"
+    | "pending"
+    | "processing"
+    | "failed"
+    | "archived";
+  // Immutable authenticated metadata. Legacy rows keep the original number,
+  // and new rows use creation time. This field no longer controls retention.
   expires: number;
   stopPermit?: string;
   // The vault ID remains bound to its encrypted chunks when a Mac link expires.
@@ -39,8 +50,9 @@ type Part = Pick<Chunk, "track" | "startMs"> & {
   iv: Uint8Array<ArrayBuffer>;
   data: ArrayBuffer;
 };
-const day = 24 * 60 * 60 * 1000;
 const meetings = "meetings",
+  archives = "archives",
+  preferences = "retention",
   parts = "audio";
 const encode = new TextEncoder();
 
@@ -94,11 +106,15 @@ let connection: Promise<IDBDatabase> | undefined;
 function local() {
   if (!connection)
     connection = new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("work-system-device-transcription", 1);
-      request.onupgradeneeded = () => {
+      const request = indexedDB.open("work-system-device-transcription", 2);
+      request.onupgradeneeded = (event) => {
         const db = request.result;
-        db.createObjectStore(meetings, { keyPath: "id" });
-        db.createObjectStore(parts, { keyPath: ["id", "track", "startMs"] });
+        if (event.oldVersion === 0) {
+          db.createObjectStore(meetings, { keyPath: "id" });
+          db.createObjectStore(parts, { keyPath: ["id", "track", "startMs"] });
+        }
+        db.createObjectStore(archives, { keyPath: "id" });
+        db.createObjectStore(preferences);
       };
       request.onsuccess = () => {
         const db = request.result;
@@ -120,7 +136,8 @@ function local() {
 }
 
 type LocalVaultInput = {
-  op: "list" | "save" | "append" | "read" | "forget";
+  op: "list" | "save" | "append" | "read" | "forget" | "retention";
+  deleteAfterOrganizing?: boolean;
   id?: string;
   meta?: string;
   track?: Track;
@@ -131,7 +148,11 @@ type LocalVaultInput = {
 };
 type NativeVault = (
   input: LocalVaultInput & { workspaceId: string; memberId: string },
-) => Promise<{ rows?: string[]; chunks?: { startMs: number; pcm: string }[] }>;
+) => Promise<{
+  deleteAfterOrganizing?: boolean;
+  rows?: string[];
+  chunks?: { startMs: number; pcm: string }[];
+}>;
 export function hasDeviceVault() {
   return (
     typeof (nativeRecorder() as { vault?: NativeVault } | undefined)?.vault ===
@@ -154,15 +175,54 @@ function bytesOf(pcm: Int16Array) {
   return btoa(binary);
 }
 
-export async function forgetMeeting(id: string, scope: string) {
+export async function setRecordingPreference(scope: string, enabled: boolean) {
+  if (typeof enabled !== "boolean")
+    throw new Error("Invalid recording preference.");
+  const send = vault(scope);
+  if (send) {
+    const result = await send({
+      op: "retention",
+      deleteAfterOrganizing: enabled,
+    });
+    if (result.deleteAfterOrganizing !== enabled)
+      throw new Error(
+        "Could not save the recording preference on this device.",
+      );
+    return;
+  }
+  const tx = (await local()).transaction(preferences, "readwrite");
+  tx.objectStore(preferences).put(enabled, scope);
+  await commit(tx);
+}
+
+export async function deleteAfterOrganizing(scope: string) {
+  const send = vault(scope);
+  if (send) return (await send({ op: "list" })).deleteAfterOrganizing === true;
+  const store = (await local())
+    .transaction(preferences)
+    .objectStore(preferences);
+  return (await result(store.get(scope))) === true;
+}
+
+export async function forgetMeeting(
+  id: string,
+  scope: string,
+  archived = false,
+) {
   const send = vault(scope);
   if (send) {
     await send({ op: "forget", id });
     return;
   }
-  const tx = (await local()).transaction([meetings, parts], "readwrite");
-  tx.objectStore(meetings).delete(id);
-  tx.objectStore(parts).delete(IDBKeyRange.bound([id], [id, []]));
+  const table = archived ? archives : meetings;
+  const tx = (await local()).transaction([table, parts], "readwrite");
+  const store = tx.objectStore(table);
+  const request = store.get(id);
+  request.onsuccess = () => {
+    if (request.result?.scope !== scope) return;
+    store.delete(id);
+    tx.objectStore(parts).delete(IDBKeyRange.bound([id], [id, []]));
+  };
   return commit(tx);
 }
 
@@ -216,24 +276,49 @@ async function readMetadata(row: Sealed): Promise<LocalMeeting> {
     key,
   };
 }
-export async function savedMeetings(scope: string): Promise<LocalMeeting[]> {
+export async function recordingArchive(scope: string) {
   const send = vault(scope);
-  const rows: (LocalMeeting | Sealed)[] = send
-    ? ((await send({ op: "list" })).rows ?? []).map((s) => JSON.parse(s))
+  if (send) {
+    const snapshot = await send({ op: "list" });
+    return {
+      enabled: snapshot.deleteAfterOrganizing === true,
+      rows: await decodeMeetings(scope, true, snapshot.rows ?? []),
+    };
+  }
+  const [enabled, rows] = await Promise.all([
+    deleteAfterOrganizing(scope),
+    decodeMeetings(scope, true),
+  ]);
+  return { enabled, rows };
+}
+
+export async function savedMeetings(scope: string, archived = false) {
+  const send = vault(scope);
+  return decodeMeetings(
+    scope,
+    archived,
+    send ? ((await send({ op: "list" })).rows ?? []) : undefined,
+  );
+}
+
+async function decodeMeetings(
+  scope: string,
+  archived: boolean,
+  native?: string[],
+): Promise<LocalMeeting[]> {
+  const table = archived ? archives : meetings;
+  const rows: (LocalMeeting | Sealed)[] = native
+    ? native.map((s) => JSON.parse(s))
     : await result(
-        (await local()).transaction(meetings).objectStore(meetings).getAll(),
+        (await local()).transaction(table).objectStore(table).getAll(),
       );
-  const now = Date.now();
   const saved: LocalMeeting[] = [];
   for (const entry of rows) {
     if (entry.scope !== scope) continue;
-    if (entry.expires <= now) {
-      await forgetMeeting(entry.id, scope);
-      continue;
-    }
     // Never treat unsealed browser metadata as consent.
-    if (!send && !("data" in entry)) continue;
+    if (!native && !("data" in entry)) continue;
     const row = "data" in entry ? await readMetadata(entry) : entry;
+    if ((row.state === "archived") !== archived) continue;
     if (row.state !== "discarding") {
       if (row.model === undefined) {
         if (row.modelSelectionVersion !== 1) continue;
@@ -257,23 +342,71 @@ export async function savedMeetings(scope: string): Promise<LocalMeeting[]> {
     }
     saved.push(row);
   }
-  return saved.sort((a, b) => a.expires - b.expires);
+  return saved.sort(
+    (a, b) =>
+      (Date.parse(a.recordedAt ?? "") || a.expires) -
+      (Date.parse(b.recordedAt ?? "") || b.expires),
+  );
 }
+// The Mac vault has a fixed metadata allowlist. It already seals each
+// chunk with its track. Do not persist device choices as new vault keys.
+function nativeMetadata(row: LocalMeeting) {
+  const { systemAudio, microphoneOff, ...metadata } = row;
+  return JSON.stringify(metadata);
+}
+
+// Move terminal metadata atomically, leaving the encrypted parts untouched.
+// An update, including a late audio write, must never recreate a deleted job.
+async function updateMeeting(row: LocalMeeting, part?: Part) {
+  const sealed = await sealMetadata(row);
+  const archive = row.state === "archived";
+  const db = await local();
+  const tx = db.transaction(
+    archive ? [meetings, archives] : part ? [meetings, parts] : meetings,
+    "readwrite",
+  );
+  const store = tx.objectStore(meetings);
+  const request = store.get(row.id);
+  request.onsuccess = () => {
+    const current: Sealed | undefined = request.result;
+    if (
+      !current ||
+      current.scope !== row.scope ||
+      current.expires !== row.expires
+    ) {
+      tx.abort();
+      return;
+    }
+    if (archive) {
+      tx.objectStore(archives).add(sealed);
+      store.delete(row.id);
+    } else {
+      if (part) tx.objectStore(parts).add(part);
+      store.put(sealed);
+    }
+  };
+  return commit(tx);
+}
+
 export async function saveMeeting(row: LocalMeeting) {
   const send = vault(row.scope);
   if (send) {
-    await send({ op: "save", id: row.id, meta: JSON.stringify(row) });
+    await send({ op: "save", id: row.id, meta: nativeMetadata(row) });
     return;
   }
-  const sealed = await sealMetadata(row);
-  const tx = (await local()).transaction(meetings, "readwrite");
-  tx.objectStore(meetings).put(sealed);
-  return commit(tx);
+  return updateMeeting(row);
 }
 export async function openMeeting(
   input: Pick<
     LocalMeeting,
-    "id" | "scope" | "channelId" | "language" | "source" | "isPrivate"
+    | "id"
+    | "scope"
+    | "channelId"
+    | "language"
+    | "source"
+    | "isPrivate"
+    | "systemAudio"
+    | "microphoneOff"
   >,
 ): Promise<LocalMeeting> {
   const { id, scope, channelId, language, source, isPrivate } = input;
@@ -283,12 +416,14 @@ export async function openMeeting(
     channelId,
     language,
     source,
+    ...(input.systemAudio && { systemAudio: true }),
+    ...(input.microphoneOff && { microphoneOff: true }),
     isPrivate,
     modelSelectionVersion: 1 as const,
     durationMs: 0,
     incomplete: false,
     state: "recording" as const,
-    expires: Date.now() + day,
+    expires: Date.now(),
   };
   if (vault(input.scope)) {
     await saveMeeting(initial);
@@ -301,8 +436,12 @@ export async function openMeeting(
   );
   const row: LocalMeeting = { ...initial, key };
   const sealed = await sealMetadata(row);
-  const tx = (await local()).transaction(meetings, "readwrite");
-  tx.objectStore(meetings).add(sealed);
+  const tx = (await local()).transaction([meetings, archives], "readwrite");
+  const prior = tx.objectStore(archives).get(id);
+  prior.onsuccess = () => {
+    if (prior.result) tx.abort();
+    else tx.objectStore(meetings).add(sealed);
+  };
   await commit(tx);
   return row;
 }
@@ -323,6 +462,9 @@ export async function appendPart(
   row: LocalMeeting,
   { track, pcm, startMs }: Chunk,
 ) {
+  if (row.state !== "recording") throw new Error("The recording has stopped.");
+  if (row.microphoneOff && track === "mic")
+    throw new Error("This recording does not include microphone audio.");
   const durationMs = Math.max(
     row.durationMs,
     Math.ceil(startMs + pcm.length / 16),
@@ -335,7 +477,7 @@ export async function appendPart(
       track,
       startMs,
       pcm: bytesOf(pcm),
-      meta: JSON.stringify({ ...row, durationMs }),
+      meta: nativeMetadata({ ...row, durationMs }),
     });
   else {
     if (!row.key)
@@ -346,17 +488,16 @@ export async function appendPart(
       row.key,
       pcm.slice().buffer,
     );
-    const sealed = await sealMetadata({ ...row, durationMs });
-    const tx = (await local()).transaction([meetings, parts], "readwrite");
-    tx.objectStore(parts).add({
-      id: row.id,
-      track,
-      startMs,
-      iv,
-      data,
-    } satisfies Part);
-    tx.objectStore(meetings).put(sealed);
-    await commit(tx);
+    await updateMeeting(
+      { ...row, durationMs },
+      {
+        id: row.id,
+        track,
+        startMs,
+        iv,
+        data,
+      },
+    );
   }
   row.durationMs = durationMs;
 }
@@ -368,10 +509,14 @@ export async function readClip(
 ) {
   const send = vault(row.scope);
   const lower = Math.max(0, from - 4000);
-  const pcm = new Int16Array((to - from) * 16);
+  // Older or interrupted calls may have only one actual track. Pad gaps
+  // within a clip, but never create audio for an absent call input.
+  const length = (to - from) * 16;
+  let pcm: Int16Array | undefined;
   function add(startMs: number, raw: Int16Array) {
     const offset = (startMs - from) * 16;
-    if (offset + raw.length <= 0) return;
+    if (offset + raw.length <= 0 || offset >= length || !raw.length) return;
+    pcm ??= new Int16Array(length);
     pcm.set(
       raw.subarray(
         Math.max(0, -offset),
@@ -416,9 +561,15 @@ export async function readClip(
       );
     }
   }
-  return pcm;
+  return (
+    pcm ??
+    (row.source === "call" || row.source === "mac"
+      ? undefined
+      : new Int16Array(length))
+  );
 }
 export function endRecording(row: LocalMeeting) {
+  if (row.state !== "recording") throw new Error("The recording has stopped.");
   if (row.model)
     recordingModel(row.model, row.isPrivate || !!row.privateRootId);
   row.state = "pending";

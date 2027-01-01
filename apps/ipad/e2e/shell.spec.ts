@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +56,120 @@ const discussion = (page: Page) =>
     .getByText("discussion", { exact: true })
     .first()
     .tap();
+
+test("Home keeps nested channels, message types and unread tabs separately tappable", async ({
+  page,
+  scenario,
+}) => {
+  await scenario.owner("me.updatePreferences", {
+    sidebarOpenMode: "tab_per_item",
+  });
+  for (const name of ["schedule", "materials"]) {
+    await scenario.owner("channel.create", {
+      projectId: scenario.projectId,
+      folderPath: "Workshops",
+      name,
+    });
+  }
+  const host = await tablet(page, undefined, dist);
+  try {
+    await connect(page, scenario);
+    const home = page.locator('[data-slot="home-menu"]');
+    const rail = page.locator('[data-app-id="home"]:visible');
+    await expect(rail).toHaveCSS("width", "36px");
+    await expect(rail).toHaveCSS("height", "36px");
+    await expect(rail.locator("svg")).toHaveCSS("width", "18px");
+    await expect(
+      home.locator('[data-slot="sidebar-menu-item"]').first(),
+    ).toHaveCSS("height", "32px");
+    await expect(
+      home
+        .locator('[data-slot="sidebar-folder-label"]')
+        .filter({ hasText: "Workshops" }),
+    ).toHaveCSS("height", "32px");
+    await discussion(page);
+    const tabs = page.locator('[data-tab-scroll] [data-type="horizontal"]');
+    const original = tabs.filter({ hasText: "discussion" });
+    await expect(original).toHaveCSS("height", "34px");
+    const close = original.getByRole("button", { name: /^Close / });
+    await expect(close).toHaveCSS("width", "24px");
+    const rows = home
+      .locator('[data-slot="sidebar-sub-menu-item"]')
+      .filter({ hasText: /^(schedule|materials)$/ });
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toHaveCSS("height", "30px");
+    await expect(rows.first().getByRole("button")).toHaveCSS("height", "28px");
+    await rows.last().scrollIntoViewIfNeeded();
+    // The two pixels between the rows must go to different channels.
+    expect(
+      await rows.evaluateAll(([first, second]) => {
+        if (!first || !second) return false;
+        const { x, bottom } = first.getBoundingClientRect();
+        const hit = (y: number) =>
+          document.elementFromPoint(x + 60, y)?.closest("button");
+        return (
+          hit(bottom) === first.querySelector("button") &&
+          hit(bottom + 1) === second.querySelector("button")
+        );
+      }),
+    ).toBe(true);
+    await rows.first().getByRole("button").tap();
+    await expect(rows.first().getByRole("button")).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+
+    const composer = page.locator(
+      "[data-conversation-channel]:visible [data-ipad-composer]",
+    );
+    const draft = composer.locator(".ProseMirror[contenteditable=true]");
+    const text = "Move the workshop to room 4.";
+    await draft.fill(text);
+    const types = composer.getByRole("tablist", { name: "Message type" });
+    await expect(types).toHaveCSS("width", "94px");
+    await expect(types).toHaveCSS("height", "32px");
+    await expect(types).toHaveText("");
+    await expect(
+      composer.getByRole("tablist", { name: "Writing mode" }),
+    ).toHaveCSS("height", "32px");
+    const issue = types.getByRole("tab", { name: "Issue", exact: true });
+    const thread = types.getByRole("tab", { name: "Thread", exact: true });
+    const target = await issue.boundingBox();
+    if (!target) throw Error("Issue tab is missing.");
+    await page.touchscreen.tap(target.x + target.width / 2, target.y - 6);
+    await expect(composer).toHaveAttribute("data-ipad-composer", "issue");
+    await draft.tap();
+    await expect(issue).toHaveAttribute("aria-selected", "true");
+    await thread.tap();
+    await expect(draft).toHaveText(text);
+
+    await scenario.guest("thread.create", {
+      id: randomUUID(),
+      channelId: scenario.channelId,
+      body: "Can I book the room now?",
+    });
+    const dot = close.locator(".rounded-full");
+    await expect(dot).toBeVisible({ timeout: 16000 });
+    const point = await dot.boundingBox();
+    if (!point) throw Error("Unread tab marker is missing.");
+    const tap = () =>
+      page.touchscreen.tap(
+        point.x + point.width / 2,
+        point.y + point.height / 2,
+      );
+    const count = await tabs.count();
+    await tap();
+    await expect(original).toHaveAttribute("data-state", "active");
+    await expect(dot).toHaveCount(0);
+    await expect(tabs).toHaveCount(count);
+    await tap();
+    await expect(tabs).toHaveCount(count - 1);
+    await expect(original).toHaveCount(0);
+    await expect(draft).toHaveText(text);
+  } finally {
+    await host.close();
+  }
+});
 
 test("Files keeps row actions beside status and Git reachable in a short window", async ({
   page,

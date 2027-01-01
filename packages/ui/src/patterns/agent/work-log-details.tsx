@@ -42,9 +42,11 @@ function outputPreviewStart(output: string) {
 function CommandOutput({
   output,
   running,
+  muted,
 }: {
   output: string;
   running: boolean;
+  muted: boolean;
 }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
@@ -61,9 +63,14 @@ function CommandOutput({
   }, [visible]);
 
   return (
-    <CodeBlock size="sm">
+    <CodeBlock
+      size="sm"
+      className={muted ? "text-muted-foreground" : undefined}
+    >
       <CodeBlockHeader>
-        <CodeBlockTitle>Output</CodeBlockTitle>
+        <CodeBlockTitle className={muted ? "text-muted-foreground" : undefined}>
+          Output
+        </CodeBlockTitle>
       </CodeBlockHeader>
       <CodeBlockContent
         id={id}
@@ -105,13 +112,18 @@ function CommandOutput({
 export function CommandDetails({
   item,
   running,
+  muted,
 }: {
   item: WorkLogCommandItem;
   running: boolean;
+  muted: boolean;
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
-      <CodeBlock size="sm">
+      <CodeBlock
+        size="sm"
+        className={muted ? "text-muted-foreground" : undefined}
+      >
         {item.cwd && (
           <CodeBlockHeader className="items-start">
             <FolderIcon aria-hidden className="size-3.5 shrink-0" />
@@ -125,7 +137,9 @@ export function CommandDetails({
           {item.command}
         </CodeBlockContent>
       </CodeBlock>
-      {item.output && <CommandOutput output={item.output} running={running} />}
+      {item.output && (
+        <CommandOutput output={item.output} running={running} muted={muted} />
+      )}
     </div>
   );
 }
@@ -133,14 +147,21 @@ export function CommandDetails({
 export function WorkLogPayload({
   label,
   value,
+  muted = false,
 }: {
   label: string;
   value: WorkLogValue;
+  muted?: boolean;
 }) {
   return (
-    <CodeBlock size="sm">
+    <CodeBlock
+      size="sm"
+      className={muted ? "text-muted-foreground" : undefined}
+    >
       <CodeBlockHeader>
-        <CodeBlockTitle>{label}</CodeBlockTitle>
+        <CodeBlockTitle className={muted ? "text-muted-foreground" : undefined}>
+          {label}
+        </CodeBlockTitle>
       </CodeBlockHeader>
       <CodeBlockContent aria-label={label} className="max-h-60" wrap>
         {typeof value === "string" ? value : JSON.stringify(value, null, 2)}
@@ -151,17 +172,21 @@ export function WorkLogPayload({
 
 export function DetailList({
   rows,
+  muted = false,
 }: {
   rows: readonly { label: string; value?: ReactNode }[];
+  muted?: boolean;
 }) {
   return (
-    <dl className="flex flex-col gap-1">
+    <dl
+      className={`flex flex-col gap-1 ${muted ? "text-muted-foreground" : "text-foreground"}`}
+    >
       {rows
         .filter((row) => row.value != null && row.value !== "")
         .map((row) => (
           <div key={row.label} className="flex flex-wrap gap-x-4">
             <dt className="w-28 shrink-0 text-muted-foreground">{row.label}</dt>
-            <dd className="min-w-0 flex-1 whitespace-pre-wrap text-foreground wrap-anywhere">
+            <dd className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere">
               {row.value}
             </dd>
           </div>
@@ -170,7 +195,13 @@ export function DetailList({
   );
 }
 
-export function ToolCallDetails({ item }: { item: WorkLogToolCallItem }) {
+export function ToolCallDetails({
+  item,
+  muted,
+}: {
+  item: WorkLogToolCallItem;
+  muted: boolean;
+}) {
   const progress =
     typeof item.progress === "string"
       ? item.progress
@@ -180,6 +211,7 @@ export function ToolCallDetails({ item }: { item: WorkLogToolCallItem }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <DetailList
+        muted={muted}
         rows={[
           { label: "Server", value: item.server },
           { label: "Tool", value: item.tool },
@@ -187,7 +219,7 @@ export function ToolCallDetails({ item }: { item: WorkLogToolCallItem }) {
         ]}
       />
       {item.arguments !== undefined && (
-        <WorkLogPayload label="Input" value={item.arguments} />
+        <WorkLogPayload label="Input" value={item.arguments} muted={muted} />
       )}
       {item.confirmation?.effect !== undefined && (
         <WorkLogPayload label="Effect" value={item.confirmation.effect} />
@@ -205,6 +237,7 @@ export function ToolCallDetails({ item }: { item: WorkLogToolCallItem }) {
       )}
       {progress && (
         <DetailList
+          muted={muted}
           rows={[
             { label: "Progress", value: <span role="status">{progress}</span> },
           ]}
@@ -214,6 +247,7 @@ export function ToolCallDetails({ item }: { item: WorkLogToolCallItem }) {
         <WorkLogPayload
           label={resultIsError ? "Error" : "Result"}
           value={item.result}
+          muted={muted}
         />
       )}
       {item.error !== undefined && (

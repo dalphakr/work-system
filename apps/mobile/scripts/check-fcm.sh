@@ -22,8 +22,8 @@ NODE
 export WORK_SYSTEM_ANDROID_GOOGLE_SERVICES_RELEASE="$temp/client.json"
 export WORK_SYSTEM_ANDROID_GOOGLE_SERVICES_DEBUG="$temp/client.json"
 ./gradlew --no-daemon --max-workers=2 :app:testDebugUnitTest :app:compileReleaseJavaWithJavac \
-  :app:mergeDebugAssets :app:mergeReleaseAssets
-for variant in debug release; do
+  :app:compileInternalJavaWithJavac :app:mergeDebugAssets :app:mergeReleaseAssets :app:mergeInternalAssets
+for variant in debug release internal; do
     grep -q '^Android push notifications$' app/build/intermediates/assets/"$variant"/*/notices.txt
 done
 test -s app/build/test-results/testDebugUnitTest/TEST-app.worksystem.mobile.AndroidPushTest.xml

@@ -192,6 +192,8 @@ export function DataChannelHeader({
 
 export type RowThreadLabelProps = {
   table: string;
+  /** Ancestors retain the row identity without an open-row control. */
+  passive?: boolean;
   /** Primary key values joined by `,`. */
   primaryKey: string;
   /** The original has no row with this key (08 DC-08). */
@@ -203,23 +205,37 @@ export type RowThreadLabelProps = {
 /** The line above the body of a thread pinned to a row (08 DC-08). Put it first in the ThreadRow body. */
 export function RowThreadLabel({
   table,
+  passive,
   primaryKey,
   rowDeleted = false,
   onOpenRow,
 }: RowThreadLabelProps) {
+  const label = (
+    <>
+      <Table2Icon className="size-3 shrink-0" />
+      <span className="truncate" title={`${table} · ${primaryKey}`}>
+        {table} · {primaryKey}
+      </span>
+    </>
+  );
+  const style = "flex min-w-0 items-center gap-1 text-sm text-muted-foreground";
   return (
     <span data-slot="row-thread-label" className="flex items-center gap-2">
-      <button
-        type="button"
-        disabled={rowDeleted}
-        className="flex min-w-0 items-center gap-1 text-sm text-muted-foreground outline-hidden hover:text-foreground focus-visible:text-foreground disabled:hover:text-muted-foreground"
-        onClick={onOpenRow}
-      >
-        <Table2Icon className="size-3 shrink-0" />
-        <span className="truncate" title={`${table} · ${primaryKey}`}>
-          {table} · {primaryKey}
-        </span>
-      </button>
+      {passive ? (
+        <span className={style}>{label}</span>
+      ) : (
+        <button
+          type="button"
+          disabled={rowDeleted}
+          className={cn(
+            style,
+            "outline-hidden hover:text-foreground focus-visible:text-foreground disabled:hover:text-muted-foreground",
+          )}
+          onClick={onOpenRow}
+        >
+          {label}
+        </button>
+      )}
       {rowDeleted && <Badge variant="amber">Row deleted</Badge>}
     </span>
   );

@@ -87,6 +87,11 @@ export async function threadViews(
     visibleRows,
     filter?.excludePrivateThreads,
   );
+  // Local answers share the member's ID. Only an explicit answer gets its
+  // own identity: prompts and posts made through tools can carry a name too.
+  const localAnswerName = sql<string | null>`case
+    when ${threads.agentPostKind} = 'answer' and ${threads.authorCloudAgentId} is null
+    then coalesce(nullif(trim(${threads.authorAgent}), ''), 'Agent') end`;
   const repliers = ctx.db
     .select({
       parentId: threads.parentThreadId,
@@ -103,9 +108,11 @@ export async function threadViews(
       githubAuthor: sql<Thread["githubAuthor"]>`(array_agg(
         ${threads.githubAuthor} order by coalesce(${threads.publishedAt}, ${threads.createdAt}) desc, ${threads.id} desc
       ))[1]`.as("reply_github_author"),
-      alias: sql<string | null>`(array_agg(${threads.authorAgent} order by
-        coalesce(${threads.publishedAt}, ${threads.createdAt}) desc, ${threads.id} desc))[1]`.as(
-        "reply_alias",
+      localAnswerName: localAnswerName.as("reply_local_answer_name"),
+      cloudAlias: sql<string | null>`(array_agg(${threads.authorAgent} order by
+        coalesce(${threads.publishedAt}, ${threads.createdAt}) desc, ${threads.id} desc)
+        filter (where ${threads.authorCloudAgentId} is not null))[1]`.as(
+        "reply_cloud_alias",
       ),
       latest:
         sql`max(coalesce(${threads.publishedAt}, ${threads.createdAt}))`.as(
@@ -134,6 +141,7 @@ export async function threadViews(
       transcriptTurns.speakerName,
       sql`(${transcriptTurns.threadId} is null)`,
       threads.authorCloudAgentId,
+      localAnswerName,
       sql`${threads.githubAuthor}->>'id'`,
     )
     .as("visible_repliers");
@@ -144,7 +152,8 @@ export async function threadViews(
       speaker: repliers.speaker,
       cloudAgentId: repliers.cloudAgentId,
       githubAuthor: repliers.githubAuthor,
-      alias: repliers.alias,
+      localAnswerName: repliers.localAnswerName,
+      cloudAlias: repliers.cloudAlias,
       latest: repliers.latest,
       total: repliers.total,
       memberRank: sql`row_number() over (
@@ -158,7 +167,8 @@ export async function threadViews(
     authorId: Thread["authorId"];
     cloudAgentId: Thread["authorCloudAgentId"];
     githubAuthor: Thread["githubAuthor"];
-    alias: string | null;
+    localAnswerName: string | null;
+    cloudAlias: string | null;
     speaker: TranscriptionSpeaker | null;
   };
   const replyFields = {
@@ -169,9 +179,11 @@ export async function threadViews(
         filter (where ${ranked.authorId} is not null and ${ranked.memberRank} = 1))[1:3])`,
     authors: sql<ReplyAuthor[]>`array_to_json((array_agg(json_build_object(
         'authorId', ${ranked.authorId}, 'speaker', ${ranked.speaker}, 'cloudAgentId', ${ranked.cloudAgentId},
-        'githubAuthor', ${ranked.githubAuthor}, 'alias', ${ranked.alias}
+        'githubAuthor', ${ranked.githubAuthor}, 'localAnswerName', ${ranked.localAnswerName},
+        'cloudAlias', ${ranked.cloudAlias}
       ) order by ${ranked.latest} desc, ${ranked.authorId}, ${ranked.cloudAgentId},
-        ${ranked.githubAuthor}, ${ranked.speaker}) filter (where ${ranked.authorId} is not null or ${ranked.speaker} is not null
+        ${ranked.localAnswerName}, ${ranked.githubAuthor}, ${ranked.speaker})
+        filter (where ${ranked.authorId} is not null or ${ranked.speaker} is not null
           or ${ranked.githubAuthor} is not null))[1:3])`,
   };
   const replies = await ctx.db
@@ -482,14 +494,18 @@ export async function threadViews(
         lastReplyAt: replyActivity?.latest ?? null,
       }),
       replyAuthorIds: replyActivity?.authorIds ?? [],
-      replyAuthors: (replyActivity?.authors ?? []).map(
-        ({ authorId, cloudAgentId, githubAuthor, alias, speaker }) => ({
-          authorId,
-          ...(speaker && { speaker }),
-          githubAuthor,
-          ...cloudAgentAuthor(cloudAgentId, alias),
+      replyAuthors: (replyActivity?.authors ?? []).map((author) => ({
+        authorId: author.authorId,
+        ...(author.speaker && { speaker: author.speaker }),
+        githubAuthor: author.githubAuthor,
+        ...(author.localAnswerName !== null && {
+          agentPostKind: "answer" as const,
         }),
-      ),
+        ...cloudAgentAuthor(
+          author.cloudAgentId,
+          author.localAnswerName ?? author.cloudAlias,
+        ),
+      })),
       shareCount: shares.find((r) => r.id === row.id)?.total ?? 0,
       reactions: reactions(row.id),
     });

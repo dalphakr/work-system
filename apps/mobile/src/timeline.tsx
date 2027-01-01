@@ -15,10 +15,10 @@ import {
 import { fileCommentCommands } from "@work-system/protocol/file-comments";
 import { projectMediaFormat } from "@work-system/protocol/project-media";
 import { fileCommands, issueCommands } from "@work-system/protocol/projects";
+import { DateDivider as ThreadDateDivider } from "@work-system/ui/patterns/thread/date-divider";
 import {
   ArrowDownIcon,
   BotIcon,
-  ChevronDownIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   EllipsisVerticalIcon,
@@ -26,6 +26,8 @@ import {
   FileTextIcon,
   HashIcon,
   ListTodoIcon,
+  LoaderCircleIcon,
+  LockIcon,
   LockKeyholeIcon,
   type LucideIcon,
   MessageCircleIcon,
@@ -70,7 +72,7 @@ import { PublicationReceipt } from "./private-publication";
 import { privateReplies, readableBranch, visibleTo } from "./private-threads";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
-import { postedAt, ReplyDay, replyDay } from "./reply-day";
+import { postedAt, ReplyDay } from "./reply-day";
 import { replyPages, visibleReplies } from "./reply-pages";
 import { countLabel, sectionCount } from "./thread-counts";
 import { loadingThread, threadContext, threadPlace } from "./thread-loading";
@@ -114,11 +116,11 @@ type DetailRoute = Extract<Route, { kind: "thread" }>;
 type Section = NonNullable<DetailRoute["section"]>;
 type ChannelInfo = CommandOutput<typeof c.getChannel>;
 type DetailInfo = CommandOutput<typeof c.getThread>;
-export function NewDivider({ day }: { day?: string }) {
+export function NewDivider() {
   return (
     <div className="m-new" data-anchor="">
-      {day && <span className="m-new-day">{day}</span>}
-      <span>New</span>
+      <hr className="sr-only" aria-label="New" />
+      <span aria-hidden>New</span>
     </div>
   );
 }
@@ -332,8 +334,10 @@ function Jump({
 function DateDivider({
   date,
   move,
+  anchor,
 }: {
   date: Date;
+  anchor?: boolean;
   move: (at?: string) => void;
 }) {
   const ui = useApp();
@@ -341,15 +345,10 @@ function DateDivider({
     .toISOString()
     .slice(0, 10);
   return (
-    <div className="m-day">
-      <button
-        type="button"
-        onClick={() =>
-          ui.show("Jump to date", <Jump initial={initial} move={move} />)
-        }
-      >
-        <span className="m-date-label">
-          {date.toDateString() === new Date().toDateString()
+    <div className="m-day" data-anchor={anchor ? "" : undefined}>
+      <ThreadDateDivider
+        label={
+          date.toDateString() === new Date().toDateString()
             ? "Today"
             : date.toLocaleDateString("en-US", {
                 weekday: "long",
@@ -358,10 +357,12 @@ function DateDivider({
                 ...(date.getFullYear() === new Date().getFullYear()
                   ? {}
                   : { year: "numeric" }),
-              })}
-          <ChevronDownIcon size={14} strokeWidth={1.75} />
-        </span>
-      </button>
+              })
+        }
+        onClick={() =>
+          ui.show("Jump to date", <Jump initial={initial} move={move} />)
+        }
+      />
     </div>
   );
 }
@@ -387,12 +388,27 @@ function ScrollingDay({
       const row = document
         .elementFromPoint(rect.left + 4, rect.top + 16)
         ?.closest<HTMLElement>("[data-day]");
-      show(row?.dataset.day ? Number(row.dataset.day) : undefined);
+      // Never place the floating date's touch target over the first row's
+      // actions when a narrow viewport scrolls during a resize.
+      const actions = row
+        ?.querySelector(".m-row-actions")
+        ?.getBoundingClientRect();
+      const hit = parseFloat(
+        getComputedStyle(port).getPropertyValue("--m-hit"),
+      );
+      const overlaps =
+        actions && actions.bottom > rect.top && actions.top < rect.top + hit;
+      show(!overlaps && row?.dataset.day ? Number(row.dataset.day) : undefined);
     };
     const scroll = () => {
       clearTimeout(timer);
       if (!frame) frame = requestAnimationFrame(update);
-      timer = setTimeout(() => show(undefined), 650);
+      timer = setTimeout(() => {
+        // A throttled WebView can run the timeout before the queued frame.
+        cancelAnimationFrame(frame);
+        frame = 0;
+        show(undefined);
+      }, 650);
     };
     port.addEventListener("scroll", scroll, { passive: true });
     return () => {
@@ -975,8 +991,14 @@ export function Conversation({
             !prior || date.toDateString() !== new Date(prior.at).toDateString();
           return (
             <Fragment key={key}>
-              {day && <DateDivider date={date} move={move} />}
-              {row === dateAnchor && <div data-anchor="" />}
+              {day && (
+                <DateDivider
+                  date={date}
+                  move={move}
+                  anchor={key === anchor || row === dateAnchor}
+                />
+              )}
+              {!day && row === dateAnchor && <div data-anchor="" />}
               {key === anchor && <NewDivider />}
               {row.kind === "post" ? (
                 <div
@@ -1303,6 +1325,8 @@ function Replies({
     [direct, expanded, post.isPrivate],
   );
   const needsPrivatePage = expanded && loaded < privateCount;
+  const privateToggle = useRef<HTMLButtonElement>(null);
+  const privateBusy = needsPrivatePage && replies.isFetching;
   const foldError =
     needsPrivatePage && replies.isError && !unavailable(replies.error);
   function retryReplies() {
@@ -1765,21 +1789,42 @@ function Replies({
                   onMouseDownCapture={keepDraftFocus}
                 >
                   <button
+                    ref={privateToggle}
                     type="button"
                     className="fold-toggle"
                     aria-expanded={expanded}
+                    aria-busy={privateBusy || undefined}
                     onClick={() => disclose(!expanded)}
                   >
-                    <LockKeyholeIcon size={15} aria-hidden />
-                    {privateCount} private{" "}
-                    {privateCount === 1 ? "thread" : "threads"}
-                    <ChevronRightIcon size={18} aria-hidden />
+                    <LockIcon size={16} aria-hidden />
+                    <span>
+                      {privateCount} private{" "}
+                      {privateCount === 1 ? "thread" : "threads"}
+                    </span>
+                    {privateBusy ? (
+                      <LoaderCircleIcon
+                        className="spin"
+                        size={16}
+                        aria-hidden
+                      />
+                    ) : (
+                      <ChevronRightIcon size={16} aria-hidden />
+                    )}
                   </button>
                   {foldError && (
                     <div className="fold-error" role="alert">
                       <CircleAlertIcon size={16} aria-hidden />
                       Couldn’t load private replies.
-                      <button type="button" onClick={retryReplies}>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          if (event.currentTarget === document.activeElement)
+                            privateToggle.current?.focus({
+                              preventScroll: true,
+                            });
+                          retryReplies();
+                        }}
+                      >
                         <RotateCwIcon size={15} aria-hidden />
                         Try again
                       </button>
@@ -1813,22 +1858,16 @@ function Replies({
               {!unavailable(replies.error) &&
                 list.map((row, index) => (
                   <Fragment key={row.id}>
-                    {row.id === divider ? (
-                      <NewDivider
-                        day={replyDay(
-                          postedAt(list[index - 1] ?? post),
-                          postedAt(row),
-                        )}
-                      />
-                    ) : (
-                      <ReplyDay
-                        previous={postedAt(list[index - 1] ?? post)}
-                        current={postedAt(row)}
-                      />
-                    )}
+                    <ReplyDay
+                      previous={postedAt(list[index - 1] ?? post)}
+                      current={postedAt(row)}
+                    />
+                    {row.id === divider && <NewDivider />}
                     <div
                       className={
-                        row.id === separatedReply ? "tx-followup" : undefined
+                        row.id === separatedReply && row.id !== divider
+                          ? "tx-followup"
+                          : undefined
                       }
                       data-target={
                         (!latest && ready && row.id === route.target) ||
@@ -1840,7 +1879,9 @@ function Replies({
                           : undefined
                       }
                     >
-                      {row.id === separatedReply && <hr />}
+                      {row.id === separatedReply && row.id !== divider && (
+                        <hr />
+                      )}
                       <Post
                         post={row}
                         edits={deleted ? undefined : edits}

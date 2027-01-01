@@ -6,7 +6,6 @@ import type {
 import type { TranscriptionPost } from "@work-system/protocol/transcriptions";
 import {
   confirmedModel,
-  expiredRecording,
   modelKey,
   type PhoneModel,
 } from "./transcription-model";
@@ -28,7 +27,7 @@ export type PhoneSelection = SavedSelection & {
   // route and submission still belong to the same root in either location.
   local?: TranscriptionPost & { createdAt: string };
   chosen?: string;
-  phase: "selecting" | "saving" | "queued" | "expired";
+  phase: "selecting" | "saving" | "queued";
   queuedName?: string;
   error?: unknown;
 };
@@ -39,7 +38,6 @@ export function recordingNotice(
   entry: PhoneSelection | undefined,
   offline: boolean,
 ) {
-  if (expiredRecording(post)) return { kind: "expired" } as const;
   if (
     !recorder ||
     !post.canManage ||
@@ -48,22 +46,11 @@ export function recordingNotice(
     (post.source !== "room" && post.source !== "file")
   )
     return;
-  if (entry.phase === "expired") return { kind: "expired" } as const;
   if (entry.phase === "queued" && offline)
     return {
       kind: "queued" as const,
       name: entry.queuedName?.trim() || "the selected model",
-      expires: entry.expires,
     };
-}
-
-function expiredEntry({
-  rootId,
-  channelId,
-  isPrivate,
-  local,
-}: PhoneSelection): PhoneSelection {
-  return { rootId, channelId, isPrivate, local, phase: "expired" };
 }
 
 function placeholder(
@@ -89,7 +76,6 @@ export class PhoneRecordings {
   private entries = new Map<string, PhoneSelection>();
   private listeners = new Set<() => void>();
   private disposed = false;
-  private expiry = new Map<string, ReturnType<typeof setTimeout>>();
   constructor(
     private client: Recorder,
     private reloadModels: (channelId: string) => void,
@@ -106,23 +92,6 @@ export class PhoneRecordings {
 
   private update(rootId: string, item?: PhoneSelection) {
     if (this.disposed) return;
-    const previous = this.entries.get(rootId);
-    if (item?.expires !== previous?.expires || !item) {
-      clearTimeout(this.expiry.get(rootId));
-      this.expiry.delete(rootId);
-      if (item?.expires !== undefined) {
-        const remaining = item.expires - Date.now();
-        if (remaining <= 0) item = expiredEntry(item);
-        else
-          this.expiry.set(
-            rootId,
-            setTimeout(() => {
-              const entry = this.entries.get(rootId);
-              if (entry) this.update(rootId, expiredEntry(entry));
-            }, remaining),
-          );
-      }
-    }
     this.entries = new Map(this.entries);
     if (item) this.entries.set(rootId, item);
     else this.entries.delete(rootId);
@@ -150,8 +119,6 @@ export class PhoneRecordings {
       selection();
       posted();
       this.disposed = true;
-      for (const timer of this.expiry.values()) clearTimeout(timer);
-      this.expiry.clear();
       this.entries.clear();
     };
   }
@@ -172,12 +139,7 @@ export class PhoneRecordings {
 
   async refresh(rootId: string) {
     const previous = this.entries.get(rootId);
-    if (
-      this.disposed ||
-      previous?.phase === "saving" ||
-      previous?.phase === "expired"
-    )
-      return;
+    if (this.disposed || previous?.phase === "saving") return;
     const recording: SavedSelection | undefined | null = await this.client
       .getSelection(rootId)
       .catch(() => null);
@@ -194,7 +156,6 @@ export class PhoneRecordings {
     )
       return;
     if (current?.phase === "queued") this.reloadModels(recording.channelId);
-    const expires = recording.expires ?? current?.expires;
     const state = this.client.snapshot();
     const incomplete =
       current?.incomplete ||
@@ -203,8 +164,7 @@ export class PhoneRecordings {
     if (
       current?.phase === "selecting" &&
       current.isPrivate === recording.isPrivate &&
-      current.incomplete === incomplete &&
-      current.expires === expires
+      current.incomplete === incomplete
     )
       return;
     const restored =
@@ -216,7 +176,6 @@ export class PhoneRecordings {
       ...current,
       ...recording,
       ...(restored && { local: placeholder(recording, state) }),
-      expires,
       incomplete,
       queuedName: undefined,
       phase: "selecting",
@@ -243,10 +202,6 @@ export class PhoneRecordings {
       (entry.chosen !== undefined && entry.chosen !== modelKey(model))
     )
       return;
-    if (entry.expires !== undefined && entry.expires <= Date.now()) {
-      this.update(rootId, expiredEntry(entry));
-      return;
-    }
     this.update(rootId, {
       ...entry,
       phase: "saving",

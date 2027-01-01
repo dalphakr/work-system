@@ -110,19 +110,27 @@ private enum RecordingSelection: Equatable {
         let isPrivate = try boolean(metadata["isPrivate"])
         guard isPrivate || !model.allowPrivate else { throw VaultError.invalid }
         if versioned {
-            guard ["pending", "processing", "failed"].contains(state),
+            guard ["pending", "processing", "failed", "archived"].contains(state),
                   model.route != .workspace || isPrivate == model.allowPrivate else { throw VaultError.invalid }
             self = queued ? .queued(model) : .accepted(model)
         } else {
             // Older paired recordings may have paused to request private consent.
             guard !isPrivate || model.route != .workspace || model.allowPrivate ||
-                  state == "recording" || state == "discarding" else { throw VaultError.invalid }
+                  state == "recording" || state == "discarding" || state == "archived" else { throw VaultError.invalid }
             self = .legacy(model)
         }
     }
 
     func validateChange(from old: [String: Any], to next: [String: Any], save: Bool) throws {
         let previous = try RecordingSelection(old)
+        if next["state"] as? String == "archived" {
+            // Access can end before a model is chosen or a recording is stopped.
+            // Archiving may change only the state, never the choice or consent.
+            guard save, self == previous,
+                  try recordingFields(old, statusUpdate: true) == recordingFields(next, statusUpdate: true)
+            else { throw VaultError.conflict }
+            return
+        }
         let wasPrivate = try boolean(old["isPrivate"])
         let isPrivate = try boolean(next["isPrivate"])
         if wasPrivate != isPrivate {
@@ -161,7 +169,7 @@ private enum RecordingSelection: Equatable {
 
     private func recordingFields(_ metadata: [String: Any], statusUpdate: Bool = false) throws -> Data {
         var omitted: Set<String> = ["model", "queuedModel", "modelSelectionVersion"]
-        if statusUpdate { omitted.formUnion(["state", "expires"]) }
+        if statusUpdate { omitted.insert("state") }
         let fields = metadata.filter { !omitted.contains($0.key) }
         return try JSONSerialization.data(withJSONObject: fields, options: .sortedKeys)
     }
@@ -208,11 +216,11 @@ private struct Recording {
 }
 
 // All requests run on a serial queue. A single transaction records a part and
-// advances its metadata. The public index contains only opaque IDs and expiry,
-// so even recordings whose owners are signed out can be swept without keys.
+// advances its metadata. The legacy expires column authenticates metadata.
+// New recordings use their creation timestamp in the same field.
 final class RecordingVault {
     private let db: OpaquePointer
-    private static let day: Int64 = 86_400_000
+    private static let maxDurationMs: Int64 = 86_400_000
 
     init(directory: URL) throws {
         let files = FileManager.default
@@ -251,8 +259,14 @@ final class RecordingVault {
               owner BLOB NOT NULL, id BLOB PRIMARY KEY, expires INTEGER NOT NULL,
               handle BLOB NOT NULL, peer BLOB NOT NULL, metadata BLOB NOT NULL
             ) WITHOUT ROWID;
-            CREATE INDEX IF NOT EXISTS deadline ON recordings(expires);
+            DROP INDEX IF EXISTS deadline;
             CREATE INDEX IF NOT EXISTS owned ON recordings(owner, expires);
+            CREATE TABLE IF NOT EXISTS delete_after_organizing(
+              owner BLOB PRIMARY KEY
+            ) WITHOUT ROWID;
+            CREATE TABLE IF NOT EXISTS forgotten_recordings(
+              id BLOB PRIMARY KEY
+            ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS parts(
               id BLOB NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
               track INTEGER NOT NULL, start INTEGER NOT NULL, audio BLOB NOT NULL,
@@ -294,18 +308,6 @@ final class RecordingVault {
             default: throw VaultError.unavailable
             }
         }
-    }
-
-    func sweep(now: Int64) throws {
-        try query("DELETE FROM recordings WHERE expires <= ?", [.integer(now)])
-    }
-
-    func earliestExpiry() throws -> Int64? {
-        var result: Int64?
-        try query("SELECT expires FROM recordings ORDER BY expires LIMIT 1", []) { row in
-            result = sqlite3_column_int64(row, 0)
-        }
-        return result
     }
 
     private func load(owner: Data, id: Data? = nil) throws -> [Recording] {
@@ -355,7 +357,7 @@ final class RecordingVault {
         let start = try integer(request["startMs"])
         guard let encoded = request["pcm"] as? String, encoded.utf8.count <= 170_668,
               let pcm = Data(base64Encoded: encoded), (1...128_000).contains(pcm.count),
-              pcm.count.isMultiple(of: 2), start + Int64((pcm.count + 31) / 32) <= Self.day
+              pcm.count.isMultiple(of: 2), start + Int64((pcm.count + 31) / 32) <= Self.maxDurationMs
         else { throw VaultError.invalid }
         let label = "part:\(channel):\(start)"
         let index: [Field] = [.bytes(id), .integer(channel), .integer(start)]
@@ -370,27 +372,41 @@ final class RecordingVault {
         return true
     }
 
-    func perform(_ request: [String: Any], owner: Data, now: Int64) throws -> [String: Any] {
-        try sweep(now: now)
-        guard owner.count == 32, let op = request["op"] as? String else { throw VaultError.invalid }
+    func perform(_ request: [String: Any], owner: Data) throws -> [String: Any] {
+        guard owner.count == 32, let op = request["op"] as? String,
+              let workspace = request["workspaceId"] as? String, !workspace.isEmpty,
+              let member = request["memberId"] as? String, !member.isEmpty else { throw VaultError.invalid }
         try execute("BEGIN IMMEDIATE")
         var committed = false
         defer { if !committed { try? execute("ROLLBACK") } }
-        let result = try apply(request, op: op, owner: owner, now: now)
+        let result = try apply(request, op: op, owner: owner, workspace: workspace, member: member)
         try execute("COMMIT")
         committed = true
         return result
     }
 
-    private func apply(_ request: [String: Any], op: String, owner: Data, now: Int64) throws -> [String: Any] {
+    private func apply(_ request: [String: Any], op: String, owner: Data,
+                       workspace: String, member: String) throws -> [String: Any] {
         if op == "list" {
-            return ["rows": try load(owner: owner).map { try $0.metadata() }]
+            var enabled = false
+            try query("SELECT 1 FROM delete_after_organizing WHERE owner=?", [.bytes(owner)]) { _ in enabled = true }
+            return ["rows": try load(owner: owner).map { try $0.metadata() }, "deleteAfterOrganizing": enabled]
+        }
+        if op == "retention" {
+            let enabled = try boolean(request["deleteAfterOrganizing"])
+            try query(enabled ? "INSERT OR IGNORE INTO delete_after_organizing(owner) VALUES(?)"
+                              : "DELETE FROM delete_after_organizing WHERE owner=?", [.bytes(owner)])
+            return ["deleteAfterOrganizing": enabled]
         }
         guard let raw = request["id"] as? String, raw.utf8.count == 36, let uuid = UUID(uuidString: raw) else {
             throw VaultError.invalid
         }
         let id = Data(SHA256.hash(data: owner + Data(uuid.uuidString.utf8)))
         if op == "forget" {
+            // Keep only the owner-scoped digest so even a delayed initial save
+            // cannot recreate a discarded recording after a restart.
+            try query("INSERT OR IGNORE INTO forgotten_recordings(id) SELECT id FROM recordings WHERE owner=? AND id=?",
+                      [.bytes(owner), .bytes(id)])
             try query("DELETE FROM recordings WHERE owner=? AND id=?", [.bytes(owner), .bytes(id)])
             return [:]
         }
@@ -401,17 +417,16 @@ final class RecordingVault {
             return ["chunks": try read(request, id, existing.key)]
         }
         guard op == "save" || op == "append",
-              let workspace = request["workspaceId"] as? String, !workspace.isEmpty,
-              let member = request["memberId"] as? String, !member.isEmpty,
               let input = request["meta"] as? String, input.utf8.count <= 4096,
-              var metadata = try JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any],
+              let metadata = try JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any],
               metadata["id"] as? String == raw, let scope = metadata["scope"] as? String,
               try Data(scope.utf8) == JSONSerialization.data(withJSONObject: [workspace, member, "mac"],
                                                              options: .withoutEscapingSlashes),
               let channel = metadata["channelId"] as? String, (1...200).contains(channel.utf16.count),
               let language = metadata["language"] as? String, !language.isEmpty,
               let source = metadata["source"] as? String, ["room", "call", "mac", "file"].contains(source),
-              let state = metadata["state"] as? String, ["recording", "discarding", "pending", "processing", "failed"].contains(state),
+              let state = metadata["state"] as? String,
+              ["recording", "discarding", "pending", "processing", "failed", "archived"].contains(state),
               op == "save" || state == "recording",
               Set(metadata.keys).isSubset(of: ["id","scope","channelId","language","source","isPrivate",
                                                "durationMs","incomplete","state","expires","recordedAt","stopPermit",
@@ -432,14 +447,15 @@ final class RecordingVault {
                   source == "mac", isPrivate, incomplete, metadata["stopPermit"] == nil
             else { throw VaultError.invalid }
         }
-        let requested = try integer(metadata["expires"], maximum: 9_007_199_254_740_991)
-        let expires = min(requested, existing?.expires ?? now + Self.day)
-        guard expires > now else { throw VaultError.missing }
+        let expires = try integer(metadata["expires"], maximum: 9_007_199_254_740_991)
+        guard expires > 0 else { throw VaultError.invalid }
         if let existing {
-            guard let old = try JSONSerialization.jsonObject(with: Data(existing.metadata().utf8)) as? [String: Any],
+            guard expires == existing.expires,
+                  let old = try JSONSerialization.jsonObject(with: Data(existing.metadata().utf8)) as? [String: Any],
                   old["id"] as? String == raw, old["scope"] as? String == scope,
                   (old["channelId"] as? String)?.utf8.elementsEqual(channel.utf8) == true,
                   old["language"] as? String == language, old["source"] as? String == source,
+                  old["state"] as? String != "archived",
                   state != "recording" || old["state"] as? String == "recording",
                   old["state"] as? String != "discarding" || state == "discarding"
             else { throw VaultError.conflict }
@@ -447,8 +463,11 @@ final class RecordingVault {
             if let detached = old["privateRootId"] as? String, metadata["privateRootId"] as? String != detached {
                 throw VaultError.conflict
             }
-        } else if selection != .unselected && metadata["modelSelectionVersion"] != nil {
-            throw VaultError.conflict
+        } else {
+            guard op == "save", state == "recording" else { throw VaultError.missing }
+            try query("SELECT 1 FROM forgotten_recordings WHERE id=?", [.bytes(id)]) { _ in
+                throw VaultError.conflict
+            }
         }
         if op == "append" {
             guard let existing else { throw VaultError.missing }
@@ -456,25 +475,22 @@ final class RecordingVault {
         }
         let key = try existing?.key ?? RecordingKey(recording: owner + id)
         // Seal only validated fields, never unexamined bytes from the bridge.
-        metadata["expires"] = expires
         let plain = try JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys, .withoutEscapingSlashes])
         let sealed = try key.seal(plain, label: "meta:\(expires)")
         try query("""
             INSERT INTO recordings(owner,id,expires,handle,peer,metadata) VALUES(?,?,?,?,?,?)
-            ON CONFLICT(id) DO UPDATE SET expires=excluded.expires, metadata=excluded.metadata
+            ON CONFLICT(id) DO UPDATE SET metadata=excluded.metadata
             """, [.bytes(owner), .bytes(id), .integer(expires), .bytes(key.handle), .bytes(key.peer), .bytes(sealed)])
         return [:]
     }
 }
 
-// The sweep runs independently of registration access, even if no workspace
-// has opened since launch. The directory is outside the synced server tree.
+// Launch supplies the local directory. Open it only on a scoped vault request.
 @objc(WSRecordingVault)
 final class WorkspaceRecordingVault: NSObject {
     private static let queue = DispatchQueue(label: "app.work-system.recording-vault")
     private static var directory: URL?
     private static var database: RecordingVault?
-    private static var timer: DispatchSourceTimer?
 
     private static func open() throws -> RecordingVault {
         if let database { return database }
@@ -484,42 +500,17 @@ final class WorkspaceRecordingVault: NSObject {
         return store
     }
 
-    private static var now: Int64 { Int64(Date.now.timeIntervalSince1970 * 1000) }
-
-    private static func scheduleSweep() {
-        // Schedule against wall time so sleep counts toward the retention cap.
-        // Retry a busy or unavailable database even if no user opens the UI.
-        let next = (try? open().earliestExpiry()) ?? now + 60_000
-        let delay = max(1, min(next - now, 60_000))
-        timer?.schedule(wallDeadline: .now() + .milliseconds(Int(delay)), leeway: .milliseconds(10))
-    }
-
     @objc(startAt:)
     static func start(at root: URL) {
         queue.async {
-            guard timer == nil else { return }
-            directory = root
-            let sweep = DispatchSource.makeTimerSource(queue: queue)
-            sweep.setEventHandler {
-                do {
-                    try open().sweep(now: now)
-                    scheduleSweep()
-                } catch {
-                    timer?.schedule(wallDeadline: .now() + 60)
-                }
-            }
-            timer = sweep
-            sweep.schedule(wallDeadline: .now())
-            sweep.resume()
+            if directory == nil { directory = root }
         }
     }
 
     @objc(perform:owner:)
     static func perform(_ input: [String: Any], owner: Data) -> [String: Any]? {
         queue.sync {
-            let result = try? open().perform(input, owner: owner, now: now)
-            if result?.isEmpty == true { scheduleSweep() }
-            return result
+            try? open().perform(input, owner: owner)
         }
     }
 }

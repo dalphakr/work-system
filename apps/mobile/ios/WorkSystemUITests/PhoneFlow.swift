@@ -333,7 +333,11 @@ private final class Phone {
 
     func thread() {
         discussion()
-        text("Kicking off the mobile pass").tap()
+        // The multiline post also contains an interactive mention. Wait for
+        // the channel transition and use the first line of ordinary text.
+        let post = text("Kicking off the mobile pass")
+        XCTAssertTrue(post.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        post.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.12)).tap()
         text("The table can stay above")
     }
 
@@ -463,19 +467,25 @@ private final class Phone {
     // the first response from this visit before asking XCTest for a snapshot.
     private func waitForOrderRows() async throws {
         let request = try checkpointRequest("rows", timeout: 15)
-        let deadline = ContinuousClock.now + .seconds(85)
+        // The app starts its 90 s command timeout only after table.describe
+        // succeeds. Allow another 15 s for navigation, describe and the probe.
+        let deadline = ContinuousClock.now + .seconds(105)
+        var lastProbe = "no response"
         repeat {
             do {
                 let (_, response) = try await URLSession.shared.data(for: request)
                 let status = (response as? HTTPURLResponse)?.statusCode
                 if status == 204 { return }
                 if status != 202 { throw URLError(.badServerResponse) }
+                lastProbe = "peer reached, still waiting for table.rows"
             } catch let error as URLError where error.code == .timedOut || error.code == .networkConnectionLost {
                 // This probe reads the same observation. It never asks the app
                 // to reopen the table or repeat its query.
+                lastProbe = "peer transport error \(error.code.rawValue)"
             }
             try await Task.sleep(for: .seconds(1))
         } while ContinuousClock.now < deadline
+        print("Orders checkpoint timed out:", lastProbe)
         throw URLError(.timedOut)
     }
 
@@ -491,9 +501,13 @@ private final class Phone {
             capture("Orders opened without a fresh row response")
             throw error
         }
-        wait(readerTitle("orders"), "Orders table navigation title")
+        // A server response can precede WebKit's first grid layout. Resolve
+        // the exact controls before running the descendant title predicate.
         wait(app.navigationBars.buttons["mobile.action.0"].firstMatch, "Table discussion control")
-        return firstOrder()
+        let row = firstOrder()
+        XCTAssertTrue(row.wait(for: \.isHittable, toEqual: true, timeout: 8), "First order is not reachable")
+        wait(readerTitle("orders"), "Orders table navigation title")
+        return row
     }
 
     func firstOrder() -> XCUIElement {
@@ -603,12 +617,17 @@ final class PhoneFlow: XCTestCase {
         p.text("Are we ready for the review?")
         p.capture("14-direct")
         p.back()
-        let notice = p.activity()
+        _ = p.activity()
+        // The DM list also contains Anna's name. Target her notification after
+        // the tab change, and give UIKit a single hold inside the row's text.
+        let notice = p.wait(p.button("Anna Park sent you a message"), "Activity direct message")
         p.capture("15-activity")
-        notice.press(forDuration: 0.8)
-        _ = p.menuAction("Open thread")
+        XCTAssertTrue(notice.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        notice.coordinate(withNormalizedOffset: CGVector(dx: 0.34, dy: 0.65)).press(forDuration: 1.2)
+        let open = p.menuAction("Open thread")
         p.capture("16-activity-actions")
         p.app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.84)).tap()
+        XCTAssertTrue(open.waitForNonExistence(timeout: 8), "Activity menu did not close")
         p.wait(notice, "Activity row after menu dismissal")
     }
 
@@ -721,12 +740,30 @@ final class PhoneFlow: XCTestCase {
         p.close()
         p.more()
         p.native("View context")
-        p.text("Sent as written. No summary yet.")
+        p.wait(p.app.navigationBars["Thread context"].firstMatch, "Thread context")
+
+        // The same status can persist across tabs. Identify the loaded panel
+        // by its own content before checking either sentence in WebKit.
+        func contextText(_ phrase: String) {
+            let match = p.web.descendants(matching: .any).matching(NSPredicate(
+                format: "label CONTAINS %@ OR value CONTAINS %@", phrase, phrase
+            )).firstMatch
+            p.wait(match, "Thread context: " + phrase)
+            XCTAssertTrue(match.frame.intersects(p.web.frame), "Offscreen context: " + phrase)
+        }
+        func asWritten(showing content: String) {
+            contextText(content)
+            // WebKit need not expose the paragraph as one static text label.
+            contextText("Sent as written.")
+            contextText("No summary yet.")
+        }
+
+        asWritten(showing: "No earlier messages")
         p.capture("34-context")
         p.control("Body").tap()
-        p.text("Kicking off the mobile pass")
+        contextText("Kicking off the mobile pass")
         p.control("Replies").tap()
-        p.text("Sent as written. No summary yet.")
+        asWritten(showing: "I’ll check the numbers.")
         p.back()
         p.exact("Add reaction")
         p.wait(p.web.searchFields.firstMatch, "Emoji picker")

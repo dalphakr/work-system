@@ -5,9 +5,8 @@ import type { SourceTurn } from "./transcription-organizer.ts";
 import { type LocalMeeting, readClip } from "./transcription-vault.ts";
 
 export function meetingTracks(row: LocalMeeting): Track[] {
-  return row.source === "call" || row.source === "mac"
-    ? ["mic", "app"]
-    : ["mic"];
+  if (row.source !== "call" && row.source !== "mac") return ["mic"];
+  return row.microphoneOff ? ["app"] : ["mic", "app"];
 }
 export async function localEngine(row: LocalMeeting, signal: AbortSignal) {
   const { prepareSpeech } = await import("./speech-engine.ts");
@@ -57,6 +56,10 @@ export async function recognizeMeeting(
         signal.throwIfAborted();
         const end = Math.min(from + 24_000, row.durationMs);
         const clip = await readClip(row, track, from, end);
+        if (!clip) {
+          from = end;
+          continue;
+        }
         const size = end < row.durationMs ? quietCut(clip) : end - from;
         const speech = await engine.recognize(
           track,
@@ -160,6 +163,7 @@ export class LiveSpeech {
       const start = Math.max(0, this.cursor - 6500, keep.at(-1)?.endMs ?? 0);
       const pcm = await readClip(this.row, track, start, end);
       if (this.closed) return;
+      if (!pcm) continue;
       const result = await this.engine.recognize(track, pcm, start, false);
       if (this.closed) return;
       const stable = result.length ? keep : previous;

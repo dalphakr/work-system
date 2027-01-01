@@ -106,7 +106,6 @@
 .m-author,
 .m-when,
 .m-action-list,
-.m-reply-faces,
 .m-related,
 .m-location,
 .m-activity,
@@ -459,8 +458,7 @@
   gap: 0 6px;
   margin-block: 0 -8px;
 }
-.m-action-list > .m-reaction-button,
-.m-post-links > :where(button) {
+.m-action-list > .m-reaction-button {
   min-height: var(--target);
   min-width: var(--target);
   display: flex;
@@ -480,9 +478,6 @@
 .m-reactions {
   --chip-inset: calc((var(--m-hit) - 32px) / 2);
   margin-block: calc(8px - var(--chip-inset)) calc(-1 * var(--chip-inset));
-}
-:where(.m-reactions) + .m-post-links {
-  margin-block: calc((var(--m-hit) - 32px) / 2) calc((32px - var(--m-hit)) / 2);
 }
 .m-reactions > button > span {
   border: 1px solid var(--m-line-strong);
@@ -510,29 +505,70 @@
 .m-reactions > button[aria-pressed="true"] > span {
   background: var(--m-fill);
 }
-.m-post-links {
-  gap: 0 20px;
+.m-post:has(.m-row-actions),
+.f-post:has(.m-row-actions) {
+  padding-bottom: 4px;
 }
-.m-post-links > button[data-unread] > span {
-  font-weight: 600;
-  color: var(--m-ink);
-}
-.m-post-links > button:not(:has(.m-reply-faces)) > span {
-  color: var(--m-ink-2);
-  gap: 6px;
-}
-.m-reply-faces {
+.m-row-actions {
   position: relative;
-  gap: 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 2px;
+  margin-inline-start: calc((28px - var(--m-hit)) / 2);
+  color: var(--foreground);
 }
-.m-reply-dot {
+.f-post .m-row-actions {
+  z-index: 1;
+}
+.m-row-actions [data-slot="thread-actions"] {
+  gap: 0;
+  align-items: center;
+}
+.m-row-actions :where(button) {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 4px;
+  min-height: var(--m-hit);
+  min-width: var(--m-hit);
+  padding-inline: 10px;
+  background: transparent;
+  color: inherit;
+  font: 500 0.75rem / 1rem var(--m-font);
+  white-space: nowrap;
+}
+.m-row-actions button::after {
+  content: "";
   position: absolute;
-  top: -2px;
-  right: -2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 100%;
-  background: var(--m-unread);
+  inset: calc((var(--m-hit) - 28px) / 2) 4px;
+  z-index: -1;
+  border-radius: var(--radius-md);
+}
+.m-row-actions button:active::after {
+  background: var(--muted);
+}
+.m-row-actions [data-slot="thread-actions"] svg {
+  stroke-width: 2;
+}
+.m-row-actions [data-slot="replier-stack"] > [data-slot="avatar"] {
+  width: 20px;
+  height: 20px;
+}
+.m-row-actions
+  [data-slot="replier-stack"]
+  > [data-slot="avatar"]:not(:last-child) {
+  margin-right: -8px;
+}
+.m-row-actions [data-slot="avatar-fallback"] {
+  font-size: 10px;
+  line-height: 12px;
+}
+.m-row-actions [data-slot="unread-replies"] {
+  background: var(--badge-blue);
 }
 .m-emoji {
   font-size: 16px;
@@ -804,10 +840,6 @@
   position: absolute;
   inset: -9px 0 -5px calc(-1 * var(--indent));
 }
-.m-deleted-thread .m-post-links {
-  margin-block: calc(6px + (32px - var(--m-hit)) / 2)
-    calc((32px - var(--m-hit)) / 2);
-}
 .m-deleted-thread > :where(span) {
   border: 1px dashed var(--m-line-strong);
   display: grid;
@@ -956,6 +988,98 @@
 .dark .m-post .m-markdown .m-attachment-state {
   color: var(--m-ink-2);
 }
+/* Keep the source target clear of the first line and the timestamp menu. */
+.m-post .m-byline:has(.m-source-meta),
+.f-post .nameline:has(.m-source-meta) {
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-height: var(--m-hit);
+  --source-inset: 8px;
+  margin-block-start: calc(-1 * var(--source-inset));
+}
+.m-post .m-byline:has(.m-source-meta) .m-author {
+  min-width: 0;
+  max-width: none;
+}
+.m-byline:has(.m-source-meta) .m-author > .f-avatar {
+  top: var(--source-inset);
+}
+.m-byline:has(.m-source-meta) .m-author::before {
+  top: calc(var(--source-inset) - 4px);
+}
+.m-source-meta {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  white-space: nowrap;
+  max-width: calc(100% + 8px);
+  margin-inline-end: -8px;
+}
+.m-source-meta .private-post {
+  margin-inline-start: 6px;
+}
+.m-source-meta [data-original-transcript] {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--m-hit);
+  height: var(--m-hit);
+  margin: 0;
+  padding: 0;
+  color: var(--m-ink-2);
+  background: transparent;
+  border: 0;
+}
+.m-source-meta [data-original-transcript] > svg[aria-hidden] {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+.m-source-meta [data-original-transcript]:is(:active, :focus-visible) {
+  color: var(--m-ink);
+}
+.m-source-meta [data-original-transcript]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -4px;
+}
+.m-byline:has(.m-source-meta):has(> .m-icon:focus-visible) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.m-byline:has(> .m-icon:focus-visible) .m-source-meta {
+  margin-inline-end: 0;
+  max-width: 100%;
+}
+.m-byline:has(.m-source-meta) > .m-icon:focus-visible {
+  position: relative;
+  inset: auto;
+  flex: none;
+  margin: 0;
+}
+.m-byline .m-source-meta .m-when {
+  margin: 0;
+  min-width: var(--m-hit);
+}
+.m-thread-stream [data-root] .m-source-meta .m-when {
+  overflow-wrap: normal;
+}
+.m-thread-stream [data-root] .m-source-meta .m-when time {
+  text-wrap: balance;
+}
+@media (max-width: 374px) {
+  .m-thread-stream [data-root] .m-byline:has(.m-source-meta .private-post) {
+    --source-inset: 0px;
+    flex-wrap: wrap;
+    row-gap: 0;
+    .m-author {
+      width: 100%;
+    }
+  }
+}
+
 .m-post .m-markdown[data-large-files] .m-attachment-state {
   padding-inline: 12px;
 }
@@ -1078,7 +1202,7 @@
 .m-channel-stream:has(
     [data-large-files] :is([data-post-file], .m-attachment-state)
   )
-  .m-date-label
+  .m-day
   svg {
   width: min(0.875rem, 21px);
   height: min(0.875rem, 21px);

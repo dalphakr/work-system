@@ -736,7 +736,7 @@ export function registerGithub(registry: Registry) {
           eq(projects.workspaceId, ctx.actor.workspaceId),
           eq(projects.archived, false),
           sql`(
-            ${projects.visibility} = 'public'
+            (${projects.visibility} = 'public' and ${ctx.actor.role} <> 'owner')
             or exists(select 1 from ${projectMembers} m where m.project_id = ${projects.id} and m.user_id = ${ctx.actor.memberId})
           )`,
         ),

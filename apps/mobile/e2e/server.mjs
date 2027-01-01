@@ -130,9 +130,31 @@ server.server.on("request", (req, response) => {
       req.url === "/api/commands/table.rows")
   ) {
     const command = req.url.slice("/api/commands/".length);
+    const started = Date.now();
     console.log("iPhone reader received", command);
+    // A missing finish can mean a stalled upload, a slow handler or a
+    // disconnect. Observe the socket without consuming or replaying the body.
+    const report = (state) =>
+      console.log("iPhone reader", command, state, {
+        elapsedMs: Date.now() - started,
+        requestComplete: req.complete,
+        headersSent: response.headersSent,
+      });
+    const slow = setTimeout(() => report("pending"), 15_000);
+    slow.unref();
+    response.once("close", () => {
+      clearTimeout(slow);
+      if (!response.writableFinished) report("closed before finish");
+    });
     response.once("finish", () => {
-      console.log("iPhone reader completed", command, response.statusCode);
+      clearTimeout(slow);
+      console.log(
+        "iPhone reader completed",
+        command,
+        response.statusCode,
+        "after ms",
+        Date.now() - started,
+      );
     });
   }
   const kind =

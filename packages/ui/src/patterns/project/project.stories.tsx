@@ -17,9 +17,11 @@ import {
   branchSwitchFailedToast,
 } from "./branch-switch-notices";
 import {
+  type BrowseProject,
   BrowseProjectsDialog,
   type BrowseProjectsDialogProps,
   type BrowseProjectsSection,
+  projectJoinWarning,
 } from "./browse-projects-dialog";
 import { CurrentIssueMenuContent } from "./current-issue-menu";
 import {
@@ -634,14 +636,23 @@ export const CurrentIssueMenuNoCurrentIssue: Story = {
 function Browse({
   initialSection = "active",
   initialQuery = "",
+  directory,
   ...props
 }: Partial<BrowseProjectsDialogProps> & {
+  directory?: BrowseProject;
   initialSection?: BrowseProjectsSection;
   initialQuery?: string;
 }) {
   const [section, setSection] = useState(initialSection);
   const [query, setQuery] = useState(initialQuery);
-  const projects = section === "active" ? activeProjects : archivedProjects;
+  const projects = directory
+    ? (section === "active"
+        ? [...activeProjects, directory]
+        : ownerArchive
+      ).toSorted((a, b) => a.name.localeCompare(b.name, "en"))
+    : section === "active"
+      ? activeProjects
+      : archivedProjects;
   const search = query.trim().toLowerCase();
   return (
     <BrowseProjectsDialog
@@ -664,6 +675,85 @@ function Browse({
 /** Joined projects, and public ones to join. The lock marks a private project. */
 export const BrowseProjects: Story = {
   render: () => <Browse />,
+};
+
+const budget: BrowseProject = {
+  id: "budget",
+  name: "Launch budget",
+  identifier: "BUD",
+  repository: "teamname/launch-budget",
+  memberCount: 7,
+  visibility: "private",
+  role: null,
+};
+
+const ownerArchive: BrowseProject[] = [
+  ...archivedProjects,
+  {
+    ...budget,
+    id: "research",
+    name: "Customer interviews",
+    repository: "teamname/customer-interviews",
+    identifier: "INT",
+    memberCount: 8,
+  },
+  {
+    ...budget,
+    id: "release",
+    name: "Release notes",
+    repository: "teamname/release-notes",
+    identifier: "REL",
+    memberCount: 3,
+    visibility: "public",
+  },
+];
+
+export const OwnerDirectory: Story = {
+  render: () => <Browse directory={budget} />,
+};
+
+export const OwnerDirectoryWriteRequired: Story = {
+  render: function Render() {
+    const [warnings] = useState(() => createToastManager());
+    const warn = () =>
+      warnings.add(
+        projectJoinWarning("You need write access to the GitHub repository."),
+      );
+    return (
+      <Toaster toastManager={warnings}>
+        <Browse directory={budget} onJoin={warn} />
+      </Toaster>
+    );
+  },
+  play: async ({ canvasElement }) => {
+    const body = within(canvasElement.ownerDocument.body);
+    await userEvent.click(
+      await body.findByRole("button", { name: "Join Launch budget" }),
+    );
+    await expect(
+      await body.findByText("Couldn't join this project."),
+    ).toBeVisible();
+  },
+};
+
+export const OwnerDirectoryJoining: Story = {
+  render: () => (
+    <Browse
+      directory={{
+        ...budget,
+        identifier: "BUDGET2027",
+        memberCount: 1298,
+        name: "Launch budget for international partner events and customer workshops",
+        repository:
+          "teamname/launch-budget-for-international-partner-events-and-customer-workshops",
+      }}
+      isJoining={(id) => id === budget.id}
+    />
+  ),
+};
+
+export const OwnerDirectoryArchived: Story = {
+  render: () => <Browse directory={budget} initialSection="archived" />,
 };
 
 export const BrowseJoinedByRepository: Story = {

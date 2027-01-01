@@ -26,6 +26,11 @@ import {
   type ComposerRowAnchor,
 } from "@work-system/ui/patterns/composer/composer";
 import type { ComposerAgentRun } from "@work-system/ui/patterns/composer/composer-agent-run";
+import type {
+  ComposerAgentLookup,
+  ComposerComposeValue,
+  ComposerWritingModeValue,
+} from "@work-system/ui/patterns/composer/composer-context";
 import {
   type ComposerHarnessAction,
   harnessSlashOptions,
@@ -107,6 +112,7 @@ import {
 } from "./agent-options";
 import { compactionFailure } from "./agent-run-compaction";
 import type { LocalAgentDetail } from "./agent-run-data";
+import { agentLookupFailure } from "./composer-agent";
 import { useComposerError } from "./composer-error";
 import { useComposerFileDrop } from "./composer-file-drop";
 import { useComposerFocus } from "./composer-focus";
@@ -385,20 +391,23 @@ export function PostComposer(p: Props) {
   const settingsKey = settingsThreadId
     ? [...agentKey, settingsThreadId]
     : agentKey;
+  const readsAgents = sendsAgentPrompt && !p.resend && hasLocalRuntime();
   const catalog = useQuery({
     queryKey: settingsKey,
     queryFn: () => getAgentComposerOptions(p.session, settingsThreadId),
-    enabled: sendsAgentPrompt && !p.resend && hasLocalRuntime(),
+    enabled: readsAgents,
     staleTime: 30000,
   });
   // Agent names and on/off follow Models while the composer is open (rules 1-6, 12-9).
-  const modelList = useModelList(
-    p.session,
-    sendsAgentPrompt && !p.resend && hasLocalRuntime(),
-  );
+  const modelList = useModelList(p.session, readsAgents);
+  // Ignore the disabled query's cache on Write, and a stale selection after a failed refresh.
+  const availableCatalog =
+    readsAgents && catalog.isSuccess ? catalog.data : undefined;
   const agentOptions = useMemo(
-    () => catalog.data && withModelList(catalog.data, modelList.data?.models),
-    [catalog.data, modelList.data],
+    () =>
+      availableCatalog &&
+      withModelList(availableCatalog, modelList.data?.models),
+    [availableCatalog, modelList.data],
   );
   const sideChat = ai && !!p.agentRootId;
   let selection = agentOptions?.selected ?? null;
@@ -440,9 +449,46 @@ export function PostComposer(p: Props) {
     ? localRuns?.find((run) => run.id === running.id)
     : localRuns?.at(-1);
   const contextUsage = contextRun?.contextUsage;
-  const selectedAgent = agentOptions?.agents.find((agent) =>
-    matchesAgent(agent, selection),
+  const threadHarness =
+    editing?.row.settings.harness ??
+    running?.harness ??
+    p.localAgent?.thread.harness;
+  const options = (agentOptions?.agents ?? []).filter(
+    (agent) =>
+      !resumeWrite || !threadHarness || agent.harness === threadHarness,
   );
+  const selectedAgent = options.find((agent) => matchesAgent(agent, selection));
+  const hasAgent = !!selectedAgent && !selectedAgent.disabled;
+  const modelDisabled =
+    !!selectedAgent?.disabled ||
+    (options.length > 0 && options.every((agent) => agent.disabled));
+  const manageAgents = () => p.navigate({ kind: "agents", title: "Agents" });
+  const missingHarness =
+    resumeWrite && threadHarness && !options.length
+      ? harnessNames[threadHarness]
+      : agentOptions?.unavailableHarness;
+  let agentLookup: ComposerAgentLookup | undefined;
+  if (readsAgents && !selectedAgent) {
+    if (catalog.isPending || catalog.isFetching) {
+      agentLookup = { state: "loading" };
+    } else if (catalog.isError) {
+      agentLookup = agentLookupFailure(
+        catalog.error,
+        () => void catalog.refetch(),
+      );
+    } else if (
+      agentOptions?.registrationCount &&
+      missingHarness &&
+      !modelDisabled
+    ) {
+      agentLookup = {
+        state: "unavailable",
+        harness: missingHarness,
+        onManageAgents: manageAgents,
+      };
+    }
+  }
+  const canSetUp = !agentLookup && agentOptions?.registrationCount === 0;
   // A new Write with AI prompt starts from the Agent's default. A resumed write starts
   // from the thread's saved settings.
   const permission = ai
@@ -459,9 +505,7 @@ export function PostComposer(p: Props) {
     ai && hasLocalRuntime() && issueContext.localFolderMissing;
   const agentUnavailable =
     sendsAgentPrompt &&
-    (!hasLocalRuntime() ||
-      localFolderBlocked ||
-      (!p.resend && (!selection || !!selectedAgent?.disabled)));
+    (!hasLocalRuntime() || localFolderBlocked || (!p.resend && !hasAgent));
   const editorHarness =
     p.resend?.source.harness ??
     (ai || resumeWrite || editing ? selectedAgent?.harness : undefined);
@@ -675,17 +719,10 @@ export function PostComposer(p: Props) {
     if (catalog.data)
       client.setQueryData(agentKey, { ...catalog.data, selected: value });
   };
-  const threadHarness =
-    editing?.row.settings.harness ??
-    running?.harness ??
-    p.localAgent?.thread.harness;
-  const options = (agentOptions?.agents ?? []).filter(
-    (agent) =>
-      !resumeWrite || !threadHarness || agent.harness === threadHarness,
-  );
-  const steps = modelSteps(options, selection, choose, () =>
-    p.navigate({ kind: "agents", title: "Agents" }),
-  );
+  const steps =
+    agentLookup?.state === "loading"
+      ? undefined
+      : modelSteps(options, selection, choose, manageAgents);
   // 04 화면(입력창 단축키): ⌘⇧A toggles Write and Write with AI in the focused composer.
   useEffect(() => {
     if (isIPad() || !focus.focused || p.resend) return;
@@ -729,6 +766,7 @@ export function PostComposer(p: Props) {
   const [mentionIndex, setMentionIndex] = useState(0);
   const [mentionQuery, setMentionQuery] = useState("");
   const [message, setMessage] = useState("");
+  const [insertError, setInsertError] = useState("");
   const busy = useRef(false);
   // Posts in the local queue save one after another, in the order sent.
   const postSaves = useRef(Promise.resolve());
@@ -911,7 +949,9 @@ export function PostComposer(p: Props) {
     ? `Comment on ${p.dataTargetName ?? (p.channel.type === "table" ? p.channel.name.split(".").slice(1).join(".") || p.channel.name : p.channel.name)}`
     : undefined;
   const placeholder = sendsAgentPrompt
-    ? "Ask your agent…"
+    ? p.resend || hasAgent
+      ? "Ask your agent…"
+      : "Draft a prompt…"
     : p.parent
       ? "Reply..."
       : p.channel.type === "file"
@@ -981,6 +1021,7 @@ export function PostComposer(p: Props) {
     return sendAgentPrompt(p.session, input);
   }
   function consumeDraft(sent: string) {
+    setInsertError("");
     if (bodyRef.current === sent) {
       update("");
       setPrivate(false);
@@ -1497,12 +1538,60 @@ export function PostComposer(p: Props) {
       }
     },
   });
+  const issueDisabled = !p.channel.projectId
+    ? p.channel.type === "workspace"
+      ? "Issues can only be created in project channels"
+      : true
+    : false;
+  function chooseType(value: ComposerComposeValue) {
+    if (value === "pr" && !ai && issueContext.issue) {
+      setKind("pr");
+      return;
+    }
+    if (value === "issue" && p.channel.projectId && !ai) {
+      setKind(value);
+      setMessage("");
+    } else if (value === "thread") setKind(value);
+    else setMessage("Use Write in a project channel to create an issue.");
+  }
+  function chooseWriter(value: ComposerWritingModeValue) {
+    if (uploads.inProgress && (editing || (value === "write" && p.onWrite)))
+      return;
+    if (value === "write" && p.onWrite) {
+      p.onWrite();
+      return;
+    }
+    if (editing) finishEdit(true);
+    setQueueAfterRefusal(false);
+    setRace(false);
+    setSteerRun(undefined);
+    changeMode(value === "write-with-ai");
+    setKind("thread");
+    setMessage("");
+  }
+  const canComposeThread =
+    kind === "thread" && !send.isPending && p.channel.canPost;
   const capture = useCaptureComposer(p, {
-    enabled:
-      kind === "thread" &&
-      !sendsAgentPrompt &&
-      !send.isPending &&
-      p.channel.canPost,
+    enabled: canComposeThread && !sendsAgentPrompt,
+    modes:
+      canComposeThread &&
+      !p.resend &&
+      !editing &&
+      !p.agentRun &&
+      !resumeWrite &&
+      !p.onWrite
+        ? {
+            issueDisabled,
+            onEnter: () => {
+              setMention(false);
+              setAttachOpen(false);
+            },
+            onReturn: (mode) => {
+              if (mode === "issue") chooseType(mode);
+              else if (ai !== (mode === "write-with-ai")) chooseWriter(mode);
+            },
+          }
+        : undefined,
     isPrivate,
     draft: !!body.trim() || uploads.inProgress,
     onError: setMessage,
@@ -1510,23 +1599,23 @@ export function PostComposer(p: Props) {
     focus: () =>
       container.current
         ?.querySelector<HTMLElement>('[contenteditable="true"]')
-        ?.focus(),
+        ?.focus({ preventScroll: true }),
   });
+  const sendDisabled =
+    capture.voiceActive ||
+    !!capture.panel ||
+    send.isPending ||
+    uploads.busy ||
+    !!uploads.sendDisabledReason ||
+    !body.trim() ||
+    !!unavailableSkill ||
+    agentUnavailable;
   function submit() {
-    if (
-      body.trim() &&
-      !capture.voiceActive &&
-      !capture.panel &&
-      !busy.current &&
-      !uploads.busy &&
-      !unavailableSkill &&
-      !agentUnavailable
-    )
-      send.mutate();
+    if (!sendDisabled && !busy.current) send.mutate();
   }
   function attachmentError(error: unknown) {
     if (!(error instanceof UploadCancelled))
-      setMessage(
+      setInsertError(
         error instanceof Error
           ? error.message
           : "Couldn't insert the attachment.",
@@ -1548,6 +1637,7 @@ export function PostComposer(p: Props) {
   ) {
     if (!files.length) return;
     setMessage("");
+    setInsertError("");
     editor.current?.insertFiles(files, source);
   }
   const receivePluginDraft = useEffectEvent(
@@ -1679,10 +1769,10 @@ export function PostComposer(p: Props) {
     kind,
   );
   const composerError = useComposerError(
-    catalog.error?.message,
     saveKey.error?.message,
     issueContext.error?.message,
     send.error?.message,
+    insertError,
     message,
     draftSaveFailed
       ? "Couldn't save this draft on this device. Keep this tab open."
@@ -1821,15 +1911,14 @@ export function PostComposer(p: Props) {
         agentPrompt={
           // Both Agent composers put the permission mode and context usage where Private
           // and Send to channel would be (P-175, P-178).
-          (ai || resumeWrite) && hasLocalRuntime()
+          readsAgents && (hasAgent || resumeWrite)
             ? {
                 model: resumeWrite ? steps : undefined,
                 permissionMode: permission,
                 onPermissionModeChange: ai
                   ? setAiPermission
                   : setWritePermission,
-                // Codex and Claude Code (through bypassPermissions) both run Full access (04 5-1).
-                fullAccessUnavailable: !selectedAgent,
+                hidePermissions: !hasAgent,
                 // The composer shows Review's target picker for this menu (04 4-15).
                 harnessMenu,
                 planMode: resumeWrite ? nextPlan : planMode,
@@ -1934,7 +2023,7 @@ export function PostComposer(p: Props) {
         }
         placeholder={placeholder}
         rowAnchor={!sendsAgentPrompt ? p.rowAnchor?.display : undefined}
-        state={contextOpen ? "focus" : "default"}
+        state={contextOpen && !capture.panel ? "focus" : "default"}
         contextBar={{
           tablet,
           currentIssue: issueContext.currentIssue,
@@ -1945,28 +2034,9 @@ export function PostComposer(p: Props) {
               : p.parent
                 ? "thread"
                 : "channel",
-          issueDisabled: !p.channel.projectId
-            ? p.channel.type === "workspace"
-              ? "Issues can only be created in project channels"
-              : true
-            : false,
+          issueDisabled,
           compose: kind,
-          onComposeChange: p.resend
-            ? undefined
-            : (value) => {
-                if (value === "pr" && !ai && issueContext.issue) {
-                  setKind("pr");
-                  return;
-                }
-                if (value === "issue" && p.channel.projectId && !ai) {
-                  setKind(value);
-                  setMessage("");
-                } else if (value === "thread") setKind(value);
-                else
-                  setMessage(
-                    "Use Write in a project channel to create an issue.",
-                  );
-              },
+          onComposeChange: p.resend ? undefined : chooseType,
           issueFields: {
             priority,
             onPriorityChange: setPriority,
@@ -1976,33 +2046,18 @@ export function PostComposer(p: Props) {
             onDueDateChange: setDue,
           },
           writingMode:
-            tablet || p.resend
+            (tablet && !capture.transcription) || p.resend
               ? undefined
               : {
+                  transcription: capture.transcription,
                   aiModel: steps,
                   promptModel: resumeWrite ? steps : undefined,
-                  onSetUpAgent: hasLocalRuntime()
+                  agentLookup,
+                  onSetUpAgent: canSetUp
                     ? () => setRegistration(true)
                     : undefined,
                   value: ai ? "write-with-ai" : "write",
-                  onValueChange: (value) => {
-                    if (
-                      uploads.inProgress &&
-                      (editing || (value === "write" && p.onWrite))
-                    )
-                      return;
-                    if (value === "write" && p.onWrite) {
-                      p.onWrite();
-                      return;
-                    }
-                    if (editing) finishEdit(true);
-                    setQueueAfterRefusal(false);
-                    setRace(false);
-                    setSteerRun(undefined);
-                    changeMode(value === "write-with-ai");
-                    setKind("thread");
-                    setMessage("");
-                  },
+                  onValueChange: chooseWriter,
                 },
         }}
         isPrivate={isPrivate}
@@ -2025,14 +2080,7 @@ export function PostComposer(p: Props) {
         onSendKeyChange={(value) =>
           saveKey.mutate(value === "mod-enter" ? "mod_enter" : "enter")
         }
-        sendDisabled={
-          capture.voiceActive ||
-          send.isPending ||
-          uploads.busy ||
-          !body.trim() ||
-          !!unavailableSkill ||
-          agentUnavailable
-        }
+        sendDisabled={sendDisabled}
         sendDisabledReason={uploads.sendDisabledReason}
         notice={
           uploads.notice ??
@@ -2056,41 +2104,28 @@ export function PostComposer(p: Props) {
                         onClick: issueContext.onLinkFolder,
                       },
                     }
-                  : sendsAgentPrompt && catalog.isFetching && !selection
-                    ? { message: "Checking local Agents…" }
-                    : !p.resend &&
-                        sendsAgentPrompt &&
-                        !selection &&
-                        agentOptions?.unavailableHarness
-                      ? {
-                          message: `${agentOptions.unavailableHarness} is not available on this device.`,
-                          action: {
-                            label: "Open agents",
-                            onClick: () =>
-                              p.navigate({ kind: "agents", title: "Agents" }),
-                          },
-                        }
-                      : !p.resend && selectedAgent?.disabled
-                        ? { message: "This model is turned off in Models." }
-                        : checkingSkills
-                          ? { message: "Checking local skills…" }
-                          : unavailableSkill
+                  : agentLookup || canSetUp
+                    ? undefined
+                    : modelDisabled
+                      ? { message: "This model is turned off in Models." }
+                      : checkingSkills
+                        ? { message: "Checking local skills…" }
+                        : unavailableSkill
+                          ? {
+                              message: `${unavailableSkill.name} is not available on this device.`,
+                            }
+                          : ai && issueContext.branchMismatch
                             ? {
-                                message: `${unavailableSkill.name} is not available on this device.`,
+                                message: issueContext.branchMismatch
+                                  .currentIssueId
+                                  ? `Current issue is ${issueContext.branchMismatch.currentIssueId}. The agent will work on its branch.`
+                                  : `The agent will work on ${issueContext.branchMismatch.branch ?? "the checked-out branch"}.`,
+                                action: {
+                                  label: `Switch to ${issueContext.branchMismatch.ancestorIssueId}`,
+                                  onClick: issueContext.branchMismatch.onSwitch,
+                                },
                               }
-                            : ai && issueContext.branchMismatch
-                              ? {
-                                  message: issueContext.branchMismatch
-                                    .currentIssueId
-                                    ? `Current issue is ${issueContext.branchMismatch.currentIssueId}. The agent will work on its branch.`
-                                    : `The agent will work on ${issueContext.branchMismatch.branch ?? "the checked-out branch"}.`,
-                                  action: {
-                                    label: `Switch to ${issueContext.branchMismatch.ancestorIssueId}`,
-                                    onClick:
-                                      issueContext.branchMismatch.onSwitch,
-                                  },
-                                }
-                              : undefined)
+                            : undefined)
         }
         onMention={() => {
           const token = editor.current?.mentionToken();

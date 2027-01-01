@@ -2026,7 +2026,7 @@ export function registerDataPullSummary(
   );
   registry.register(
     dataPullCommands.reviewComments,
-    async ({ pullRequestId }, ctx) => {
+    async ({ pullRequestId, includeDataContext }, ctx) => {
       const { thread } = await dataPull(ctx, pullRequestId, false);
       if (thread.isPrivate || (await linkedFilePull(ctx, pullRequestId)))
         throw missing();
@@ -2045,6 +2045,7 @@ export function registerDataPullSummary(
         ctx,
         pullRequestId,
         reviews.map((review) => review.id),
+        includeDataContext,
       );
     },
   );

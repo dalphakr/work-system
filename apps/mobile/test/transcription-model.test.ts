@@ -13,14 +13,14 @@ import {
   applyRecordingAction,
   confirmedModel,
   displayedModel,
-  modelDisclosure,
+  isRecordingPlaceholder,
+  modelDescription,
   modelKey,
   needsPhoneConsent,
   phoneModels,
   phoneStart,
   privacyLocked,
   recordingFailure,
-  remainingTime,
   repeatedStop,
   waitingForMacConsent,
 } from "../src/transcription-model.ts";
@@ -457,39 +457,77 @@ test("paired Stop never creates a phone picker", () => {
   fixture.disconnect();
 });
 
-test("the deadline comes from device storage and expires without granting permission", async () => {
-  const now = Date.now();
-  assert.equal(remainingTime(now + 21 * 3_600_000, now), "21 h");
-  assert.equal(remainingTime(now + 350_000, now), "6 min");
-  assert.equal(remainingTime(now + 32_000, now), "32 s");
-  assert.equal(remainingTime(now, now), undefined);
+test("legacy timestamps never block a retained recording or authorize its model", async () => {
   const fixture = recorderFixture();
-  Object.assign(fixture.original, { expires: now + 120_000 });
+  Object.assign(fixture.original, { expires: Date.now() - 1 });
   fixture.stop();
-  assert.equal(fixture.current()?.expires, now + 120_000);
-  fixture.client.getSelection = async () => ({
-    ...fixture.original,
-    expires: undefined,
-  });
   await fixture.records.refresh("current");
-  assert.equal(fixture.current()?.expires, now + 120_000);
-  fixture.client.getSelection = async () => ({
-    ...fixture.original,
-    expires: now - 1,
-  });
-  await fixture.records.refresh("current");
-  const expired = fixture.current();
-  assert.equal(expired?.phase, "expired");
-  assert.equal(expired.expires, undefined);
-  assert.ok(expired.local);
-  assert.deepEqual(recordingNotice(expired.local, true, expired, true), {
-    kind: "expired",
-  });
+  const entry = fixture.current();
+  assert.equal(entry?.phase, "selecting");
+  assert.ok(entry.local);
+  assert.equal(recordingNotice(entry.local, true, entry, true), undefined);
   const choice = displayedModel(phoneModels(options));
   assert.ok(choice);
-  fixture.records.choose("current", choice);
-  await fixture.records.organize(expired, choice);
   assert.deepEqual(fixture.calls, []);
+  await fixture.records.organize(entry, choice);
+  assert.deepEqual(fixture.calls, [["current", confirmedModel(choice, true)]]);
+  assert.equal(fixture.current()?.phase, "queued");
+  fixture.disconnect();
+});
+
+test("a removed recording cannot be organized from a stale selection", async () => {
+  const fixture = recorderFixture();
+  fixture.stop();
+  const entry = fixture.current();
+  const choice = displayedModel(phoneModels(options));
+  assert.ok(entry && choice);
+  fixture.client.getSelection = async () => undefined;
+  await fixture.records.refresh(entry.rootId);
+  assert.equal(fixture.current(), undefined);
+  await fixture.records.organize(entry, choice);
+  assert.deepEqual(fixture.calls, []);
+  fixture.disconnect();
+});
+
+test("only the fixed pending root text disappears, including on failure", () => {
+  const fixture = recorderFixture();
+  fixture.stop();
+  const meta = fixture.current()?.local;
+  assert.ok(meta);
+  const row = {
+    id: meta.rootId,
+    body: "Transcribed conversation",
+    transcription: meta,
+  };
+  for (const status of [
+    "selecting",
+    "receiving",
+    "separating",
+    "organizing",
+    "failed",
+  ] as const) {
+    const post: Parameters<typeof isRecordingPlaceholder>[0] = {
+      ...row,
+      transcription: { ...meta, status },
+    };
+    assert.equal(isRecordingPlaceholder(post), true);
+    assert.equal(
+      isRecordingPlaceholder({ ...post, body: "A real title" }),
+      false,
+    );
+  }
+  assert.equal(
+    isRecordingPlaceholder({
+      ...row,
+      transcription: { ...meta, status: "ready" },
+    }),
+    false,
+  );
+  assert.equal(isRecordingPlaceholder({ ...row, id: "reply" }), false);
+  assert.equal(
+    isRecordingPlaceholder({ ...row, transcription: undefined }),
+    false,
+  );
   fixture.disconnect();
 });
 
@@ -660,7 +698,7 @@ test("the offline notice needs a confirmed local queue and never identifies the 
   fixture.disconnect();
 });
 
-test("an unbound server expiry supersedes queued details and cannot be retried", () => {
+test("failed posts do not reuse a queued model or override current server permissions", () => {
   const fixture = recorderFixture();
   fixture.stop();
   const entry = fixture.current();
@@ -677,13 +715,10 @@ test("an unbound server expiry supersedes queued details and cannot be retried",
       canManage,
       error: "The recording expired before a model was selected.",
     };
-    assert.deepEqual(recordingNotice(failed, true, queued, true), {
-      kind: "expired",
-    });
-    assert.deepEqual(recordingNotice(failed, false, undefined, false), {
-      kind: "expired",
-    });
-    assert.equal(recordingFailure(failed, true)?.retry, false);
+    assert.equal(recordingNotice(failed, true, queued, true), undefined);
+    assert.equal(recordingNotice(failed, false, undefined, false), undefined);
+    assert.equal(recordingFailure(failed, false)?.retry, false);
+    assert.equal(recordingFailure(failed, true)?.retry, canManage);
     const disconnected = {
       ...failed,
       error: "The recording device disconnected. Retry on that device.",
@@ -719,10 +754,10 @@ test("a partial recording keeps the warning while the post arrives and the recor
     assert.ok(displayed);
     assert.equal(displayed.costNotice, model.costNotice);
     assert.equal(
-      modelDisclosure(displayed.scope, "TeamName", saved.incomplete),
+      modelDescription(displayed, "TeamName"),
       model.scope === "workspace"
-        ? "Sends the partial text to TeamName’s model."
-        : "Sends the partial text to your personal model.",
+        ? "Writer, TeamName workspace, Higher cost"
+        : "Personal writer, Personal, Cost unknown",
     );
   }
   assert.deepEqual(fixture.calls, []);
@@ -754,12 +789,16 @@ test("only positive durations under a second use the less-than label", () => {
   assert.equal(duration(999), "<1 s");
   assert.equal(duration(1000), "1 s");
   assert.equal(duration(61000), "1 min 1 s");
+});
+
+test("same-name models disclose the recipient without a redundant sentence", () => {
+  const name = "Writer";
   assert.equal(
-    modelDisclosure("workspace", "TeamName", false),
-    "Sends the text to TeamName’s model.",
+    modelDescription({ name, scope: "workspace" }, "TeamName"),
+    "Writer, TeamName workspace",
   );
   assert.equal(
-    modelDisclosure("personal", "TeamName", false),
-    "Sends the text to your personal model.",
+    modelDescription({ name, scope: "personal" }, "TeamName"),
+    "Writer, Personal",
   );
 });

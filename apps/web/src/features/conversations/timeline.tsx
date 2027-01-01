@@ -22,11 +22,7 @@ import {
   type RowAnchor,
 } from "@work-system/protocol/data-channels";
 import { listFileActivity } from "@work-system/protocol/file-activity";
-import {
-  grantCommands,
-  managementCommands,
-  projectCommands,
-} from "@work-system/protocol/projects";
+import { grantCommands, projectCommands } from "@work-system/protocol/projects";
 import { rdbCommands } from "@work-system/protocol/rdb";
 import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
@@ -60,6 +56,7 @@ import type { ComposerRowAnchor } from "@work-system/ui/patterns/composer/compos
 import { ConversationActivityRow } from "@work-system/ui/patterns/dm/conversation-activity-row";
 import { DmTabHeader } from "@work-system/ui/patterns/dm/dm-tab-header";
 import { ThreadRowSkeletons } from "@work-system/ui/patterns/feed/thread-row-skeletons";
+import { FileCommentQuote } from "@work-system/ui/patterns/files/file-comments";
 import { NotificationLevelButton } from "@work-system/ui/patterns/notifications/notification-level";
 import {
   DataChannelBody,
@@ -87,6 +84,7 @@ import { TabHeader } from "@work-system/ui/shell/tab-header";
 import {
   ArchiveIcon,
   ChevronRight,
+  CircleAlertIcon,
   EllipsisVertical,
   FlagIcon,
   FolderInputIcon,
@@ -94,6 +92,7 @@ import {
   InfoIcon,
   LinkIcon,
   ListTreeIcon,
+  LockIcon,
   LogOutIcon,
   MailOpenIcon,
   MessagesSquare,
@@ -138,6 +137,7 @@ import {
   LocalCommandError,
   localCommand,
 } from "../local/client";
+import { useFileComments } from "../local/file-comment-state";
 import { LocalApprovalCards } from "../local/local-approval-cards";
 import {
   mergeAgentReplies,
@@ -145,8 +145,12 @@ import {
 } from "../local/thread-projection";
 import { DevAnswerWidgets } from "../plugins";
 import { projectKey, useData } from "../projects/data";
-import { withGitHubConnection } from "../projects/github-gate";
+import {
+  githubConnectionCancelled,
+  withGitHubConnection,
+} from "../projects/github-gate";
 import { IssueRenameContext } from "../projects/issue-rename";
+import { joinActiveProject } from "../projects/join-project";
 import { PrivatePullData } from "../projects/private-pull-data";
 import { IssueDataPullEntry } from "../projects/pull-composer";
 import { ProjectThreadIssue } from "../projects/thread-issue";
@@ -196,6 +200,7 @@ import {
 } from "./cloud-agent-request-card";
 import { PostComposer } from "./composer";
 import { requestReplyFocus, useRequestedReplyFocus } from "./composer-focus";
+import { ConversationDay, UnreadBoundary } from "./conversation-dividers";
 import {
   key,
   threadFirstLine,
@@ -258,16 +263,17 @@ import {
   topicPost,
 } from "./transcription/native";
 import {
-  hasTranscriptReceipt,
   inProgress,
   PendingRecording,
   RecordingProgress,
-  TranscriptBadge,
+  transcriptMetadata,
   useReceipts,
 } from "./transcription/posts";
+import { isRecordingPlaceholder } from "./transcription/posts-title";
 import { MeetingReader } from "./transcription/reader";
 
 import { observeVisibleReplies } from "./visible-replies";
+import "./private-replies.css";
 
 const date = (row: ConversationThread) =>
   new Date(row.publishedAt ?? row.createdAt);
@@ -481,6 +487,9 @@ function FeedEnd({
       { root: scroller, rootMargin: "0px 0px 4px 0px" },
     );
     observer.observe(target);
+    const stopFollowingResize = scroller.closest('[data-slot="file-comments"]')
+      ? preserveFileCommentScroll(scroller)
+      : undefined;
     const remember = () => {
       if (previous.current)
         previous.current.contentTop = feedContentTop(target, scroller);
@@ -488,6 +497,7 @@ function FeedEnd({
     scroller.addEventListener("scroll", remember, { passive: true });
     return () => {
       observer.disconnect();
+      stopFollowingResize?.();
       scroller.removeEventListener("scroll", remember);
     };
   }, [enabled, sentinel]);
@@ -527,6 +537,29 @@ function feedScroller(target: HTMLElement | null) {
       '[data-slot="thread-list"], [data-slot="thread-screen-body"]',
     ) ?? null
   );
+}
+
+// ThreadList uses column-reverse. Zero stays at the newest comment, but a
+// reader above it needs the same top row when the inline composer grows.
+function preserveFileCommentScroll(list: HTMLElement) {
+  let height = list.clientHeight;
+  let top = list.scrollTop;
+  const remember = () => {
+    if (list.clientHeight === height && height) top = list.scrollTop;
+  };
+  const resize = new ResizeObserver(() => {
+    const next = list.clientHeight;
+    if (!next || next === height) return;
+    if (height && top < -1) list.scrollTop = top + next - height;
+    height = next;
+    remember();
+  });
+  resize.observe(list);
+  list.addEventListener("scroll", remember, { passive: true });
+  return () => {
+    resize.disconnect();
+    list.removeEventListener("scroll", remember);
+  };
 }
 
 // Where the feed's rows start, measured from the top of the scrolled area.
@@ -603,6 +636,38 @@ function locationUnavailable(error: unknown): error is CommandError {
   );
 }
 
+// A deep link has no mounted file list. Require a fresh read of the same
+// channel before displaying an anchor, even when the path was reused.
+function FileThreadQuote({
+  session,
+  projectId,
+  path,
+  channelId,
+  threadId,
+}: Pick<ScreenProps, "session"> & {
+  projectId: string;
+  path: string;
+  channelId: string;
+  threadId: string;
+}) {
+  const comments = useFileComments(
+    session,
+    { projectId, path },
+    false,
+    channelId,
+  );
+  if (comments.error || comments.data?.channelId !== channelId) return null;
+  const anchor = comments.data.anchors.find(
+    (item) => item.threadId === threadId,
+  )?.anchor;
+  return anchor ? (
+    <FileCommentQuote
+      passive
+      text={"quote" in anchor ? anchor.quote : anchor.label}
+    />
+  ) : null;
+}
+
 function Pane(p: TimelineProps) {
   useConversationEvents(p);
   const localScreen = !isIPad() && p.location.kind === "local-agent-thread";
@@ -627,6 +692,7 @@ function Pane(p: TimelineProps) {
   const issuesRequest =
     p.location.kind === "thread" && p.location.issuesRequestId;
   const [privateRepliesOpen, setPrivateRepliesOpen] = useState(false);
+  const privateToggle = useRef<HTMLButtonElement>(null);
   const [requestedSection, setSection] = useState<ThreadSection>(
     issuesRequest ? "issues" : "replies",
   );
@@ -1496,20 +1562,15 @@ function Pane(p: TimelineProps) {
     : 0;
   // An older private reply can be outside the initial loaded page.
   const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = page;
+  const findingPrivate =
+    privateCount > 0 && privateRepliesOpen && !loadedPrivate.length;
+  const privateBusy = findingPrivate && earlierPosts.loading;
+  const privateError = findingPrivate && !privateBusy && earlierPageError;
   useEffect(() => {
-    if (
-      privateRepliesOpen &&
-      privateCount &&
-      !loadedPrivate.length &&
-      hasNextPage &&
-      !isFetching &&
-      !isFetchNextPageError
-    )
+    if (findingPrivate && hasNextPage && !isFetching && !isFetchNextPageError)
       void fetchNextPage({ cancelRefetch: false });
   }, [
-    privateRepliesOpen,
-    privateCount,
-    loadedPrivate.length,
+    findingPrivate,
     hasNextPage,
     isFetching,
     isFetchNextPageError,
@@ -1819,7 +1880,11 @@ function Pane(p: TimelineProps) {
     : selectedLocation?.kind === "thread" || selectedLocation?.kind === "issue"
       ? selectedLocation.id
       : undefined;
-  useTabletReadingAnchor(active, positioned ? readingRow : undefined);
+  useTabletReadingAnchor(
+    active,
+    positioned ? readingRow : undefined,
+    positioned && !detail && !p.restoredScroll ? firstUnread : undefined,
+  );
   const [newThreadsBelow, setNewThreadsBelow] = useState(false);
   // Counts the times a hidden feed got its layout, so the opening runs again.
   const [shownAfterHidden, setShownAfterHidden] = useState(0);
@@ -2067,8 +2132,8 @@ function Pane(p: TimelineProps) {
     canTogglePostCheckboxes(row, p.session.member.id, writable)
       ? (toggle: TaskCheckboxToggle) => toggleCheckbox(row, toggle)
       : undefined;
-  const renderRowLabel = (row: ConversationThread) => {
-    if (p.renderRowAnchor) return p.renderRowAnchor(row);
+  const renderRowLabel = (row: ConversationThread, preview: boolean) => {
+    if (!preview && p.renderRowAnchor) return p.renderRowAnchor(row);
     const target = channel.data?.tableTarget;
     if (!row.row_anchor || !target) return null;
     const anchor = row.row_anchor;
@@ -2077,6 +2142,7 @@ function Pane(p: TimelineProps) {
     const rowDeleted = row.row_deleted === true || !target.exists;
     return (
       <RowThreadLabel
+        passive={preview}
         table={target.table}
         primaryKey={formatRowAnchorKey(anchor)}
         rowDeleted={rowDeleted}
@@ -2115,23 +2181,49 @@ function Pane(p: TimelineProps) {
         <PostedThreadShare {...p} thread={row} members={people.data?.members} />
       </>
     ) : undefined;
-  const content = (row: ConversationThread, writable: boolean) => (
-    <PostedConversationBody
-      {...p}
-      thread={row}
-      stored={storedPost(row)}
-      projectId={room.projectId}
-      members={people.data?.members}
-      onToggleTaskCheckbox={toggleHandler(row, writable)}
-      taskCheckboxesDisabled={togglingCheckboxes.has(row.id)}
-      prefix={
-        <>
-          {p.renderThreadQuote?.(row.id)}
-          {renderRowLabel(row)}
-        </>
-      }
-    />
-  );
+  const content = (
+    row: ConversationThread,
+    {
+      writable = false,
+      preview = false,
+    }: { writable?: boolean; preview?: boolean },
+  ) =>
+    isRecordingPlaceholder(row) ? null : (
+      <PostedConversationBody
+        {...p}
+        thread={row}
+        stored={storedPost(row)}
+        projectId={room.projectId}
+        members={people.data?.members}
+        preview={preview}
+        onToggleTaskCheckbox={
+          preview ? undefined : toggleHandler(row, writable)
+        }
+        taskCheckboxesDisabled={togglingCheckboxes.has(row.id)}
+        prefix={
+          <>
+            {detail &&
+            room.type === "file" &&
+            room.projectId &&
+            row.channelId === room.id &&
+            !row.parentThreadId &&
+            !row.deletedAt &&
+            storedPost(row) ? (
+              <FileThreadQuote
+                session={p.session}
+                projectId={room.projectId}
+                path={room.name}
+                channelId={room.id}
+                threadId={row.id}
+              />
+            ) : (
+              p.renderThreadQuote?.(row.id)
+            )}
+            {renderRowLabel(row, preview)}
+          </>
+        }
+      />
+    );
   const actions = (row: ConversationThread, canReact: boolean) =>
     serverRow(row) &&
     !row.deletedAt &&
@@ -2145,7 +2237,7 @@ function Pane(p: TimelineProps) {
         showLinks={!!room.projectId}
         onAction={(action) => {
           if (action === "reply") {
-            requestReplyFocus(row.id);
+            if (canReact) requestReplyFocus(row.id);
             open(row);
           } else if (action === "react" && !canReact) {
             open(row);
@@ -2455,7 +2547,7 @@ function Pane(p: TimelineProps) {
             }
             location={location}
             {...threadTimestamp(row, threadSize)}
-            afterTimestamp={hasTranscriptReceipt(row) && <TranscriptBadge />}
+            afterTimestamp={transcriptMetadata(row, serverRow(row))}
             withAgent={agentBadge(row)}
             status={
               row.isPrivate && !(detail && post?.isPrivate)
@@ -2500,7 +2592,9 @@ function Pane(p: TimelineProps) {
               row.channelId === room.id ? room.canPost : writable,
             )}
           >
-            {content(row, row.channelId === room.id ? room.canPost : writable)}
+            {content(row, {
+              writable: row.channelId === room.id ? room.canPost : writable,
+            })}
           </ThreadRowWithPRSummary>
         )}
       </ThreadActionSurface>
@@ -2523,6 +2617,8 @@ function Pane(p: TimelineProps) {
       at: new Date(post.createdAt).getTime(),
     })),
   ];
+  const showEarlier =
+    !privateBusy && !privateError && (page.hasNextPage || hasMoreActivity);
   const listing = (
     <>
       {showActivity &&
@@ -2537,7 +2633,57 @@ function Pane(p: TimelineProps) {
             </Button>
           </p>
         )}
-      {(page.hasNextPage || hasMoreActivity) && (
+      {privateCount > 0 && (
+        <div className={cn("pt-3", threadPaddingX[threadSize])}>
+          <Button
+            ref={privateToggle}
+            type="button"
+            variant="ghost"
+            className="private-replies-toggle"
+            aria-expanded={privateRepliesOpen}
+            aria-busy={privateBusy || undefined}
+            onClick={() => setPrivateRepliesOpen((open) => !open)}
+          >
+            <span
+              className={cn(
+                "grid place-items-center text-muted-foreground",
+                threadSize === "floating" ? "w-6" : "w-8",
+              )}
+              aria-hidden
+            >
+              <LockIcon strokeWidth={1.75} />
+            </span>
+            <span>
+              {privateCount} private {privateCount === 1 ? "thread" : "threads"}
+            </span>
+            {privateBusy ? (
+              <Spinner
+                className="motion-reduce:animate-none"
+                aria-label="Loading private threads"
+              />
+            ) : (
+              <ChevronRight aria-hidden strokeWidth={1.75} />
+            )}
+          </Button>
+          {privateError && (
+            <div className="mt-2 flex items-center gap-2 text-destructive">
+              <CircleAlertIcon aria-hidden className="size-4 shrink-0" />
+              <LoadErrorLine
+                className="min-w-0 flex-1 flex-wrap text-destructive [&_button]:min-h-8 [&_button]:text-foreground"
+                message="Couldn’t load private replies."
+                error={privateError}
+                onRetry={() => {
+                  const toggle = privateToggle.current;
+                  if (toggle?.parentElement?.contains(document.activeElement))
+                    toggle.focus({ preventScroll: true });
+                  earlierPosts.load();
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      {showEarlier && (
         <MessagePageButton
           direction="earlier"
           loading={earlierPosts.loading || earlierActivity.loading}
@@ -2555,26 +2701,6 @@ function Pane(p: TimelineProps) {
               earlierActivity.load();
           }}
         />
-      )}
-      {privateCount > 0 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-expanded={privateRepliesOpen}
-          onClick={() => setPrivateRepliesOpen((open) => !open)}
-        >
-          {privateCount} private {privateCount === 1 ? "thread" : "threads"}
-          {privateRepliesOpen &&
-          !loadedPrivate.length &&
-          page.isFetchingNextPage ? (
-            <Spinner aria-label="Loading private threads" />
-          ) : (
-            <ChevronRight
-              data-icon="inline-end"
-              className={privateRepliesOpen ? "rotate-90" : undefined}
-            />
-          )}
-        </Button>
       )}
       {listingItems.map((entry, i) => {
         if (
@@ -2595,10 +2721,12 @@ function Pane(p: TimelineProps) {
               <div ref={jumpAnchor} className="scroll-mt-4" />
             )}
             {startsNewDay && (
-              <DateJumpMenu
-                label={formatDateSeparator(new Date(entry.at))}
-                onJump={jump}
-              />
+              <ConversationDay size={threadSize}>
+                <DateJumpMenu
+                  label={formatDateSeparator(new Date(entry.at))}
+                  onJump={jump}
+                />
+              </ConversationDay>
             )}
           </>
         );
@@ -2717,34 +2845,12 @@ function Pane(p: TimelineProps) {
           <Fragment key={row.id}>
             {divider}
             {startsUnread && (
-              <div
+              <UnreadBoundary
                 ref={firstUnread}
-                className={
-                  detail
-                    ? "relative scroll-mt-(--reply-tabs-height) text-center text-xs font-medium"
-                    : "text-center text-xs font-medium"
-                }
-              >
-                {detail ? (
-                  <>
-                    <Separator
-                      aria-label="New"
-                      className={cn(
-                        "absolute top-1/2",
-                        followUp === row.id && "bg-foreground/16",
-                      )}
-                    />
-                    <span
-                      aria-hidden="true"
-                      className="relative bg-background px-2"
-                    >
-                      New
-                    </span>
-                  </>
-                ) : (
-                  "New"
-                )}
-              </div>
+                size={threadSize}
+                detail={detail}
+                afterDay={startsNewDay}
+              />
             )}
             {!startsUnread && followUp === row.id && followUpRule}
             {renderRow(
@@ -3376,9 +3482,7 @@ function Pane(p: TimelineProps) {
           onClick={() =>
             join.mutate(() =>
               joinProject
-                ? p.command(managementCommands.join, {
-                    projectId: projectInfo.id,
-                  })
+                ? joinActiveProject(p, projectInfo.id)
                 : p.command(c.joinChannel, { channelId: room.id }),
             )
           }
@@ -3386,7 +3490,7 @@ function Pane(p: TimelineProps) {
           {joinProject ? "Join project" : "Join channel"}
         </Button>
       </div>
-      {join.error && (
+      {join.error && !githubConnectionCancelled(join.error) && (
         <p role="alert" className="text-sm text-destructive">
           {failureText(
             joinProject
@@ -3601,43 +3705,31 @@ function Pane(p: TimelineProps) {
       data-conversation-thread={detail ? id : undefined}
       // In a split, cap the editor at half its pane. Half the whole window
       // can leave the reply list at zero height and push Send below the clip.
-      className="relative h-full min-h-0 [.ws-pane[data-split-side]_&]:[container-type:size] [.ws-pane[data-split-side]_&_[data-slot=composer-panel]]:max-h-[50cqh]"
+      className={cn(
+        "relative min-h-0 [.ws-pane[data-split-side]_&]:[container-type:size] [.ws-pane[data-split-side]_&_[data-slot=composer-panel]]:max-h-[50cqh]",
+        !detail && room.type === "file" && p.renderFileChannel
+          ? "flex flex-1 flex-col"
+          : "h-full",
+      )}
     >
       <MeetingReader p={p}>
         {detail && post ? (
           <ThreadScreen
             header={header}
             parents={ancestors.map((row) => (
-              <ThreadActionSurface
-                {...p}
+              <ParentConversationPost
                 key={row.id}
                 thread={row}
-                select={select}
-                onRenameIssue={renameIssue}
                 enabled={serverRow(row)}
-                writable={room.canPost && !row.deletedAt}
-                parentPrivate={ancestors.some(
-                  (parent) =>
-                    parent.id === row.parentThreadId && parent.isPrivate,
-                )}
-                rowFocusable
-                ancestor
+                preview
+                size={threadSize}
+                author={author(row)}
+                {...threadTimestamp(row, threadSize)}
+                withAgent={agentBadge(row)}
+                status={row.isPrivate ? "private" : undefined}
               >
-                <ParentConversationPost
-                  thread={row}
-                  enabled={serverRow(row)}
-                  size={threadSize}
-                  author={author(row)}
-                  {...threadTimestamp(row, threadSize)}
-                  withAgent={agentBadge(row)}
-                  status={row.isPrivate ? "private" : undefined}
-                  attachments={postAttachments(row)}
-                  editor={editor(row, room.canPost)}
-                  actions={actions(row, room.canPost)}
-                >
-                  {content(row, room.canPost)}
-                </ParentConversationPost>
-              </ThreadActionSurface>
+                {content(row, { preview: true })}
+              </ParentConversationPost>
             ))}
             rootPost={
               <div
@@ -3661,9 +3753,7 @@ function Pane(p: TimelineProps) {
                     showIssues={!!room.projectId}
                     size={threadSize}
                     author={author(post)}
-                    afterTimestamp={
-                      hasTranscriptReceipt(post) && <TranscriptBadge />
-                    }
+                    afterTimestamp={transcriptMetadata(post, serverRow(post))}
                     editor={editor(post, room.canPost)}
                     notSynced={notSynced.has(post.id)}
                     withAgent={agentBadge(
@@ -3736,17 +3826,23 @@ function Pane(p: TimelineProps) {
                         : undefined
                     }
                   >
-                    {runViews.has(post.id)
-                      ? renderAgentAnswer(runViews.get(post.id), post)
-                      : content(post, room.canPost && !post.deletedAt)}
-                    {sessionRequests.cards}
-                    {fallbackApprovals && (
-                      <LocalApprovalCards
-                        threadId={id}
-                        memberId={p.session.member.id}
-                        approvals={fallbackApprovals}
-                        onResolved={localRoot.refetch}
-                      />
+                    {!isRecordingPlaceholder(post) && (
+                      <>
+                        {runViews.has(post.id)
+                          ? renderAgentAnswer(runViews.get(post.id), post)
+                          : content(post, {
+                              writable: room.canPost && !post.deletedAt,
+                            })}
+                        {sessionRequests.cards}
+                        {fallbackApprovals && (
+                          <LocalApprovalCards
+                            threadId={id}
+                            memberId={p.session.member.id}
+                            approvals={fallbackApprovals}
+                            onResolved={localRoot.refetch}
+                          />
+                        )}
+                      </>
                     )}
                   </RootPost>
                 </ThreadActionSurface>

@@ -126,6 +126,18 @@ test("08 3.5 replaces the mixed PR query result in both open windows", async ({
             .locator('[data-slot="query-block"]')
             .filter({ has: page.getByRole("button", { name: /posted_rows/ }) });
           await expect(result.getByRole("cell")).toHaveText(rows.flat());
+          // The wrapper has display: contents. Measure the visible SQL border.
+          const gap = await result.evaluate((block) => {
+            const prose = block
+              .closest(".work-markdown-body")
+              ?.querySelector("p");
+            if (!prose) throw Error("Missing PR description");
+            return (
+              block.getBoundingClientRect().top -
+              prose.getBoundingClientRect().bottom
+            );
+          });
+          expect(gap).toBe(14);
         }
         const observed = [];
         async function read(
