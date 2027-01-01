@@ -88,6 +88,7 @@ import { TabHeader } from "@work-system/ui/shell/tab-header";
 import {
   ArchiveIcon,
   ChevronRight,
+  CircleAlertIcon,
   EllipsisVertical,
   FlagIcon,
   FolderInputIcon,
@@ -95,6 +96,7 @@ import {
   InfoIcon,
   LinkIcon,
   ListTreeIcon,
+  LockIcon,
   LogOutIcon,
   MailOpenIcon,
   MessagesSquare,
@@ -272,6 +274,7 @@ import { isRecordingPlaceholder } from "./transcription/posts-title";
 import { MeetingReader, TranscriptAction } from "./transcription/reader";
 
 import { observeVisibleReplies } from "./visible-replies";
+import "./private-replies.css";
 
 const date = (row: ConversationThread) =>
   new Date(row.publishedAt ?? row.createdAt);
@@ -690,6 +693,7 @@ function Pane(p: TimelineProps) {
   const issuesRequest =
     p.location.kind === "thread" && p.location.issuesRequestId;
   const [privateRepliesOpen, setPrivateRepliesOpen] = useState(false);
+  const privateToggle = useRef<HTMLButtonElement>(null);
   const [requestedSection, setSection] = useState<ThreadSection>(
     issuesRequest ? "issues" : "replies",
   );
@@ -1559,20 +1563,15 @@ function Pane(p: TimelineProps) {
     : 0;
   // An older private reply can be outside the initial loaded page.
   const { fetchNextPage, hasNextPage, isFetching, isFetchNextPageError } = page;
+  const findingPrivate =
+    privateCount > 0 && privateRepliesOpen && !loadedPrivate.length;
+  const privateBusy = findingPrivate && earlierPosts.loading;
+  const privateError = findingPrivate && !privateBusy && earlierPageError;
   useEffect(() => {
-    if (
-      privateRepliesOpen &&
-      privateCount &&
-      !loadedPrivate.length &&
-      hasNextPage &&
-      !isFetching &&
-      !isFetchNextPageError
-    )
+    if (findingPrivate && hasNextPage && !isFetching && !isFetchNextPageError)
       void fetchNextPage({ cancelRefetch: false });
   }, [
-    privateRepliesOpen,
-    privateCount,
-    loadedPrivate.length,
+    findingPrivate,
     hasNextPage,
     isFetching,
     isFetchNextPageError,
@@ -2619,6 +2618,8 @@ function Pane(p: TimelineProps) {
       at: new Date(post.createdAt).getTime(),
     })),
   ];
+  const showEarlier =
+    !privateBusy && !privateError && (page.hasNextPage || hasMoreActivity);
   const listing = (
     <>
       {showActivity &&
@@ -2633,7 +2634,57 @@ function Pane(p: TimelineProps) {
             </Button>
           </p>
         )}
-      {(page.hasNextPage || hasMoreActivity) && (
+      {privateCount > 0 && (
+        <div className={cn("pt-3", threadPaddingX[threadSize])}>
+          <Button
+            ref={privateToggle}
+            type="button"
+            variant="ghost"
+            className="private-replies-toggle"
+            aria-expanded={privateRepliesOpen}
+            aria-busy={privateBusy || undefined}
+            onClick={() => setPrivateRepliesOpen((open) => !open)}
+          >
+            <span
+              className={cn(
+                "grid place-items-center text-muted-foreground",
+                threadSize === "floating" ? "w-6" : "w-8",
+              )}
+              aria-hidden
+            >
+              <LockIcon strokeWidth={1.75} />
+            </span>
+            <span>
+              {privateCount} private {privateCount === 1 ? "thread" : "threads"}
+            </span>
+            {privateBusy ? (
+              <Spinner
+                className="motion-reduce:animate-none"
+                aria-label="Loading private threads"
+              />
+            ) : (
+              <ChevronRight aria-hidden strokeWidth={1.75} />
+            )}
+          </Button>
+          {privateError && (
+            <div className="mt-2 flex items-center gap-2 text-destructive">
+              <CircleAlertIcon aria-hidden className="size-4 shrink-0" />
+              <LoadErrorLine
+                className="min-w-0 flex-1 flex-wrap text-destructive [&_button]:min-h-8 [&_button]:text-foreground"
+                message="Couldn’t load private replies."
+                error={privateError}
+                onRetry={() => {
+                  const toggle = privateToggle.current;
+                  if (toggle?.parentElement?.contains(document.activeElement))
+                    toggle.focus({ preventScroll: true });
+                  earlierPosts.load();
+                }}
+              />
+            </div>
+          )}
+        </div>
+      )}
+      {showEarlier && (
         <MessagePageButton
           direction="earlier"
           loading={earlierPosts.loading || earlierActivity.loading}
@@ -2651,26 +2702,6 @@ function Pane(p: TimelineProps) {
               earlierActivity.load();
           }}
         />
-      )}
-      {privateCount > 0 && (
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-expanded={privateRepliesOpen}
-          onClick={() => setPrivateRepliesOpen((open) => !open)}
-        >
-          {privateCount} private {privateCount === 1 ? "thread" : "threads"}
-          {privateRepliesOpen &&
-          !loadedPrivate.length &&
-          page.isFetchingNextPage ? (
-            <Spinner aria-label="Loading private threads" />
-          ) : (
-            <ChevronRight
-              data-icon="inline-end"
-              className={privateRepliesOpen ? "rotate-90" : undefined}
-            />
-          )}
-        </Button>
       )}
       {listingItems.map((entry, i) => {
         if (

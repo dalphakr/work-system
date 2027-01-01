@@ -26,6 +26,8 @@ import {
   FileTextIcon,
   HashIcon,
   ListTodoIcon,
+  LoaderCircleIcon,
+  LockIcon,
   LockKeyholeIcon,
   type LucideIcon,
   MessageCircleIcon,
@@ -1323,6 +1325,8 @@ function Replies({
     [direct, expanded, post.isPrivate],
   );
   const needsPrivatePage = expanded && loaded < privateCount;
+  const privateToggle = useRef<HTMLButtonElement>(null);
+  const privateBusy = needsPrivatePage && replies.isFetching;
   const foldError =
     needsPrivatePage && replies.isError && !unavailable(replies.error);
   function retryReplies() {
@@ -1785,21 +1789,42 @@ function Replies({
                   onMouseDownCapture={keepDraftFocus}
                 >
                   <button
+                    ref={privateToggle}
                     type="button"
                     className="fold-toggle"
                     aria-expanded={expanded}
+                    aria-busy={privateBusy || undefined}
                     onClick={() => disclose(!expanded)}
                   >
-                    <LockKeyholeIcon size={15} aria-hidden />
-                    {privateCount} private{" "}
-                    {privateCount === 1 ? "thread" : "threads"}
-                    <ChevronRightIcon size={18} aria-hidden />
+                    <LockIcon size={16} aria-hidden />
+                    <span>
+                      {privateCount} private{" "}
+                      {privateCount === 1 ? "thread" : "threads"}
+                    </span>
+                    {privateBusy ? (
+                      <LoaderCircleIcon
+                        className="spin"
+                        size={16}
+                        aria-hidden
+                      />
+                    ) : (
+                      <ChevronRightIcon size={16} aria-hidden />
+                    )}
                   </button>
                   {foldError && (
                     <div className="fold-error" role="alert">
                       <CircleAlertIcon size={16} aria-hidden />
                       Couldn’t load private replies.
-                      <button type="button" onClick={retryReplies}>
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          if (event.currentTarget === document.activeElement)
+                            privateToggle.current?.focus({
+                              preventScroll: true,
+                            });
+                          retryReplies();
+                        }}
+                      >
                         <RotateCwIcon size={15} aria-hidden />
                         Try again
                       </button>

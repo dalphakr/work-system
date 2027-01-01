@@ -103,7 +103,7 @@ async function timelineFixture(t) {
       await delay(15);
     }
   };
-  return { render, client, until };
+  return { render, client, until, vite };
 }
 
 test("project channel renders posted and active events from a mixed page", async (t) => {
@@ -232,6 +232,141 @@ test("project channel renders posted and active events from a mixed page", async
     predicate: (q) => q.queryKey.includes("list"),
   });
   await until(() => links().length === 0);
+});
+
+test("private reply disclosure keeps focus through paging, retry and folding", async (t) => {
+  const { render, until, vite } = await timelineFixture(t);
+  const { CommandError } = await vite.ssrLoadModule("/src/api.ts");
+  const { userEvent } = await import("@testing-library/user-event");
+  const user = userEvent.setup({ document });
+  const room = {
+    id: "room",
+    type: "workspace",
+    name: "Workshop",
+    folderPath: "",
+    description: "",
+    joined: true,
+    canPost: false,
+    participants: [],
+    unreadCount: 0,
+    lastReadAt: null,
+    notificationLevel: "mentions",
+  };
+  const post = (id, body, isPrivate = false) => ({
+    id,
+    body,
+    channelId: room.id,
+    type: "thread",
+    authorId: isPrivate ? "me" : "other",
+    isPrivate,
+    createdAt: "2027-01-01T03:30:00Z",
+    reactions: [],
+    shareCount: 0,
+    replyCount: 0,
+  });
+  const reply = { ...post("public", "Public answer"), parentThreadId: "root" };
+  const note = {
+    ...post("note", "Private note", true),
+    parentThreadId: "root",
+  };
+  const older = Promise.withResolvers();
+  let attempts = 0;
+  const command = async ({ name }, input) => {
+    switch (name) {
+      case "channel.get":
+        return room;
+      case "channel.list":
+        return [room];
+      case "agentRun.list":
+        return { runs: [] };
+      case "member.list":
+        return { members: [] };
+      case "thread.listFiles":
+        return { files: [] };
+      case "thread.get":
+        return {
+          thread: {
+            ...post(input.threadId, "Question", input.threadId === "private"),
+            replyCount: input.threadId === "root" ? 2 : 1,
+          },
+          ancestors: [],
+          visiblePrivateDirectReplies: input.threadId === "root" ? 1 : 0,
+        };
+      case "thread.listReplies":
+        if (input.threadId !== "root") return { threads: [], nextBefore: null };
+        if (!input.before) return { threads: [reply], nextBefore: reply.id };
+        if (++attempts === 1) return older.promise;
+        return { threads: [note], nextBefore: null };
+      default:
+        return {};
+    }
+  };
+  const open = (id) => render({ kind: "thread", id }, command, () => {});
+  const list = () => document.querySelector('[data-slot="reply-list"]');
+  const toggle = () => list()?.querySelector("button[aria-expanded]");
+  open("root");
+  await until(() => toggle() && list().textContent.includes(reply.body));
+  const button = toggle();
+  assert.equal(button.textContent, "1 private thread");
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.ok(list().firstElementChild.contains(button));
+  button.focus();
+  await user.keyboard("{Enter}");
+  await until(() => button.getAttribute("aria-busy") === "true");
+  assert.equal(document.activeElement, button);
+  assert.equal(button.disabled, false);
+  assert.ok(button.querySelector('[data-slot="spinner"]'));
+  await user.keyboard(" ");
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.ok(!button.hasAttribute("aria-busy"));
+  await user.keyboard("{Enter}");
+  assert.equal(button.getAttribute("aria-busy"), "true");
+  assert.equal(attempts, 1);
+  older.reject(new CommandError("server_unreachable", "Offline", 503));
+  await until(() => list()?.querySelector('[role="alert"] button'));
+  assert.equal(toggle(), button);
+  assert.equal(document.activeElement, button);
+  const retry = list().querySelector('[role="alert"] button');
+  await user.tab();
+  assert.equal(document.activeElement, retry);
+  await user.keyboard("{Enter}");
+  await until(() => list().textContent.includes(note.body));
+  assert.equal(attempts, 2);
+  assert.equal(toggle(), button);
+  assert.equal(button.getAttribute("aria-expanded"), "true");
+  assert.ok(!button.hasAttribute("aria-busy"));
+  assert.ok(
+    document.activeElement === button,
+    "Retry should restore disclosure focus",
+  );
+  assert.ok(
+    list().textContent.indexOf(note.body) <
+      list().textContent.indexOf(reply.body),
+  );
+  await user.keyboard(" ");
+  await until(() => !list().textContent.includes(note.body));
+  assert.equal(document.activeElement, button);
+  assert.equal(button.getAttribute("aria-expanded"), "false");
+  assert.ok(list().textContent.includes(reply.body));
+  const tab = (label) =>
+    [...document.querySelectorAll('[role="tab"]')].find((node) =>
+      node.textContent.startsWith(label),
+    );
+  assert.equal(tab("Replies").textContent.trim(), "Replies2");
+  await user.click(tab("Files"));
+  await until(() => !toggle());
+  await user.click(tab("Replies"));
+  await until(() => toggle());
+  assert.equal(toggle().getAttribute("aria-expanded"), "false");
+  for (const id of ["empty", "private"]) {
+    open(id);
+    await until(() =>
+      document.querySelector(
+        `[data-conversation-thread="${id}"] [data-slot="reply-list"]`,
+      ),
+    );
+    assert.equal(toggle(), null);
+  }
 });
 
 test("direct file threads repeat only the matching quote and show passive, navigable ancestors", async (t) => {

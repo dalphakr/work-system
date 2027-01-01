@@ -1,5 +1,4 @@
 .m-post .m-reactions .publish-shortcut,
-.fold-toggle,
 .fold-error button,
 .preview-retry button {
   display: inline-flex;
@@ -21,14 +20,7 @@
   flex-wrap: wrap;
 }
 .private-fold {
-  border-bottom: 1px solid var(--m-line);
-  padding: 2px var(--m-gutter);
-}
-.private-fold .fold-toggle {
-  display: flex;
-  width: 100%;
-  padding: 0;
-  text-align: left;
+  padding: 6px var(--page-padding) 0.25rem;
 }
 .publication-receipt svg,
 .pub svg,
@@ -38,11 +30,48 @@
 .pub-error svg {
   margin-top: 2px;
 }
-.fold-toggle svg:last-child {
-  margin-left: auto;
-  transition: transform 0.15s;
+.private-fold .fold-toggle {
+  display: grid;
+  grid-template-columns: var(--m-control) minmax(0, 1fr) auto;
+  column-gap: calc(var(--m-key-text) - var(--m-control));
+  align-items: center;
+  width: 100%;
+  min-height: var(--m-hit);
+  padding: 0.375rem 0.75rem 0.375rem 0;
+  scroll-margin-top: calc(var(--m-hit) + 12px);
+  border-radius: calc(var(--radius) - 2px);
+  background: var(--muted);
+  color: var(--foreground);
+  font: var(--t-label);
+  text-align: start;
 }
-.fold-toggle[aria-expanded="true"] svg:last-child {
+.fold-toggle > svg {
+  justify-self: center;
+  stroke-width: 1.75;
+}
+.fold-toggle > svg:first-child,
+.fold-toggle[aria-expanded="false"] > svg:last-child {
+  color: var(--muted-foreground);
+}
+.fold-toggle:focus-visible {
+  outline: 2px solid var(--muted-foreground);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .private-fold .fold-toggle:hover {
+    background: color-mix(in srgb, var(--foreground) 5%, var(--muted));
+  }
+  .private-fold .fold-toggle:hover > svg:last-child {
+    color: inherit;
+  }
+}
+.private-fold .fold-toggle:active {
+  background: color-mix(in srgb, var(--foreground) 10%, var(--muted));
+}
+.fold-toggle > svg:last-child:not(.spin) {
+  transition: transform 0.15s ease-out;
+}
+.fold-toggle[aria-expanded="true"] > svg:last-child:not(.spin) {
   transform: rotate(90deg);
 }
 .fold-error,
@@ -219,7 +248,6 @@
   opacity: 0.76;
 }
 .m-reactions .publish-shortcut:active,
-.fold-toggle:active,
 .pub .preview-retry button:active {
   background: var(--m-fill);
 }
@@ -230,8 +258,11 @@
   color: var(--m-ink-2);
 }
 @media (prefers-reduced-motion: reduce) {
-  .fold-toggle svg:last-child {
+  .fold-toggle > svg:last-child:not(.spin) {
     transition: none;
+  }
+  .fold-toggle > .spin {
+    animation: none;
   }
 }
 .dark .pub .choices input {
