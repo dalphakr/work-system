@@ -27,6 +27,47 @@ export async function currentGithubLogin(githubId: string, token: string) {
   return profile.data.login;
 }
 
+// Use the member's credential for both reads. An installation token describes
+// the app's access, and a previous grant may already have been revoked.
+export async function verifyRepositoryWrite(
+  project: { repository: string; repositoryId: string },
+  token: { memberToken: string },
+) {
+  const user = githubUser.safeParse(await request("/user", token));
+  if (!user.success) throw unverifiedGithubAccount();
+  const denied = () =>
+    new CommandError(
+      "repository_write_required",
+      "You need write access to this repository on GitHub to join.",
+      403,
+    );
+  const repo = z
+    .object({
+      id: z.int().positive(),
+      full_name: repositoryName,
+      permissions: z.object({ push: z.boolean().optional() }).optional(),
+    })
+    .safeParse(
+      await request(`/repos/${project.repository}`, token).catch((error) => {
+        if (error instanceof GithubError && error.upstreamStatus === 404)
+          throw denied();
+        throw error;
+      }),
+    );
+  if (
+    !repo.success ||
+    String(repo.data.id) !== project.repositoryId ||
+    repo.data.full_name.toLowerCase() !== project.repository.toLowerCase()
+  )
+    throw new CommandError(
+      "invalid_repository",
+      "Couldn't verify the linked GitHub repository.",
+      409,
+    );
+  if (!repo.data.permissions?.push) throw denied();
+  return user.data;
+}
+
 const installationPage = z.object({
   repositories: z.array(z.object({ id: z.number(), full_name: z.string() })),
   total_count: z.number().int().nonnegative(),

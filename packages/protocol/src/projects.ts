@@ -183,6 +183,29 @@ export const projectCommands = {
     input: z.object({}),
     output: z.object({ projects: z.array(project) }),
   },
+  directory: {
+    name: "projects.directory",
+    description: "List projects for the workspace’s Browse projects dialog",
+    input: z.object({ archived: z.boolean().default(false) }),
+    output: z.object({
+      projects: z.array(
+        project
+          .pick({
+            id: true,
+            name: true,
+            identifier: true,
+            repository: true,
+            archived: true,
+            visibility: true,
+            role: true,
+          })
+          .extend({
+            memberCount: z.number().int().nonnegative(),
+            defaultChannelId: id.nullable(),
+          }),
+      ),
+    }),
+  },
   browse: {
     name: "projects.browse",
     description: "Browse visible projects in the workspace",
@@ -622,7 +645,7 @@ export const managementCommands = {
   },
   join: {
     name: "projects.join",
-    description: "Join a public project",
+    description: "Join a project with an eligible GitHub account",
     input: projectRef,
     output: project,
   },
