@@ -27,133 +27,219 @@
 
 ## Work System을 만든 이유
 
-팀과 충분히 논의한 내용을 AI에게 다시 설명합니다. AI와 몇 시간 동안 함께 고민한 결과는 다시 몇 줄로 요약해 팀에 전달합니다.
+팀에서 AI와 일하다 보면 같은 일을 두 번 설명하게 됩니다. 먼저 팀이 논의한 내용을 정리해 AI에게 건넵니다. 작업이 끝나면 AI와 어떤 대안을 검토했고 왜 이 방법을 골랐는지 다시 동료에게 설명합니다.
 
-Work System은 이 두 대화를 하나로 연결합니다. **팀의 스레드가 곧 AI Agent의 작업 세션입니다.**
+Work System에서는 **팀의 스레드가 곧 AI Agent의 작업 세션입니다.** 동료가 남긴 제안에 답하듯 Agent에게 일을 맡기면 앞선 논의가 함께 전달됩니다. Agent와 여러 안을 비공개로 검토한 뒤에는 필요한 답변을 원래 스레드에 공개해 팀과 논의를 이어갈 수 있습니다.
 
-- **팀이 논의하던 곳에서 AI가 일을 시작합니다.** 어느 답글에서든 Codex나 Claude Code를 실행하세요. 앞서 나눈 대화와 결정 사항이 함께 전달됩니다.
-- **AI와 작업하던 곳에서 팀이 논의를 이어갑니다.** 여러 가능성을 비공개로 검토한 뒤, 공개할 답글을 고르고 작업 기록을 함께 보여줄지 정하세요.
-- **대화가 실제 업무로 이어집니다.** 답글을 이슈로 만들고, 파일과 데이터를 수정하고, 그 결과를 같은 스레드에서 함께 검토합니다.
-
-파일은 Git에, 데이터는 PostgreSQL에 보관합니다. 워크스페이스는 내 Mac이나 팀이 직접 운영하는 서버에서 실행합니다.
+팀이 합의한 대로 문서와 코드, 데이터가 바뀌었는지 확인할 때도 이 대화가 필요합니다. 그래서 결정이 담긴 답글을 이슈로 만들고 그 아래에서 파일과 데이터베이스의 변경 내역을 함께 검토할 수 있게 했습니다. 나중에 문서 한 줄이나 표의 값 하나가 왜 바뀌었는지 궁금하면 그때의 논의까지 거슬러 올라갈 수 있습니다.
 
 [스레드 예시 둘러보기 →](https://work-system.dalpha.so/ko/#/t/one-thread) · [시작하기 →](#시작하기)
 
 ## 주요 기능
 
-[스레드](#스레드와-채널) · [AI](#ai-모델과-agent) · [프로젝트](#프로젝트와-git) · [파일](#프로젝트-파일) · [데이터](#structured-data) · [플러그인](#custom-apps와-플러그인) · [DM](#dm) · [검색](#검색과-탭)
+[스레드](#스레드와-채널) · [프로젝트](#프로젝트와-git) · [AI](#ai-모델과-agent) · [회의 전사](#회의-전사) · [파일](#프로젝트-파일) · [플러그인](#custom-apps와-플러그인) · [데이터](#structured-data) · [검색](#검색과-탭)
 
 ### 스레드와 채널
 
-**답글 하나하나가 스레드입니다.** 여러 질문이 한꺼번에 올라와도 원문 옆에 [관심 있는 질문만 열어](https://work-system.dalpha.so/ko/docs/navigation/inbox/) 답변을 따라갈 수 있습니다. 팀 전체가 알아야 할 결정이 담긴 답글은 [채널에도 보내세요](https://work-system.dalpha.so/ko/docs/threads/writing/). 같은 답글이 양쪽에 남아 결론을 먼저 본 사람도 앞선 논의를 읽을 수 있습니다.
+**채널에 올린 글, 파일에 남긴 댓글, 이슈, 풀 리퀘스트(PR)가 모두 [스레드](https://work-system.dalpha.so/ko/docs/concepts/threads/)입니다.** 어디서 시작한 논의든 그 자리에서 팀원과 의견을 나누고, 앞선 대화를 바탕으로 Agent에게 일을 맡길 수 있습니다.
 
-![왼쪽 스레드에서는 예산과 일정을 함께 논의합니다. 오른쪽에는 예산을 옮기자는 제안과 그 아래 달린 답글만 열었습니다.](docs/assets/readme/thread-replies-ko.png)
+#### 깊이 제한 없는 답글
 
-### AI 모델과 Agent
+**답글도 하나의 스레드입니다.** 한 질문에 여러 제안이 올라오면 각 제안을 따로 열어 논의할 수 있습니다. 한 제안에서 다시 여러 쟁점이 생겨도 각 의견이 어느 쟁점에 대한 답인지 분명합니다.
 
-**팀원의 답글에서 바로 [Codex나 Claude Code](https://work-system.dalpha.so/ko/docs/agents/local/)를 실행하세요.** Agent가 앞선 논의를 읽고 내 Mac의 프로젝트 파일을 직접 수정할 수 있습니다. [작업 기록](https://work-system.dalpha.so/ko/docs/agents/context/)에서 Agent가 읽은 대화와 실행한 명령, 수정한 파일을 확인할 수 있습니다.
+어느 답글을 열어도 처음 질문부터 그 답글까지 이어진 대화가 함께 보입니다. 뒤늦게 합류한 팀원도 다른 제안에 달린 답글을 일일이 읽지 않고 결정의 근거를 확인할 수 있습니다.
 
-![왼쪽은 팀원이 채널에 올린 제안입니다. 오른쪽 비공개 스레드에서 Agent가 기획서를 읽고 변경 전후의 예산을 비교합니다.](docs/assets/readme/private-agent-ko.png)
+![한 질문에 두 제안이 달렸습니다. 실내로 옮기자는 제안을 오른쪽에 열자 실습실과 인쇄실의 정원을 비교한 답글이 보입니다.](docs/assets/readme/file-threads-ko.png)
 
-- **다른 방법이 떠올랐다면** Agent가 작업하는 동안 이전 질문에서 [새 대화를 시작하세요](https://work-system.dalpha.so/ko/docs/agents/run/).
-- **비공개로 검토한 뒤** [답글 하나만 공개하거나 대화 전체를 공유하세요](https://work-system.dalpha.so/ko/docs/threads/private/). 작업 기록을 포함할지도 직접 정합니다.
-- **팀과 함께 쓰려면** 공개 스레드에서 [클라우드 Agent인 @Dot](https://work-system.dalpha.so/ko/docs/agents/cloud/)을 멘션하세요. 동료도 답변을 읽고 이어서 질문할 수 있습니다.
+#### 비공개 스레드
+
+공개 글 바로 아래에 나만 볼 수 있는 [비공개 스레드](https://work-system.dalpha.so/ko/docs/threads/private/)를 열 수 있습니다. 여기에 메모를 남기거나 로컬 Agent와 함께 제안을 검토하세요. 나중에 그 글로 돌아오면 팀이 나눈 대화와 내가 따로 검토한 내용을 나란히 볼 수 있습니다.
+
+직접 공개하기 전까지 비공개 답글은 다른 팀원의 답글 목록과 검색 결과에 나타나지 않습니다. 다른 팀원에게 보이는 답글 수도 그대로입니다.
+
+![왼쪽의 공개 질문 아래에서 작성자가 비공개 스레드를 열었습니다. 오른쪽의 체크리스트와 메모는 작성자에게만 보입니다.](docs/assets/readme/personal-replies-ko.png)
+
+#### 파일과 데이터의 댓글 채널
+
+**프로젝트 파일마다 [댓글 채널](https://work-system.dalpha.so/ko/docs/files/comments/)이 있습니다.** 문서 곳곳에 달린 댓글이 이 채널에 모입니다. 댓글 속 인용문을 누르면 문서의 해당 위치로 이동합니다. 반대로 문서에서 강조된 부분을 누르면 그 문장을 두고 나눈 대화가 열립니다. 댓글은 파일과 별도로 저장되므로 원문은 그대로입니다.
+
+![왼쪽 문서에서 강조된 세 구절과 각 구절을 인용한 오른쪽 댓글 채널](docs/assets/readme/document-comments-ko.png)
+
+데이터베이스와 스키마, 테이블에도 각각 댓글 채널이 있습니다. 표에서는 [특정 행에 달린 댓글](https://work-system.dalpha.so/ko/docs/data/tables/)만 모아 볼 수도 있습니다. 수정이 필요하면 공개된 논의를 프로젝트 채널로 가져와 이슈로 만들 수 있습니다.
+
+#### 팀과 Agent가 함께 보는 채널 요약
+
+워크스페이스에 연결한 AI 모델이 채널에서 오간 대화를 요약합니다. 채널 참여자는 [요약을 직접 수정](https://work-system.dalpha.so/ko/docs/agents/context/)해 팀에서 합의한 내용과 아직 논의 중인 내용을 구분해 둘 수 있습니다.
+
+채널에서 Agent에게 일을 맡기면 현재 스레드뿐 아니라 채널 요약과 그 이후에 달라진 내용도 함께 전달됩니다. 덕분에 다른 스레드에서 내린 결정도 일일이 설명할 필요 없이 다음 작업에 반영할 수 있습니다.
 
 ### 프로젝트와 Git
 
-**결정 사항이 담긴 답글을 [이슈로 바꾸세요](https://work-system.dalpha.so/ko/docs/projects/issues/).** 담당자와 기한을 정하고 하위 이슈로 나눠도 처음 요청과 논의가 이슈 위에 그대로 남습니다.
+**프로젝트 하나에 GitHub 저장소 하나를 연결해 팀원들과 공유합니다.** 프로젝트 채널에서 무엇을 바꿀지 함께 논의하고, 파일은 각자의 Mac에서 수정합니다. 이미 쓰던 [작업 폴더를 연결](https://work-system.dalpha.so/ko/docs/projects/setup/)하거나 Work System에서 저장소를 새로 내려받을 수 있습니다.
 
-프로젝트에 [GitHub 저장소와 Mac의 작업 폴더](https://work-system.dalpha.so/ko/docs/projects/setup/)를 연결하면 Agent도 내가 선택한 이슈의 Git 브랜치에서 작업합니다. 이슈를 바꿀 때는 아직 커밋하지 않은 수정 사항을 가져갈지, 원래 브랜치에 남겨 둘지 선택할 수 있습니다.
+프로젝트 채널에서 [글이나 답글을 이슈로 바꾸면](https://work-system.dalpha.so/ko/docs/projects/issues/) 그 글에 이슈 번호가 붙습니다. 담당자와 기한을 정하고 진행 상황을 확인할 수 있습니다. 여러 사람이 일을 나눠 맡을 때는 답글로 하위 이슈를 만들 수 있습니다.
 
-#### 이슈와 함께 보는 PR
+작업할 이슈를 선택하면 Work System이 해당 이슈의 Git 브랜치로 전환합니다. 같은 이슈를 맡은 팀원들은 이 브랜치에 각자 수정한 내용을 올립니다. 이슈를 바꿀 때는 아직 커밋하지 않은 변경을 가져갈지, 기존 브랜치에 남겨 둘지 선택할 수 있습니다.
 
-**이슈에 [풀 리퀘스트(PR)](https://work-system.dalpha.so/ko/docs/projects/changes/)를 답글로 올립니다.** 한쪽에는 팀이 내린 결정을, 다른 쪽에는 파일과 데이터베이스의 변경 내역을 열어 보세요. 수정이 필요한 줄이나 셀에 바로 댓글을 달 수 있습니다.
+#### 이슈에 답글로 올리는 PR
 
-![왼쪽에 이슈와 그 답글로 올라온 PR이 보입니다. 오른쪽 Diff 탭에는 기획서에서 바꾼 두 줄과 관련 데이터 세 행이 함께 보입니다.](docs/assets/readme/issue-and-diff-ko.png)
+이슈의 답글 입력창에서 [수정한 파일을 골라 PR을 보내면](https://work-system.dalpha.so/ko/docs/projects/changes/) Work System이 변경 사항을 커밋하고 GitHub에 푸시한 뒤 PR을 엽니다. **이 PR은 원래 이슈에 답글로 달립니다.**
+
+같은 이슈에서 수정한 데이터베이스 행도 PR에 함께 담을 수 있습니다. 팀원들은 처음 논의한 내용과 실제 변경 내역을 나란히 보면서 파일의 특정 줄이나 표의 셀에 댓글을 달 수 있습니다.
+
+![왼쪽의 예산 조정 이슈와 PR 답글을 오른쪽의 문서 두 줄, 데이터 세 행의 변경 내역과 대조합니다.](docs/assets/readme/issue-and-diff-ko.png)
 
 #### PR Summary
 
-[워크스페이스 모델](https://work-system.dalpha.so/ko/docs/agents/models/)이 같은 목적으로 수정한 파일을 묶어 설명하고, 내가 볼 수 있는 데이터베이스별로 변경 내용을 요약합니다. [요약에서 파일을 펼치면](https://work-system.dalpha.so/ko/docs/projects/reviews/) 설명에 해당하는 줄이 실제로 어떻게 바뀌었는지 보입니다.
+[워크스페이스 모델](https://work-system.dalpha.so/ko/docs/agents/models/)이 수정한 파일을 목적별로 묶고, 열람 권한이 있는 데이터베이스의 변경 내용도 요약합니다. [요약에서 파일을 펼치면](https://work-system.dalpha.so/ko/docs/projects/reviews/) 설명에 해당하는 줄이 바로 보입니다.
 
-![PR 요약에서 기획서의 변경 전후 금액을 펼쳐 본 화면입니다. 바로 아래에는 데이터베이스에서 예산을 어떻게 조정했는지 나옵니다.](docs/assets/readme/pr-summary-lines-ko.png)
+![문서에서 옮긴 1,000달러와 광고 세트에서 하루 200달러씩 재배분한 내역이 같은 요약에 표시됩니다.](docs/assets/readme/pr-summary-lines-ko.png)
+
+### AI 모델과 Agent
+
+#### 로컬 Agent
+
+내 Mac에 설치한 [Codex나 Claude Code](https://work-system.dalpha.so/ko/docs/agents/local/)를 Work System에 연결할 수 있습니다. **Agent는 내가 쓰는 작업 폴더와 현재 이슈의 Git 브랜치를 그대로 사용합니다.** Agent가 수정한 파일을 평소 쓰던 편집기에서 바로 열어 작업을 이어갈 수 있습니다.
+
+프로젝트 채널의 글이나 답글에서 **Write with AI**를 선택하면 비공개 AI 스레드가 열립니다. Work System이 앞선 논의를 Agent에게 전달하므로 팀과 합의한 내용을 다시 설명할 필요가 없습니다.
+
+[작업 기록](https://work-system.dalpha.so/ko/docs/agents/context/)을 펼치면 Agent가 어떤 대화를 전달받았고 어떤 파일을 읽거나 수정했는지 확인할 수 있습니다.
+
+![왼쪽의 예산 조정 제안을 바탕으로 오른쪽 비공개 스레드에서 Agent가 기획서를 읽고 변경 전후를 비교합니다.](docs/assets/readme/private-agent-ko.png)
+
+#### 사이드 채팅
+
+[사이드 채팅](https://work-system.dalpha.so/ko/docs/agents/run/)을 열면 **진행 중인 작업을 멈추지 않고도 Agent에게 다른 일을 맡길 수 있습니다.** 새 비공개 스레드는 그때까지 나눈 대화를 이어받습니다. 이전 질문을 고쳐 다시 보낼 때는 그 질문 직전까지의 대화만 전달됩니다.
+
+두 작업은 따로 진행되지만 같은 프로젝트 폴더를 사용합니다. 한쪽에서 수정한 파일은 다른 쪽에서도 볼 수 있습니다.
+
+![왼쪽에서 대기 신청 기능을 확인한 뒤 자동 배정 구현을 요청했습니다. 테스트가 진행되는 동안 오른쪽 사이드 채팅에서는 같은 운영 규칙에 맞춰 참가자 안내 메일을 작성했습니다.](docs/assets/readme/agent-alternatives-ko.png)
+
+#### AI 스레드 공유
+
+**Agent와 나눈 대화는 비공개로 두고 수정한 파일만 PR로 올릴 수 있습니다.** 대화도 팀과 공유하려면 [**Make public**](https://work-system.dalpha.so/ko/docs/threads/private/)을 눌러 원래 채널에 공개할 내용을 선택하세요.
+
+- **내 질문만 공개하면** Agent의 답변은 나만 볼 수 있습니다. 필요한 답글은 나중에 따로 공개할 수 있습니다.
+- **대화 전체를 공개하면** 팀원들도 Agent의 답변과 사이드 채팅을 모두 볼 수 있습니다.
+
+대화 전체를 공유하더라도 작업 기록은 비공개로 둘 수 있습니다. **Include work logs**를 끄면 Agent가 실행한 명령어와 그 결과, 파일 이름은 나만 볼 수 있습니다.
+
+<p align="center">
+  <img src="docs/assets/readme/agent-sharing-ko.png" width="556" alt="답글 네 개를 모두 공개하되 작업 기록은 제외하도록 설정한 화면">
+</p>
+
+#### 클라우드 Agent
+
+팀이 연결한 [@Dot](https://work-system.dalpha.so/ko/docs/agents/cloud/)을 공개 스레드에서 멘션하면 Dot이 앞선 대화를 읽고 답합니다. 팀원 누구나 별도 설정 없이 같은 스레드에서 후속 질문을 할 수 있습니다.
+
+![왼쪽에서 두 팀원이 수업별 예약 현황을 알립니다. 오른쪽에서 Dot이 여덟 명을 받을 수 있는 수업을 계산하고 동료가 시간을 정합니다.](docs/assets/readme/team-agent-ko.png)
+
+### 회의 전사
+
+**회의에서 나온 한마디에도 답글을 달 수 있습니다.** 대면 회의나 Mac에서 진행하는 온라인 회의를 녹음하거나, 기존 녹음 파일을 불러오세요. 녹음을 마치면 채널에 회의 스레드가 생깁니다. 녹음한 사람이 모델을 골라 대화를 정리하면 주제마다 답글이 하나씩 달립니다. 주제를 열면 누가 무슨 말을 했는지 볼 수 있습니다.
+
+![왼쪽에 회의 주제 세 가지가 보입니다. 오른쪽에는 여덟 자리를 예약하자는 발언에 인솔 교사까지 아홉 자리를 부탁한다는 답글이 달렸습니다.](docs/assets/readme/meeting-thread-ko.png)
+
+*왼쪽에서 주제를 선택하면 오른쪽에 회의 중에 오간 말과 회의가 끝난 뒤 달린 답글이 함께 보입니다.*
+
+회의 도중 다른 이야기를 하다가 앞서 다룬 주제로 돌아와도 관련 발언을 한곳에서 읽을 수 있습니다. **Original transcript**에서는 발언을 시간순으로 읽거나 원문을 검색할 수 있습니다. 검색한 발언에서 **Go to post**를 누르면 그 발언에 달린 답글까지 볼 수 있습니다.
+
+<p align="center">
+  <img src="docs/assets/readme/transcript-search-ko.png" width="734" alt="전사 원문에서 ‘12시 반’을 검색해 발언 시간과 화자, 해당 글로 이동하는 버튼을 확인하는 화면">
+</p>
+
+녹음한 기기에서 음성을 텍스트로 변환합니다. 오디오는 기기에 남고, 대화를 정리할 때는 변환한 텍스트를 선택한 모델에 보냅니다. [전사 방법과 데이터 처리](docs/transcription-engine.md)
 
 ### 프로젝트 파일
 
-Work System에서 [내 Mac의 파일](https://work-system.dalpha.so/ko/docs/files/browse/)을 고치면 평소 쓰던 편집기에서도 바로 이어서 작업할 수 있습니다. Agent도 이 파일을 사용하고, 저장한 내용은 `git diff`에 나타납니다.
+**GitHub에서 내 Mac에 내려받은 파일을 Work System에서 바로 열고 수정할 수 있습니다.** [프로젝트 파일](https://work-system.dalpha.so/ko/docs/files/browse/)에는 연결한 작업 폴더의 내용이 그대로 보입니다. 저장하면 그 폴더의 파일이 바뀌므로 평소 쓰던 편집기로도 작업을 이어갈 수 있습니다.
 
-[**문장이나 코드 한 줄에 댓글을 달아 보세요.**](https://work-system.dalpha.so/ko/docs/files/comments/) 댓글을 누르면 해당 구절로 이동하고, 표시된 구절을 누르면 대화가 열립니다. 그 자리에서 Agent에게 검토를 맡길 수도 있습니다. 댓글은 파일에 기록되지 않습니다.
+스레드에서 파일 링크를 공유해도 아직 GitHub에 올리지 않은 수정 사항은 내 Mac에 남습니다. 내가 직접 고친 부분과 Agent가 수정한 부분을 마지막 커밋과 비교한 뒤, 팀과 함께 검토할 파일을 골라 PR을 올릴 수 있습니다.
 
-![왼쪽 기획서에 총예산이 강조돼 있습니다. 오른쪽에는 그 금액에 대한 동료의 질문과 Agent가 하루 예산을 바탕으로 계산한 결과가 보입니다.](docs/assets/readme/file-discussion-ko.png)
-
-#### 기본 편집기와 뷰어
-
-[**Markdown**](https://work-system.dalpha.so/ko/docs/files/markdown/)에서는 체크리스트와 표, 차트를 보면서 문서를 편집합니다. [**Text Editor**](plugins/text-editor)는 파일 형식에 맞춰 구문을 강조하고 찾기와 바꾸기를 지원합니다. 줄 번호와 미니맵은 필요할 때만 켤 수 있습니다.
-
-![한쪽에는 Markdown으로 작성한 워크숍 계획을, 다른 쪽에는 줄 번호와 미니맵이 있는 TypeScript 코드를 열었습니다.](docs/assets/readme/studio-editing.png)
-
-[**PDF**](https://work-system.dalpha.so/ko/docs/files/media/)에서는 검색이나 썸네일로 페이지를 찾고 확대하거나 회전할 수 있습니다. 연속 스크롤과 한 페이지, 두 페이지 보기를 지원합니다. [**Media**](https://work-system.dalpha.so/ko/docs/files/media/)로는 다른 파일을 열어 둔 채 이미지를 살펴보거나 오디오와 동영상을 재생합니다.
-
-![같은 프로젝트의 PDF 행사 안내서와 이미지 형식의 입장권을 분할 화면에 열었습니다.](docs/assets/readme/studio-viewing.png)
-
-### Structured Data
-
-내장 PostgreSQL을 쓰거나 [기존 데이터베이스를 연결](https://work-system.dalpha.so/ko/docs/data/databases/)하세요. **테이블의 한 행에도 스레드를 열 수 있습니다.** [Entity](https://work-system.dalpha.so/ko/docs/data/entities/)를 정의하면 같은 고객이나 상품에 관한 기록이 여러 테이블에 흩어져 있어도 관련 대화와 함께 볼 수 있습니다.
-
-#### 데이터베이스 변경 PR
-
-이슈 브랜치에서 [셀을 직접 편집하거나 SQL을 실행](https://work-system.dalpha.so/ko/docs/data/tables/)하세요. **원본을 그대로 두고 변경 후의 데이터를 미리 조회할 수 있습니다.** GitHub 저장소 없이 [데이터만 PR로 올리거나](https://work-system.dalpha.so/ko/docs/data/changes/) 관련 파일과 함께 검토를 요청하세요.
-
-![사이드바에서 선택한 이슈의 테이블입니다. 새로 추가한 두 행은 초록색으로, 상태를 바꾼 셀은 주황색으로 표시됩니다.](docs/assets/readme/branch-table-ko.png)
-
-검토자는 원본에 반영하기 전에 바뀐 값을 비교하고, 특정 셀에 댓글을 달거나 테이블 구조의 변경 내역을 확인할 수 있습니다.
-
-![상태를 바꾼 행 바로 아래에 검토자의 댓글이 달려 있고 그 아래에는 새로 추가한 두 행이 보입니다.](docs/assets/readme/row-comments-ko.png)
-
-#### Markdown에서 SQL로 차트 그리기
-
-**[문서와 스레드, PR에 SQL을 넣으면](https://work-system.dalpha.so/ko/docs/data/queries/) 결과를 차트로 볼 수 있습니다.** 같은 쿼리도 일반 스레드에서는 원본을, PR 설명에서는 제안한 변경까지 포함해 조회합니다. 승인하기 전에 변경이 전체 수치에 미칠 영향을 확인할 수 있습니다.
-
-![왼쪽 스레드와 오른쪽 PR에 같은 쿼리를 넣었습니다. 메타의 하루 예산은 952달러에서 1,152달러로 늘고 유튜브는 280달러에서 80달러로 줄었습니다.](docs/assets/readme/compare-budgets-ko.png)
-
-문서를 읽는 사람도 SQL을 살펴보고 자신의 권한으로 결과를 새로 불러올 수 있습니다. 자주 쓰는 계산식을 [Metric](https://work-system.dalpha.so/ko/docs/data/metrics/)으로 정의해 두면 여러 보고서에서 같은 기준으로 지표를 계산합니다.
+![사이드바에 현재 이슈와 수정한 파일이 보입니다. 같은 Markdown 문서를 왼쪽에서는 블록으로 편집하고 오른쪽에서는 마지막 커밋과 비교합니다.](docs/assets/readme/working-copy-ko.png)
 
 ### Custom Apps와 플러그인
 
-**[파일 확장자로 편집기를 찾아](https://work-system.dalpha.so/ko/docs/plugins/manage/) 프로젝트 탭에서 바로 사용하세요.** 예를 들어 대화에 첨부된 Excel 파일을 미리 본 뒤, 프로젝트에 있는 원본은 Sheet에서 열어 수정할 수 있습니다.
+**프로젝트 파일에서 열리는 편집기와 뷰어는 플러그인입니다.** 위 화면에서 쓰는 기본 [Markdown 편집기](https://work-system.dalpha.so/ko/docs/files/markdown/)로 문서를 Notion처럼 블록 단위로 편집할 수 있습니다. 저장하면 같은 `.md` 파일에 변경 사항이 반영됩니다.
+
+코드와 텍스트를 편집하는 [Text Editor](plugins/text-editor), [PDF 뷰어](https://work-system.dalpha.so/ko/docs/files/media/), 이미지와 오디오, 동영상을 여는 [Media](https://work-system.dalpha.so/ko/docs/files/media/)도 기본으로 제공합니다.
+
+<details>
+<summary>기본 편집기와 뷰어 화면 보기</summary>
+
+**Markdown** · 블록 메뉴와 체크리스트, 표
+
+![워크숍 계획서에서 체크리스트와 시간표를 편집하다가 블록 손잡이 옆에서 슬래시 메뉴를 연 모습](docs/assets/readme/markdown-blocks-ko.png)
+
+**Text Editor** · 코드 한 줄과 그 줄에 달린 댓글
+
+![왼쪽에는 잔여 좌석에 따라 버튼 문구를 정하는 TypeScript 코드가, 오른쪽에는 마감 시 표시할 문구를 논의한 답글이 보입니다.](docs/assets/readme/code-review-ko.png)
+
+**PDF와 Media** · 문서와 이미지를 나란히 연 화면
+
+![같은 프로젝트에서 행사 안내 PDF와 입장권 이미지를 나란히 연 모습](docs/assets/readme/studio-viewing.png)
+
+</details>
+
+#### 워크스페이스에 편집기 추가
+
+[파일 확장자로 플러그인을 찾아](https://work-system.dalpha.so/ko/docs/plugins/manage/) 워크스페이스에 한 번 설치하면 팀원 모두가 **Custom Apps**에서 사용할 수 있습니다. Word 문서, Excel 통합 문서, PowerPoint 슬라이드, 벡터 그래픽도 같은 프로젝트 탭에서 편집할 수 있습니다.
 
 | [Docs](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/wordcraft) · Word 문서 | [Sheet](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/gridcraft) · Excel 통합 문서 |
 | --- | --- |
-| [![Docs로 연 스튜디오 안내서.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/wordcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/wordcraft/docs/editor.png) | [![Sheet로 연 여름 행사 예산표.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/gridcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/gridcraft/docs/editor.png) |
+| [![Docs에서 Word 안내서의 한 구절을 선택해 글꼴과 서식을 편집하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/wordcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/wordcraft/docs/editor.png) | [![Sheet에서 예산에서 지출을 뺀 수식과 남은 금액을 함께 확인하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/gridcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/gridcraft/docs/editor.png) |
 | **[Slides](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/deckcraft) · PowerPoint 프레젠테이션** | **[Vector](https://github.com/dalphakr/work-system-plugin/tree/main/plugins/vectorcraft) · 벡터 그래픽** |
-| [![Slides로 연 행사 발표 자료 첫 장.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/deckcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/deckcraft/docs/editor.png) | [![Vector에서 편집 중인 행사 배지와 레이어.](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/vectorcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/vectorcraft/docs/editor.png) |
+| [![Slides에서 표지의 도형을 선택해 크기와 위치, 색상을 조정하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/deckcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/deckcraft/docs/editor.png) | [![Vector에서 Illustrator 파일의 배지 번호를 선택해 글자를 편집하는 화면](https://raw.githubusercontent.com/dalphakr/work-system-plugin/main/plugins/vectorcraft/docs/editor.png)](https://github.com/dalphakr/work-system-plugin/blob/main/plugins/vectorcraft/docs/editor.png) |
 
 [전체 플러그인 보기 →](https://github.com/dalphakr/work-system-plugin) · [플러그인 설치와 업데이트 →](https://work-system.dalpha.so/ko/docs/plugins/manage/)
 
-#### Agent와 플러그인 만들기
+#### 커스텀 파일과 전용 편집기
 
-**폴더 하나를 [팀 전용 파일 형식](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)으로 등록할 수 있습니다.** 그 파일을 열고 편집할 플러그인을 Agent와 함께 만들어 보세요. 아래는 Campaigns라는 예산 편집기입니다. 팀원은 화면에서 예산을 조정하고 Agent는 폴더 안의 `campaign.json`과 `brief.md`를 직접 수정합니다. Git에는 각 파일의 변경 이력이 남습니다.
+팀에서 쓰는 파일 형식에 맞춰 [Agent와 함께 전용 편집기를 만들 수 있습니다](https://work-system.dalpha.so/ko/docs/plugins/build/). [폴더를 파일 하나처럼 여는 플러그인](https://work-system.dalpha.so/ko/docs/plugins/custom-files/)을 쓰면 팀원은 여러 파일을 한 화면에서 편집하고 Agent는 폴더 안의 파일을 직접 수정합니다. Git에는 각 파일의 변경 이력이 따로 남습니다.
 
-![캠페인 폴더를 하나의 파일로 열어 채널별 예산과 지출을 함께 보여 주는 Campaigns 예시입니다.](docs/assets/readme/spring-sale-campaign-ko.webp)
+![캠페인 폴더 하나를 예산 편집기로 열어 채널별 지출과 광고비 대비 매출을 확인합니다.](docs/assets/readme/spring-sale-campaign-ko.webp)
 
-[Campaigns 예시 열기](https://work-system.dalpha.so/ko/#/s/campaign) · [Agent와 플러그인 만들기](https://work-system.dalpha.so/ko/docs/plugins/build/) · [플러그인 기여하기](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
+[Campaigns 예시 열기](https://work-system.dalpha.so/ko/#/s/campaign) · [플러그인 기여하기](https://github.com/dalphakr/work-system-plugin/blob/main/CONTRIBUTING.md)
 
-### DM
+### Structured Data
 
-**채널의 글을 [DM으로 공유](https://work-system.dalpha.so/ko/docs/threads/messages/)해 동료와 따로 의논하세요.** 대화 옆에 원래 스레드를 열어 팀이 어디까지 논의했는지 확인할 수 있습니다. 공유해도 원래 채널의 열람 권한은 그대로입니다.
+내장 PostgreSQL을 쓰거나 [팀이 운영하는 데이터베이스를 연결](https://work-system.dalpha.so/ko/docs/data/databases/)하세요. 테이블의 한 행에서 대화를 시작할 수 있습니다. [Entity](https://work-system.dalpha.so/ko/docs/data/entities/)로 여러 테이블을 연결하면 같은 대상을 가리키는 행과 관련 대화를 한곳에서 볼 수 있습니다.
 
-![왼쪽 DM에 공유한 글을 열면 오른쪽에 원래 채널의 대화와 연결된 이슈가 보입니다.](docs/assets/readme/shared-thread-ko.png)
+#### 데이터베이스 변경 PR
+
+**데이터도 이슈별로 나눠 작업합니다.** 이슈 브랜치에서 [셀을 고치거나 SQL을 실행](https://work-system.dalpha.so/ko/docs/data/tables/)하면 원본을 그대로 두고 수정한 결과를 조회할 수 있습니다.
+
+![광고 테이블에서 추가한 두 행은 초록색, 상태를 바꾼 셀은 주황색으로 표시됩니다.](docs/assets/readme/branch-table-ko.png)
+
+GitHub 저장소 없이 [데이터만 PR로 올릴 수도 있습니다](https://work-system.dalpha.so/ko/docs/data/changes/). 검토자는 행과 셀의 변경 전후를 비교하고 특정 셀에 댓글을 달 수 있습니다. 승인하기 전에 테이블 구조가 어떻게 달라지는지도 확인할 수 있습니다.
+
+![광고 상태가 active에서 paused로 바뀐 행 바로 아래에 검토자의 댓글이 보입니다.](docs/assets/readme/row-comments-ko.png)
+
+#### 문서와 스레드의 SQL 차트
+
+[문서, 스레드, PR에 SQL 쿼리](https://work-system.dalpha.so/ko/docs/data/queries/)를 넣으면 결과를 표나 차트로 볼 수 있습니다. **일반 스레드에서 쿼리를 실행하면 원본 데이터를 조회합니다. PR 설명에서 같은 쿼리를 실행하면 제안한 변경 사항까지 반영한 결과가 나옵니다.** 승인 전에 실제 수치가 어떻게 달라질지 비교해 보세요.
+
+![왼쪽은 원본으로 계산한 하루 예산, 오른쪽은 PR의 데이터 변경을 반영한 하루 예산입니다.](docs/assets/readme/compare-budgets-ko.png)
+
+*왼쪽은 원본을 기준으로 계산한 값이고, 오른쪽은 PR을 반영했을 때의 값입니다.*
+
+자주 쓰는 계산식은 [Metric](https://work-system.dalpha.so/ko/docs/data/metrics/)으로 정의해 여러 보고서에서 같은 기준으로 쓸 수 있습니다. 쿼리 결과는 각자의 데이터베이스 권한에 따라 달라집니다.
 
 ### 검색과 탭
 
-[작성자와 채널, 날짜, 글 유형으로 검색](https://work-system.dalpha.so/ko/docs/navigation/search/)하고 결과 옆에 원문을 열어 답글까지 읽어 보세요. 여러 파일과 PR을 오갈 때는 기준이 되는 이슈를 [플로팅 탭](https://work-system.dalpha.so/ko/docs/navigation/tabs/)에 띄워 둘 수 있습니다.
+**기억나는 단어 하나로 [파일 댓글, 이슈, DM을 함께 검색](https://work-system.dalpha.so/ko/docs/navigation/search/)하세요.** 결과 옆에 원문과 답글을 열어 결정을 확인하고, 파일을 오가며 참고할 이슈는 [플로팅 탭](https://work-system.dalpha.so/ko/docs/navigation/tabs/)에 남겨 둘 수 있습니다.
 
-![검색 결과 옆에 팀이 결정을 내린 대화가 열려 있습니다. 창 하단의 플로팅 탭에는 이슈가 남아 있습니다.](docs/assets/readme/search-and-tabs-ko.png)
+![‘리타기팅’으로 찾은 문서 댓글과 이슈, DM이 왼쪽에, 팀이 결정을 내린 대화가 오른쪽에 보입니다.](docs/assets/readme/search-and-tabs-ko.png)
+
+채널의 글을 [DM으로 공유](https://work-system.dalpha.so/ko/docs/threads/messages/)해 따로 의논할 수도 있습니다. 새 답글은 DM에 남고, 공유해도 원래 채널의 열람 권한은 바뀌지 않습니다. 원문의 **Shares** 탭에서는 내가 볼 수 있는 후속 대화를 다시 찾을 수 있습니다.
+
+![왼쪽 DM에 공유된 글에서 오른쪽의 원래 논의와 이슈를 연 화면](docs/assets/readme/shared-thread-ko.png)
 
 ### 예시 프로젝트로 직접 해 보기
 
 [팀의 예산 논의가 하나의 PR이 되기까지 →](docs/spring-sale.ko.md)
 
-가이드에 담긴 기획서와 PostgreSQL 데이터로 예산 조정안을 Agent와 검토합니다. 한 PR에서 문서와 데이터가 어떻게 달라지는지 비교하고 SQL로 합계까지 확인해 보세요.
+가이드에 있는 기획서와 PostgreSQL 데이터로 예산 조정안을 직접 만들어 보세요. Agent와 예산을 비교하고, 변경한 문서와 데이터를 한 PR에 담은 뒤 SQL로 총액을 검산합니다.
 
 ## 업무 기록이 저장되는 곳
 
