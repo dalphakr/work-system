@@ -589,10 +589,13 @@ function Installations({
   onConfigure,
   onCancel,
 }: InstallationsProps) {
+  const requestsId = useId();
   const hasAccounts = installations.length > 0 || requests.length > 0;
+  const multipleRequests = requests.length > 1;
+  const showCheck = canManage && !waiting && !error;
   return (
     <div data-slot="github-installations" className="flex flex-col gap-2">
-      {hasAccounts && (
+      {installations.length > 0 && (
         <ItemGroup>
           {installations.map((installation) => (
             <Item
@@ -625,33 +628,77 @@ function Installations({
               )}
             </Item>
           ))}
-          {requests.map((account) => (
-            <Item
-              key={`request-${account?.login ?? ""}`}
-              role="listitem"
-              className="border-0 p-0"
-              size="xs"
-            >
-              <ItemMedia className="self-center! translate-y-0!">
-                {account ? (
-                  <GitHubAccountAvatar account={account} size="sm" />
-                ) : (
-                  <span className="flex size-6 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                    <ClockIcon className="size-3.5" aria-hidden />
-                  </span>
-                )}
-              </ItemMedia>
-              <ItemContent className="min-w-0 basis-32">
-                <ItemTitle className="block w-full line-clamp-none wrap-anywhere">
-                  {account?.login ?? "Installation requested"}
-                </ItemTitle>
-                <ItemDescription className="line-clamp-none">
-                  An organization owner must approve the installation on GitHub
-                </ItemDescription>
-              </ItemContent>
-            </Item>
-          ))}
         </ItemGroup>
+      )}
+      {requests.length > 0 && (
+        // biome-ignore lint/a11y/useSemanticElements: This group associates a list of requests with its shared action.
+        <div
+          data-slot="approval-requests"
+          role="group"
+          aria-label="Waiting for approval"
+          className="@container"
+        >
+          <div className="flex min-w-0 flex-col items-start gap-2 @lg:flex-row @lg:items-center">
+            <ItemGroup
+              id={requestsId}
+              className={cn(
+                "min-w-0",
+                multipleRequests && showCheck && "@lg:border-e @lg:pe-2",
+              )}
+            >
+              {requests.map((account) => (
+                <Item
+                  key={`request-${account?.login ?? ""}`}
+                  role="listitem"
+                  className="border-0 p-0"
+                  size="xs"
+                >
+                  <ItemMedia className="self-center! translate-y-0!">
+                    {account ? (
+                      <GitHubAccountAvatar account={account} size="sm" />
+                    ) : (
+                      <span className="flex size-6 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                        <ClockIcon className="size-3.5" aria-hidden />
+                      </span>
+                    )}
+                  </ItemMedia>
+                  <ItemContent className="min-w-0 basis-32">
+                    <ItemTitle className="block w-full line-clamp-none wrap-anywhere">
+                      {account?.login ?? "Installation requested"}
+                    </ItemTitle>
+                    <ItemDescription className="line-clamp-none">
+                      An organization owner must approve the installation on
+                      GitHub
+                    </ItemDescription>
+                  </ItemContent>
+                </Item>
+              ))}
+            </ItemGroup>
+            {showCheck && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className={multipleRequests ? "@max-lg:w-full" : "@max-lg:ms-8"}
+                aria-controls={requestsId}
+                aria-busy={checkingRequests}
+                disabled={checkingRequests}
+                onClick={onCheckRequests}
+              >
+                {checkingRequests ? (
+                  <Spinner
+                    className="size-3.5"
+                    data-icon="inline-start"
+                    aria-hidden
+                  />
+                ) : (
+                  <RefreshCwIcon data-icon="inline-start" aria-hidden />
+                )}
+                Check status
+              </Button>
+            )}
+          </div>
+        </div>
       )}
       {canManage && (
         <StepAction
@@ -671,23 +718,6 @@ function Installations({
                 <PlusIcon />
                 Install on another account
               </Button>
-              {requests.length > 0 && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-busy={checkingRequests}
-                  disabled={checkingRequests}
-                  onClick={onCheckRequests}
-                >
-                  {checkingRequests ? (
-                    <Spinner data-icon="inline-start" aria-hidden />
-                  ) : (
-                    <RefreshCwIcon data-icon="inline-start" aria-hidden />
-                  )}
-                  Check status
-                </Button>
-              )}
             </div>
           ) : (
             <Button className="self-start" onClick={onInstall}>

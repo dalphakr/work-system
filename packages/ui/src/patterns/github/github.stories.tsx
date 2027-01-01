@@ -189,12 +189,66 @@ export const WorkspaceInstallationRequested: Story = {
   ),
 };
 
+async function checkApprovalPlacement(canvasElement: HTMLElement) {
+  const page = within(canvasElement.ownerDocument.body);
+  const step = await page.findByRole("region", { name: "Install on GitHub" });
+  step.scrollIntoView({ block: "center" });
+  const group = within(step).getByRole("group", {
+    name: "Waiting for approval",
+  });
+  const list = within(group).getByRole("list");
+  const check = within(step).getByRole("button", { name: "Check status" });
+  const install = within(step).getByRole("button", {
+    name: "Install on another account",
+  });
+  await expect(group).toContainElement(check);
+  await expect(group).not.toContainElement(install);
+  await expect(check).toHaveAttribute("aria-controls", list.id);
+
+  const rows = list.getBoundingClientRect();
+  const action = check.getBoundingClientRect();
+  const root = canvasElement.ownerDocument.documentElement;
+  const rem = Number.parseFloat(getComputedStyle(root).fontSize);
+  if (group.clientWidth >= 32 * rem) {
+    await expect(action.left).toBeGreaterThan(rows.right);
+    await expect((action.top + action.bottom) / 2).toBeCloseTo(
+      (rows.top + rows.bottom) / 2,
+      0,
+    );
+  } else {
+    await expect(action.top).toBeGreaterThan(rows.bottom);
+    if (within(list).getAllByRole("listitem").length > 1) {
+      await expect(action.width).toBeCloseTo(rows.width, 0);
+    } else {
+      const login = within(list).getByText(teamspace.login);
+      await expect(action.left).toBeCloseTo(
+        login.getBoundingClientRect().left,
+        0,
+      );
+    }
+  }
+  return check;
+}
+
 export const WorkspaceWaitingForApproval: Story = {
   render: () => <Workspace content={pendingRequest} />,
+  play: async ({ canvasElement }) => {
+    await expect(await checkApprovalPlacement(canvasElement)).toBeEnabled();
+  },
+};
+
+export const WorkspaceWaitingForApprovalNarrow: Story = {
+  ...WorkspaceWaitingForApproval,
+  globals: narrow,
 };
 
 export const WorkspaceCheckingApproval: Story = {
   render: () => <Workspace content={pendingRequest} checkingRequests />,
+  play: async ({ canvasElement }) => {
+    const check = await checkApprovalPlacement(canvasElement);
+    await expect(check).toBeDisabled();
+    await expect(check).toHaveAttribute("aria-busy", "true");
+  },
 };
 
 export const WorkspaceInstallFailed: Story = {
@@ -261,6 +315,28 @@ export const WorkspaceMultipleRequests: Story = {
       webhookControls={<WebhookExample />}
     />
   ),
+  play: async ({ canvasElement }) => {
+    await checkApprovalPlacement(canvasElement);
+  },
+};
+
+export const WorkspaceMixedApprovals: Story = {
+  render: () => (
+    <Workspace
+      content={{
+        ...projectFlow,
+        installationRequests: [{ login: "dalphakr" }, teamspace],
+      }}
+      webhookControls={<WebhookExample />}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const delivery = await receiveChanges(canvasElement);
+    await expect(
+      delivery.getByRole("button", { name: "Check status" }),
+    ).toBeEnabled();
+    await checkApprovalPlacement(canvasElement);
+  },
 };
 
 export const WorkspaceRequestApproved: Story = {

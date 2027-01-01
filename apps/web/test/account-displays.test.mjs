@@ -830,16 +830,33 @@ test("account and registration states", async (t) => {
       };
       const focus = () =>
         act(async () => window.dispatchEvent(new window.Event("focus")));
-      const step = () => all('[data-slot="github-setup-step"]')[1];
-      const delivery = () => all('[data-slot="github-setup-step"]')[2];
+      const setupStep = (title) =>
+        all('[data-slot="github-setup-step"]').find(
+          (section) => section.querySelector("h3").textContent === title,
+        );
+      const step = () => setupStep("Install on GitHub");
+      const delivery = () => setupStep("Receive changes");
       const check = () =>
         [...step().querySelectorAll("button")].find(
           (b) => b.textContent === "Check status",
         );
-      const rows = () =>
-        [...step().querySelectorAll('[data-slot="item-title"]')].map(
+      const rows = (scope = step()) =>
+        [...scope.querySelectorAll('[data-slot="item-title"]')].map(
           (e) => e.textContent,
         );
+      const assertApproval = (pending) => {
+        const group = step().querySelector(
+          '[role="group"][aria-label="Waiting for approval"]',
+        );
+        assert.ok(group);
+        const list = group.querySelector('[role="list"]');
+        assert.deepEqual(rows(list), pending);
+        assert.ok(list.id);
+        assert.equal(check().getAttribute("aria-controls"), list.id);
+        assert.equal(group.querySelector("button"), check());
+        assert.equal(group.querySelectorAll("button").length, 1);
+        assert.ok(!group.contains(button("Install on another account")));
+      };
       await show("requests");
       await reply([], [], "Original");
       await waitFor(() => button("Install on GitHub"));
@@ -872,16 +889,20 @@ test("account and registration states", async (t) => {
       assert.equal(delivery().querySelector("button"), null);
       await reply(undefined);
       assert.deepEqual(rows(), ["Installation requested"]);
+      assertApproval(["Installation requested"]);
       await act(async () => check().click());
       assert.equal(check().disabled, true);
+      assert.equal(check().getAttribute("aria-busy"), "true");
       assert.ok(check().querySelector('[data-slot="spinner"]'));
       await reply(["teamspace", "other-org"]);
       assert.deepEqual(rows(), ["teamspace", "other-org"]);
+      assertApproval(["teamspace", "other-org"]);
       assert.equal(step().querySelectorAll("button").length, 2);
       assert.equal(delivery().getAttribute("aria-disabled"), "true");
       await focus();
       await reply(["TeamSpace", "other-org"], ["teamspace"]);
       assert.deepEqual(rows(), ["teamspace", "other-org"]);
+      assertApproval(["other-org"]);
       assert.match(step().textContent, /Installed on teamspace/);
       assert.equal(
         step().querySelectorAll('[role="listitem"] button').length,
@@ -946,6 +967,49 @@ test("account and registration states", async (t) => {
       await reply([]);
       assert.deepEqual(rows(), []);
       assert.ok(!commands.includes("projects.github.installApp"));
+    },
+  );
+
+  await t.test(
+    "GitHub keeps pending accounts visible during installation and retry, and hides them for members",
+    async () => {
+      const { WorkspaceGitHubSettings } = await vite.ssrLoadModule(
+        "@work-system/ui/patterns/github/workspace-github-settings",
+      );
+      const show = (props) =>
+        render(WorkspaceGitHubSettings, {
+          canManage: true,
+          content: {
+            state: "ready",
+            app: { name: "Demo" },
+            installations: [],
+            installationRequests: [{ login: "teamspace" }],
+            members: { connected: 1, total: 1, notConnected: [] },
+            delivery: "polling",
+          },
+          ...props,
+        });
+      const step = () =>
+        host.querySelector('[data-slot="github-installations"]');
+      await show({ waitingFor: "install" });
+      assert.match(step().textContent, /teamspace/);
+      assert.match(step().textContent, /Waiting for GitHub/);
+      assert.doesNotMatch(
+        step().textContent,
+        /Check status|Install on another account/,
+      );
+      await show({
+        error: { step: "install", message: "Installation failed" },
+      });
+      assert.match(step().textContent, /teamspace/);
+      assert.match(step().textContent, /Try again/);
+      assert.doesNotMatch(
+        step().textContent,
+        /Check status|Install on another account/,
+      );
+      await show({ canManage: false });
+      assert.doesNotMatch(step().textContent, /teamspace/);
+      assert.equal(step().querySelector("button"), null);
     },
   );
 
