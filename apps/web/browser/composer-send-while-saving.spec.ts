@@ -9,7 +9,8 @@ import { fixtureDatabase } from "./rdb-fixture";
 const rowSelector = '[data-slot="thread-row"]';
 const bodySelector = '[data-slot="thread-body"]';
 const avatarSelector = '[data-slot="avatar"]';
-const dateSelector = '[data-slot="date-divider"] > [data-slot="date-divider"]';
+const dateSelector =
+  '[data-slot="conversation-day"] [data-slot="date-divider"] button';
 
 function releaseGate() {
   let release = () => {};
@@ -182,7 +183,17 @@ for (const dark of [false, true]) {
       await expect(
         first.getByRole("button", { name: "Download pending-note.txt" }),
       ).toBeDisabled();
-      await expect(channelView.locator(dateSelector)).toHaveCount(0);
+      const day = channelView.locator(dateSelector);
+      await expect(day).toHaveCount(1);
+      await expect(day).toBeInViewport();
+      const pendingDate = await day.allTextContents();
+      expect(pendingDate).toEqual([expect.stringMatching(/\S/)]);
+      const clock = /^\d{1,2}:\d{2} (AM|PM)$/;
+      const times = rows
+        .locator('[data-slot="thread-header"]')
+        .getByText(clock)
+        .filter({ visible: true });
+      await expect(times).toHaveCount(2);
       await first.locator(bodySelector).click({ position: { x: 3, y: 10 } });
       await expect(channelView).toBeVisible();
       expect(
@@ -216,6 +227,7 @@ for (const dark of [false, true]) {
         first.getByRole("button", { name: "Download pending-note.txt" }),
       ).toBeEnabled();
       await expectSending(second);
+      await expect(day).toHaveText(pendingDate);
       expectStableLayout(firstBefore, await layout(first));
       expectStableLayout(secondBefore, await layout(second));
 
@@ -224,7 +236,8 @@ for (const dark of [false, true]) {
       await expect(channelView.locator("[data-thread-row-focus]")).toHaveCount(
         2,
       );
-      await expect(channelView.locator(dateSelector)).toHaveCount(0);
+      await expect(day).toHaveText(pendingDate);
+      await expect(times).toHaveCount(2);
       const firstAfter = await layout(first);
       const secondAfter = await layout(second);
       expectStableLayout(firstBefore, firstAfter);

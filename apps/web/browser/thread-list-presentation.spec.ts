@@ -1,8 +1,20 @@
-import { expect } from "@playwright/test";
+import { expect, type Locator } from "@playwright/test";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { invoke, setupAccounts } from "../../../tests/e2e/setup-accounts";
 import { test } from "../../../tests/e2e/workspace";
 import { fixtureDatabase } from "./rdb-fixture";
+
+async function expectParentPreview(parent: Locator, original: string) {
+  const body = parent.locator('[data-slot="thread-body"]');
+  await expect(body).toBeInViewport();
+  await expect(body).toHaveText(original, { useInnerText: true });
+  await expect(
+    parent.locator(
+      '[data-slot="parent-thread-actions"], [data-slot="thread-actions"], [data-slot="reaction-stack"], [data-slot="root-post-reactions"]',
+    ),
+  ).toHaveCount(0);
+  await expect(parent.getByRole("button")).toHaveCount(0);
+}
 
 test("thread actions, reply dates, parent navigation and Sent day boundaries", async ({
   browser,
@@ -39,11 +51,18 @@ test("thread actions, reply dates, parent navigation and Sent day boundaries", a
     await expect(thread.locator('[data-slot="date-divider"]')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath("replies.png") });
     await page.goto(`/#/thread/${reply.id}`);
-    const child = page.locator(`[data-conversation-thread="${reply.id}"]`);
+    const child = page.locator(
+      `[data-conversation-thread="${reply.id}"]:visible`,
+    );
     const parent = child.locator('[data-slot="parent-thread"]');
     const empty = child.locator('[data-slot="reply-list-empty"]');
     await expect(empty).toHaveText("No replies yet");
-    await expect(parent).toContainText("Please review the second line.");
+    const preview = parent.locator("..");
+    const parentLink = preview.getByRole("link", {
+      name: "Open parent thread",
+      exact: true,
+    });
+    await expect(parentLink).toHaveAttribute("data-thread-link", root.id);
     for (const width of [1424, 710, 480]) {
       await page.setViewportSize({ width, height: 850 });
       await expect(empty).toBeInViewport();
@@ -62,10 +81,14 @@ test("thread actions, reply dates, parent navigation and Sent day boundaries", a
         );
       });
       expect(delta).toBeLessThan(3);
-      await parent
-        .locator("..")
-        .getByRole("link", { name: "Open parent thread" })
-        .hover();
+      // The link is the keyboard destination. The preview handles the pointer.
+      await page.mouse.move(0, 0);
+      const resting = await preview.evaluate(
+        (node) => getComputedStyle(node).backgroundColor,
+      );
+      await parent.hover({ position: { x: 8, y: 8 } });
+      await expect(preview).not.toHaveCSS("background-color", resting);
+      await expectParentPreview(parent, root.body);
       await page.screenshot({
         path: info.outputPath(`parent-${width}.png`),
       });
@@ -80,18 +103,26 @@ test("thread actions, reply dates, parent navigation and Sent day boundaries", a
     await expect(
       page.locator(`[data-conversation-thread="${root.id}"]`),
     ).toBeVisible();
+    await page.goto(`/#/thread/${reply.id}`);
+    await parentLink.press("Enter");
+    await expect(thread).toBeVisible();
     await page.goto("/#/sent");
     const list = page.locator('[data-slot="feed-list"]');
     await expect(
       list.getByText("Ready to review", { exact: true }),
     ).toBeVisible();
-    const divider = list.locator('[data-slot="date-divider"]');
-    await expect(divider).toHaveCount(1);
-    await expect(divider.getByRole("button")).toHaveCount(0);
-    await expect(divider).not.toBeEmpty();
+    const days = list.locator('[data-slot="conversation-day"]');
+    await expect(days).toHaveCount(2);
+    await expect(days.getByRole("button")).toHaveCount(0);
+    await expect(days.locator('[data-slot="date-divider"]')).toHaveText([
+      /\S/,
+      /\S/,
+    ]);
     await expect(
-      list.locator('[data-slot="feed-row"],[data-slot="date-divider"]').first(),
-    ).toHaveAttribute("data-slot", "feed-row");
+      list
+        .locator('[data-slot="feed-row"],[data-slot="conversation-day"]')
+        .first(),
+    ).toHaveAttribute("data-slot", "conversation-day");
     await page.screenshot({ path: info.outputPath("sent-dates.png") });
   } finally {
     await Promise.all([db.end(), a.close(), b.close()]);
@@ -138,12 +169,17 @@ test("the full thread row opens, leaving text selection and its own actions alon
     const body = row.getByText(root.body, { exact: true });
     await expect(body).toBeVisible();
     const start = feed.locator(
-      '[data-slot="thread-row"],[data-slot="date-divider"]',
+      '[data-slot="thread-row"],[data-slot="conversation-day"]',
     );
-    await expect(start.first()).toHaveAttribute("data-slot", "thread-row");
+    await expect(start.first()).toHaveAttribute(
+      "data-slot",
+      "conversation-day",
+    );
     await expect(
-      feed.locator('[data-slot="date-divider"] > [data-slot="date-divider"]'),
-    ).toHaveCount(1);
+      feed.locator(
+        '[data-slot="conversation-day"] [data-slot="date-divider"] button',
+      ),
+    ).toHaveCount(2);
     const activity = row.locator('[data-slot="thread-actions"]');
     await expect(activity.locator('[data-slot="reaction-stack"]')).toHaveText(
       "👍🎉",
@@ -214,24 +250,15 @@ test("the full thread row opens, leaving text selection and its own actions alon
     await page.goto(`/#/thread/${reply.id}`);
     const child = page.locator(`[data-conversation-thread="${reply.id}"]`);
     const parent = child.locator('[data-slot="parent-thread"]');
-    await expect(parent.locator('[data-slot="reaction-stack"]')).toHaveText(
-      "👍🎉",
-    );
     for (const width of [1424, 710, 480]) {
       await page.setViewportSize({ width, height: 900 });
-      await expect(
-        parent.getByRole("button", { name: "1 reply", exact: true }),
-      ).toBeVisible();
+      await parent.hover({ position: { x: 8, y: 8 } });
+      await expectParentPreview(parent, root.body);
       await page.screenshot({
-        path: info.outputPath(`common-thread-actions-${width}.png`),
+        path: info.outputPath(`parent-preview-${width}.png`),
       });
     }
-    await parent.getByRole("button", { name: "Share, 0 shares" }).click();
-    await expect(
-      page.getByRole("dialog", { name: "Share thread" }),
-    ).toBeVisible();
     await expect(child).toBeVisible();
-    await page.keyboard.press("Escape");
     const parentBox = await parent.boundingBox();
     if (!parentBox) throw new Error("Missing parent bounds.");
     await page.mouse.click(parentBox.x + parentBox.width - 6, parentBox.y + 8);

@@ -91,13 +91,19 @@ test("a cloud Agent's thread shows in the parent channel's event line with the A
         const style = getComputedStyle(element);
         return { top: style.paddingTop, left: style.paddingLeft };
       });
-    // The first item has no date divider. The separate mixed-page test
-    // includes a date boundary between posted and active events.
-    await expect(page.locator('[data-slot="date-divider"]')).toHaveCount(0);
+    // An event can open a day even if the main channel has no posts yet.
+    const day = page.locator(
+      '[data-slot="thread-list"] [data-slot="conversation-day"]',
+    );
+    await expect(day).toHaveCount(1);
+    await expect(
+      day.locator('[data-slot="date-divider"] button'),
+    ).toBeInViewport();
+    await expect(day.locator('[data-slot="separator"]')).toBeInViewport();
     await expect(
       line.locator('svg.lucide-hash[aria-hidden="true"]'),
     ).toBeVisible();
-    expect(await padding(line)).toEqual({ top: "4px", left: "24px" });
+    expect(await padding(line)).toEqual({ top: "16px", left: "24px" });
     const shots = async (name: string) => {
       for (const width of [1424, 784]) {
         await page.setViewportSize({ width, height: 900 });
@@ -118,6 +124,7 @@ test("a cloud Agent's thread shows in the parent channel's event line with the A
     await agentPost("Second docs summary");
     const second = eventLine("Second docs summary");
     await expect(second).toHaveCount(1);
+    await expect(day).toHaveCount(1);
     expect(await padding(second)).toEqual({ top: "4px", left: "24px" });
     await shots("event-line-after-thread");
   } finally {

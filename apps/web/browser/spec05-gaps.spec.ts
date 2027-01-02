@@ -262,17 +262,18 @@ test("Spec 05 fixes: 1-char search, regular channel thread unread/New, unjoined 
       await page.unroute("**/api/commands/channel.setNotificationLevel");
     });
 
-    // 4) 05 HV-04: Sent groups rows by publish date. The list starts with a row,
-    // without a date divider above the first item (P-232 photo 18, #1702), and
-    // Sent & DM headers adapt in floating/Drawer placements and widths 1424/710/480.
-    await test.step("Sent starts with a row and Sent/DM overlay headers across widths", async () => {
+    // 4) 05 HV-04: Sent groups rows by publication day, including the first.
+    await test.step("Sent starts with a date and Sent/DM overlay headers adapt across widths", async () => {
       await page.goto("/#/sent");
       const feedList = page.locator('[data-slot="feed-list"]');
       await expect(feedList).toBeVisible();
       const firstItem = feedList
-        .locator('[data-slot="feed-row"],[data-slot="date-divider"]')
+        .locator('[data-slot="feed-row"],[data-slot="conversation-day"]')
         .first();
-      await expect(firstItem).toHaveAttribute("data-slot", "feed-row");
+      await expect(firstItem).toHaveAttribute("data-slot", "conversation-day");
+      await expect(
+        firstItem.locator('[data-slot="date-divider"] [data-slot="separator"]'),
+      ).toBeInViewport();
       await capture("06-sent-divider-1424-light.png");
 
       // Open Sent in floating tab via active tab context menu.

@@ -8,9 +8,9 @@ import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { cn } from "@work-system/ui/lib/utils";
 import { FeedEmpty } from "@work-system/ui/patterns/feed/feed-empty";
 import {
-  CircleArrowUpIcon,
   InfoIcon,
   PuzzleIcon,
+  RefreshCwIcon,
   RotateCwIcon,
   TriangleAlertIcon,
   UnplugIcon,
@@ -283,7 +283,7 @@ export function PluginReleaseBanner({
 }: PluginReleaseBannerProps) {
   return (
     <Alert>
-      {outOfDate ? <TriangleAlertIcon /> : <CircleArrowUpIcon />}
+      {outOfDate ? <TriangleAlertIcon /> : <RefreshCwIcon />}
       <AlertTitle>
         {outOfDate
           ? `This version of ${plugin.displayName} is out of date. Reload to continue.`

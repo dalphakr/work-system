@@ -87,6 +87,7 @@ import {
   CircleAlertIcon,
   EllipsisVertical,
   FlagIcon,
+  FolderIcon,
   FolderInputIcon,
   Hash,
   InfoIcon,
@@ -165,7 +166,11 @@ import {
   rememberTableRowHighlight,
   tableRowCommentScope,
 } from "../structured-data/table-row-comments-state";
-import { activityTimestamp, threadTimestamp } from "../timestamps";
+import {
+  activityTimestamp,
+  threadTimestamp,
+  timelineTimestamp,
+} from "../timestamps";
 import { isInput } from "./agent-run-cards";
 import {
   agentActive,
@@ -186,6 +191,7 @@ import {
   ChannelDetails,
   ChannelMembers,
   channelFamily,
+  channelMemberCount,
   MoveChannel,
 } from "./channel-dialogs";
 import {
@@ -200,7 +206,11 @@ import {
 } from "./cloud-agent-request-card";
 import { PostComposer } from "./composer";
 import { requestReplyFocus, useRequestedReplyFocus } from "./composer-focus";
-import { ConversationDay, UnreadBoundary } from "./conversation-dividers";
+import {
+  ConversationDay,
+  timelineDays,
+  UnreadBoundary,
+} from "./conversation-dividers";
 import {
   key,
   threadFirstLine,
@@ -700,6 +710,7 @@ function Pane(p: TimelineProps) {
     setSection(issuesRequest ? "issues" : "replies");
   }, [issuesRequest]);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [compactMenu, setCompactMenu] = useState(false);
   const [membersOpen, setMembersOpen] = useState(false);
   // Move to folder and the Archive channel confirmation (01 C-10, C-27).
   const [lifecycleDialog, setLifecycleDialog] = useState<"move" | "archive">();
@@ -2477,6 +2488,7 @@ function Pane(p: TimelineProps) {
     if (!source) return;
     return () => setResend({ source, locationId: id, requestId: createUuid() });
   }
+  const grouped = !detail && room.type !== "file" && !isDataChannel(room.type);
   const renderRow = (
     row: ConversationThread,
     writable: boolean,
@@ -2546,7 +2558,9 @@ function Pane(p: TimelineProps) {
                 : undefined
             }
             location={location}
-            {...threadTimestamp(row, threadSize)}
+            {...(grouped
+              ? timelineTimestamp(row)
+              : threadTimestamp(row, threadSize))}
             afterTimestamp={transcriptMetadata(row, serverRow(row))}
             withAgent={agentBadge(row)}
             status={
@@ -2619,6 +2633,36 @@ function Pane(p: TimelineProps) {
   ];
   const showEarlier =
     !privateBusy && !privateError && (page.hasNextPage || hasMoreActivity);
+  const listingRows = (
+    render: (
+      entry: (typeof listingItems)[number],
+      index: number,
+      startsDay: boolean,
+    ) => ReactNode,
+  ) =>
+    grouped
+      ? timelineDays(
+          listingItems,
+          {
+            size: threadSize,
+            date: (entry) => new Date(entry.at),
+            onJump: jump,
+          },
+          render,
+        )
+      : listingItems.map((entry, i) => {
+          // File and data comments only separate changes of day. Thread
+          // details have no day separators.
+          const previous = listingItems[i - 1];
+          return render(
+            entry,
+            i,
+            !detail &&
+              !!previous &&
+              new Date(entry.at).toDateString() !==
+                new Date(previous.at).toDateString(),
+          );
+        });
   const listing = (
     <>
       {showActivity &&
@@ -2702,25 +2746,22 @@ function Pane(p: TimelineProps) {
           }}
         />
       )}
-      {listingItems.map((entry, i) => {
+      {listingRows((entry, i, startsNewDay) => {
         if (
           privateCollapsed &&
           ((entry.kind === "post" && entry.post.isPrivate) ||
             (entry.kind === "pending" && entry.post.visibility === "private"))
         )
           return null;
-        const previous = listingItems[i - 1];
-        const startsNewDay =
-          !detail &&
-          previous !== undefined &&
-          new Date(entry.at).toDateString() !==
-            new Date(previous.at).toDateString();
         const divider = (
           <>
             {i === jumpIndex && (
-              <div ref={jumpAnchor} className="scroll-mt-4" />
+              <div
+                ref={jumpAnchor}
+                className={grouped ? "scroll-mt-12" : "scroll-mt-4"}
+              />
             )}
-            {startsNewDay && (
+            {!grouped && startsNewDay && (
               <ConversationDay size={threadSize}>
                 <DateJumpMenu
                   label={formatDateSeparator(new Date(entry.at))}
@@ -2739,6 +2780,7 @@ function Pane(p: TimelineProps) {
                 {...p}
                 post={local}
                 size={threadSize}
+                grouped={grouped}
                 context={detail ? "thread" : "channel"}
                 projectId={room.projectId}
                 author={memberAuthor(p.session.member.id)}
@@ -2834,7 +2876,9 @@ function Pane(p: TimelineProps) {
                       }
                     : { type: "left", actor: author(row) }
                 }
-                {...activityTimestamp(row.createdAt)}
+                {...(grouped
+                  ? timelineTimestamp(row)
+                  : activityTimestamp(row.createdAt))}
               />
             </Fragment>
           );
@@ -2850,6 +2894,7 @@ function Pane(p: TimelineProps) {
                 size={threadSize}
                 detail={detail}
                 afterDay={startsNewDay}
+                grouped={grouped}
               />
             )}
             {!startsUnread && followUp === row.id && followUpRule}
@@ -3000,8 +3045,28 @@ function Pane(p: TimelineProps) {
   };
   // Floating and Drawer windows keep only the screen menu beside the window actions (S-43).
   const overlayHeader = p.placement === "floating" || p.placement === "drawer";
+  const headerProject =
+    room.projectId && project.isSuccess ? project.data : undefined;
+  const projectLink = headerProject && {
+    label: headerProject.name,
+    onSelect: () =>
+      p.navigate({
+        kind: "project",
+        id: headerProject.id,
+        title: headerProject.name,
+      }),
+  };
   const channelMenu = (size: "icon-xs" | "icon-lg") => (
-    <DropdownMenu>
+    <DropdownMenu
+      onOpenChange={(open, details) => {
+        if (open && isIPad())
+          setCompactMenu(
+            !!details.trigger?.closest(
+              '[data-slot="tab-header"][data-ipad-compact]',
+            ),
+          );
+      }}
+    >
       <DropdownMenuTrigger
         render={
           <Button variant="ghost" size={size} aria-label="Channel actions" />
@@ -3014,6 +3079,12 @@ function Pane(p: TimelineProps) {
           <InfoIcon aria-hidden />
           Channel details
         </DropdownMenuItem>
+        {compactMenu && !detail && !overlayHeader && projectLink && (
+          <DropdownMenuItem onClick={projectLink.onSelect}>
+            <FolderIcon aria-hidden />
+            Open project
+          </DropdownMenuItem>
+        )}
         {room.joined &&
           parentFeed &&
           (mode !== "events" ||
@@ -3089,26 +3160,13 @@ function Pane(p: TimelineProps) {
     </DropdownMenu>
   );
   const overlayButtonSize = p.placement === "floating" ? "icon-xs" : "icon-lg";
-  const headerProject =
-    room.projectId && project.isSuccess ? project.data : undefined;
+  const memberCount = channelMemberCount(room);
   const header = (
     <FrameHeader>
       <TabHeader
         layout={frameLayouts(p.placement ?? "main").header}
         path={[
-          ...(headerProject
-            ? [
-                {
-                  label: headerProject.name,
-                  onSelect: () =>
-                    p.navigate({
-                      kind: "project",
-                      id: headerProject.id,
-                      title: headerProject.name,
-                    }),
-                },
-              ]
-            : []),
+          ...(projectLink ? [projectLink] : []),
           ...(room.folderPath ? [room.folderPath] : []),
         ]}
         current={{
@@ -3147,11 +3205,11 @@ function Pane(p: TimelineProps) {
               <Button
                 size="lg"
                 variant="ghost"
-                aria-label={`${room.memberCount} ${room.memberCount === 1 ? "member" : "members"}`}
+                aria-label={`${memberCount} ${memberCount === 1 ? "member" : "members"}`}
                 onClick={() => setMembersOpen(true)}
               >
                 <UserRound />
-                {room.memberCount}
+                {memberCount}
               </Button>
               {level}
               <Button

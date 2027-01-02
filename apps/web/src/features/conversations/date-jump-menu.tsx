@@ -34,9 +34,11 @@ function monthAgo(now: Date) {
 export function DateJumpMenu({
   label,
   onJump,
+  pillOnly,
 }: {
   label: string;
   onJump: (at: Date | null) => void;
+  pillOnly?: boolean;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
@@ -67,12 +69,17 @@ export function DateJumpMenu({
       className="absolute top-3.5 left-1/2 size-0"
     />
   );
-  // The wrapper takes the divider's slot so rules on the divider as the first
-  // row of a list (file comments) still apply.
+  // In a sticky group the scrolling rule already owns the divider slot.
+  // File comments still style this wrapper as the first row of a list.
   return (
-    <div ref={root} data-slot="date-divider" className="relative">
+    <div
+      ref={root}
+      data-slot={pillOnly ? undefined : "date-divider"}
+      className="relative"
+    >
       <DateDivider
         label={label}
+        pillOnly={pillOnly}
         onClick={() => {
           openingCalendar.current = false;
           setMenuOpen((open) => !open);

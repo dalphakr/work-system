@@ -10,7 +10,7 @@ import type {
 import { ThreadRow } from "@work-system/ui/patterns/thread/thread-row";
 import { RotateCwIcon } from "lucide-react";
 import type { ScreenProps } from "../../feature";
-import { postTimestamp } from "../timestamps";
+import { postTimestamp, timelineTimestamp } from "../timestamps";
 import type { LocalPost } from "./local-posts";
 import type { postAuthor } from "./post-author";
 import { PostedConversationBody } from "./posted-conversation-body";
@@ -20,6 +20,7 @@ export function PendingConversationRow({
   author,
   members,
   size,
+  grouped,
   context,
   projectId,
   parentPrivate,
@@ -31,6 +32,7 @@ export function PendingConversationRow({
   author: ThreadPerson;
   members?: Parameters<typeof postAuthor>[1];
   size?: ThreadSize;
+  grouped: boolean;
   context: ThreadActionsContext;
   projectId: string | null;
   parentPrivate: boolean;
@@ -43,7 +45,9 @@ export function PendingConversationRow({
     <ThreadRow
       size={size}
       author={author}
-      {...postTimestamp(post.createdAt, false, size)}
+      {...(grouped
+        ? timelineTimestamp(post)
+        : postTimestamp(post.createdAt, false, size))}
       status={isPrivate && !parentPrivate ? "private" : undefined}
       sending={!failed}
       collapseLongBody

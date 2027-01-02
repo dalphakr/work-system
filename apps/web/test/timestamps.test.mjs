@@ -4,6 +4,7 @@ import {
   activityTimestamp,
   postTimestamp,
   threadTimestamp,
+  timelineTimestamp,
 } from "../src/features/timestamps.ts";
 
 test("post and activity timestamps show the same exact instant in English", (t) => {
@@ -45,6 +46,38 @@ test("a published PR and its shared card display the publication instant and onl
   assert.deepEqual(
     threadTimestamp({ ...published, editedAt: "2026-11-28T01:41:00Z" }),
     postTimestamp(published.publishedAt, true),
+  );
+});
+
+test("day-grouped bylines show the local clock with the full date in the tooltip", () => {
+  const createdAt = new Date(2026, 8, 16, 23, 3).toISOString();
+  const publishedAt = new Date(2026, 8, 17, 0, 5).toISOString();
+  const draft = {
+    createdAt,
+    isPrivate: true,
+    editedAt: publishedAt,
+    publishedAt: null,
+  };
+  const published = { ...draft, isPrivate: false, publishedAt };
+  const queued = timelineTimestamp({ createdAt });
+  assert.deepEqual(queued, {
+    timestamp: "11:03 PM",
+    timestampTitle: "September 16, 2026 at 11:03 PM",
+  });
+  assert.deepEqual(timelineTimestamp(draft), queued);
+  assert.deepEqual(timelineTimestamp(published), {
+    timestamp: "12:05 AM",
+    timestampTitle: "September 17, 2026 at 12:05 AM",
+  });
+  assert.deepEqual(
+    timelineTimestamp({
+      ...published,
+      editedAt: new Date(2026, 8, 17, 0, 6).toISOString(),
+    }),
+    {
+      timestamp: "12:05 AM (edited)",
+      timestampTitle: "September 17, 2026 at 12:05 AM",
+    },
   );
 });
 

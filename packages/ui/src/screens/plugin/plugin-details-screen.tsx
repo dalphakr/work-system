@@ -64,10 +64,10 @@ import {
 } from "@work-system/ui/shell/tab-header";
 import {
   CircleAlertIcon,
-  CircleArrowUpIcon,
   CircleCheckIcon,
   CircleOffIcon,
   EllipsisVerticalIcon,
+  RefreshCwIcon,
   RotateCwIcon,
   Trash2Icon,
   TriangleAlertIcon,
@@ -493,7 +493,7 @@ function DetailsBanner({
   const stopped = banner.kind === "stopped";
   return (
     <Alert variant={stopped ? "destructive" : "default"}>
-      {stopped ? <CircleAlertIcon /> : <CircleArrowUpIcon />}
+      {stopped ? <CircleAlertIcon /> : <RefreshCwIcon />}
       <AlertTitle>
         {stopped
           ? `${plugin.displayName} stopped working.`
@@ -1125,7 +1125,7 @@ export function PluginDetailsTabHeader({
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
               <DropdownMenuItem onClick={onCheckForUpdates}>
-                <CircleArrowUpIcon aria-hidden />
+                <RefreshCwIcon aria-hidden />
                 Check for updates
               </DropdownMenuItem>
               {hasServer && (

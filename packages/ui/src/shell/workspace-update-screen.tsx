@@ -10,8 +10,8 @@ import {
 } from "@work-system/ui/components/ui/empty";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import {
-  CircleArrowUpIcon,
   type LucideIcon,
+  RefreshCwIcon,
   ServerIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -135,7 +135,7 @@ export function FrameUpdateNotice({ onReload }: FrameUpdateNoticeProps) {
 
 function UpdateEmpty({
   slot,
-  icon: Icon = CircleArrowUpIcon,
+  icon: Icon = RefreshCwIcon,
   title,
   description,
   children,

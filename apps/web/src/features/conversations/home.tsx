@@ -12,12 +12,10 @@ import {
   type SentCursor,
 } from "@work-system/protocol/conversations";
 import { Button } from "@work-system/ui/components/ui/button";
-import { formatDateSeparator } from "@work-system/ui/lib/date-time";
 import { FeedRow } from "@work-system/ui/patterns/feed/feed-row";
 import { LaterCompletionButton } from "@work-system/ui/patterns/feed/later-completion";
 import { SentFilters } from "@work-system/ui/patterns/feed/sent-filters";
 import { RowThreadLabel } from "@work-system/ui/patterns/structured-data/data-channel";
-import { DateDivider } from "@work-system/ui/patterns/thread/date-divider";
 import {
   type FeedKind,
   FeedScreen,
@@ -38,11 +36,11 @@ import {
   rememberTableRowHighlight,
   tableRowCommentScope,
 } from "../structured-data/table-row-comments-state";
-import { threadTimestamp } from "../timestamps";
+import { threadTimestamp, timelineTimestamp } from "../timestamps";
 import { AgentRootBodySkeleton } from "./agent-root-body";
 import { agentBadge } from "./agent-thread";
 import { requestReplyFocus } from "./composer-focus";
-import { ConversationDay } from "./conversation-dividers";
+import { timelineDays } from "./conversation-dividers";
 import { key, useConversationEvents, usePeople } from "./data";
 import { InlineThreadEdit } from "./inline-edit";
 import { ThreadRowWithPRSummary, usePRReplySummaries } from "./issue-pr-reply";
@@ -286,22 +284,10 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
       : p.placement === "split"
         ? "compact"
         : "standard";
-  const rows: ReactNode[] = [];
-  let previousDay = "";
-  for (const post of unique.values()) {
+  const renderRow = (post: FeedThread) => {
     const savedState = displayPreferences(post).savedState;
     const finish = (value: boolean) =>
       updatePreference({ threadId: post.id, kind: "complete", value });
-    const published = new Date(post.publishedAt ?? post.createdAt);
-    const day = published.toDateString();
-    // The first group has no divider above it, only day changes do (P-232 photo 18).
-    if (kind === "sent" && previousDay && previousDay !== day)
-      rows.push(
-        <ConversationDay key={`date-${post.id}`} size={feedSize}>
-          <DateDivider label={formatDateSeparator(published)} />
-        </ConversationDay>,
-      );
-    previousDay = day;
     const location = {
       kind: "thread",
       id: post.id,
@@ -310,7 +296,7 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
         : firstLine(post.body) || "Thread",
     };
     const open = () => p.navigate(location, { element: "thread" });
-    rows.push(
+    return (
       <ThreadActionSurface
         {...p}
         key={post.id}
@@ -380,7 +366,9 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
                 : author(post)
             }
             withAgent={agentBadge(post)}
-            {...threadTimestamp(post, feedSize)}
+            {...(kind === "sent"
+              ? timelineTimestamp(post)
+              : threadTimestamp(post, feedSize))}
             afterTimestamp={transcriptMetadata(post)}
             saved={!!savedState}
             status={post.isPrivate ? "private" : undefined}
@@ -504,9 +492,20 @@ function Feed(p: ScreenProps & { kind: FeedKind }) {
             )}
           </ThreadRowWithPRSummary>
         </FeedRow>
-      </ThreadActionSurface>,
+      </ThreadActionSurface>
     );
-  }
+  };
+  const rows: ReactNode[] =
+    kind === "sent"
+      ? timelineDays(
+          unique.values(),
+          {
+            size: feedSize,
+            date: (post) => new Date(post.publishedAt ?? post.createdAt),
+          },
+          renderRow,
+        )
+      : Array.from(unique.values(), renderRow);
   if (feed.hasNextPage)
     rows.push(
       <Button

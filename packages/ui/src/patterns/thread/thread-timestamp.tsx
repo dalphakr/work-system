@@ -8,14 +8,21 @@ export function ThreadTimestamp({
   exact,
   className,
   onOpen,
+  ...attributes
 }: {
+  "data-slot"?: string;
   label: string;
   exact?: string;
   className?: string;
   /** "background" is ⌘ click, Ctrl click, or a middle click (02 S-63). */
   onOpen?: (target: "default" | "background") => void;
 }) {
-  if (!exact) return <span className={className}>{label}</span>;
+  if (!exact)
+    return (
+      <span {...attributes} className={className}>
+        {label}
+      </span>
+    );
   const triggerClass = cn(
     "rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring",
     className,
@@ -24,6 +31,7 @@ export function ThreadTimestamp({
     <DescribedTooltip title={exact} focusable>
       {onOpen ? (
         <button
+          {...attributes}
           type="button"
           onClick={(event) =>
             onOpen(event.metaKey || event.ctrlKey ? "background" : "default")
@@ -38,7 +46,9 @@ export function ThreadTimestamp({
           {label}
         </button>
       ) : (
-        <span className={triggerClass}>{label}</span>
+        <span {...attributes} className={triggerClass}>
+          {label}
+        </span>
       )}
     </DescribedTooltip>
   );
