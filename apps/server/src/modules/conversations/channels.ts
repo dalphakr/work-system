@@ -58,7 +58,11 @@ import {
   projectParentChannels,
 } from "./folder-main.ts";
 import { addGroupMembers, leaveGroup, updateGroup } from "./group-direct.ts";
-import { participants, workspacePeople } from "./people.ts";
+import {
+  channelParticipants,
+  channelRoster,
+  workspacePeople,
+} from "./people.ts";
 
 async function projectFamily(ctx: CommandContext, channel: Channel) {
   if (channel.type !== "project" || !channel.projectId) return undefined;
@@ -293,13 +297,12 @@ export function registerChannels(registry: Registry) {
     // Use one array parameter, even for very large directories.
     const roomIds = rooms.map((c) => c.id);
     const archiveTimes = await recordedArchiveTimes(ctx, rooms);
+    const roster = channelRoster(ctx, "active");
     const members = await ctx.db
-      .select({ id: channelMembers.channelId, total: count() })
-      .from(channelMembers)
-      .where(
-        sql`${channelMembers.channelId} = any(${sql.param(roomIds)}::text[])`,
-      )
-      .groupBy(channelMembers.channelId);
+      .select({ id: roster.channelId, total: count() })
+      .from(roster)
+      .where(sql`${roster.channelId} = any(${sql.param(roomIds)}::text[])`)
+      .groupBy(roster.channelId);
     const memberCounts = new Map(members.map((row) => [row.id, row.total]));
     const mentions = await ctx.db
       .select({
@@ -543,7 +546,7 @@ export function registerChannels(registry: Registry) {
 
   registry.register(c.listMembers, async ({ channelId }, ctx) => {
     const channel = await requireChannel(ctx, channelId);
-    return (await participants(ctx, channel.id)).map(
+    return (await channelParticipants(ctx, channel)).map(
       ({ id, name, email, avatar, active }) => ({
         id,
         name,

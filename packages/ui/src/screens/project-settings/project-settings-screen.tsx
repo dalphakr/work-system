@@ -51,6 +51,7 @@ import { RetryButton } from "@work-system/ui/patterns/feedback/retry-button";
 import { useDeviceFileLabels } from "@work-system/ui/patterns/files/device-labels";
 import { PersonAvatar } from "@work-system/ui/patterns/pr/person-avatar";
 import type { ProjectRole } from "@work-system/ui/patterns/project/browse-projects-dialog";
+import { ProjectMemberAvatar } from "@work-system/ui/patterns/project/members-combobox";
 import {
   type ProjectVisibility,
   VisibilityField,
@@ -97,15 +98,34 @@ export type RepositoryAccess =
   | "retained";
 
 export type ProjectSettingsMember = {
+  kind?: "person";
   id: string;
   person: ThreadPerson;
   githubLogin: string | null;
+  deactivated?: boolean;
   role: ProjectRole;
   access: RepositoryAccess;
   /** The viewer's own row. Only the viewer can accept their invitation. */
   isViewer?: boolean;
   retryingAccess?: boolean;
   accessError?: string;
+};
+
+export type ProjectSettingsAgent = {
+  kind: "agent";
+  id: string;
+  alias: string;
+  role: "admin" | "member";
+};
+
+type ProjectSettingsEntry = ProjectSettingsMember | ProjectSettingsAgent;
+
+type ProjectAgents = {
+  members: ProjectSettingsAgent[];
+  canInvite: boolean;
+  pendingId?: string;
+  roleError?: { id: string; message: string };
+  loadError?: { retrying: boolean; onRetry: () => void };
 };
 
 export type GitHubPermission =
@@ -145,6 +165,7 @@ export type ProjectSettingsContent =
       state: "ready";
       project: ProjectSettingsProject;
       members: ProjectSettingsMember[];
+      agents?: ProjectAgents;
       localFolder?: ProjectLocalFolder;
       repositoryNotice?: ReactNode;
       repositoryError?: { retrying: boolean; onRetry: () => void };
@@ -172,9 +193,12 @@ export type ProjectSettingsScreenProps = {
   onJoin?: () => void;
   joining?: boolean;
   onAddMembers?: () => void;
-  onRoleChange?: (memberId: string, role: "admin" | "member") => void;
+  onRoleChange?: (
+    member: ProjectSettingsEntry,
+    role: "admin" | "member",
+  ) => void;
   /** Opens the Remove Alert Dialog. */
-  onRemoveMember?: (memberId: string) => void;
+  onRemoveMember?: (member: ProjectSettingsEntry) => void;
   onRetryAccess?: (memberId: string) => void;
   onAcceptInvitation?: () => void;
   onRetryFolder?: () => void;
@@ -239,6 +263,7 @@ export function ProjectSettingsScreen({
             <ReadySettings
               project={content.project}
               members={content.members}
+              agents={content.agents}
               localFolder={content.localFolder}
               repositoryNotice={content.repositoryNotice}
               repositoryError={content.repositoryError}
@@ -258,6 +283,7 @@ type ReadySettingsProps = Omit<
 > & {
   project: ProjectSettingsProject;
   members: ProjectSettingsMember[];
+  agents?: ProjectAgents;
   localFolder?: ProjectLocalFolder;
   repositoryNotice?: ReactNode;
   repositoryError?: { retrying: boolean; onRetry: () => void };
@@ -267,6 +293,7 @@ type ReadySettingsProps = Omit<
 function ReadySettings({
   project,
   members,
+  agents,
   localFolder,
   repositoryNotice,
   repositoryError,
@@ -374,8 +401,9 @@ function ReadySettings({
       <MembersSection
         project={project}
         members={members}
+        agents={agents}
         remainingAccess={remainingAccess}
-        canEdit={canEdit && canUseRepository}
+        canEdit={canEdit}
         onAddMembers={onAddMembers}
         onRoleChange={onRoleChange}
         onRemoveMember={onRemoveMember}
@@ -562,6 +590,7 @@ function GeneralSection({
 function MembersSection({
   project,
   members,
+  agents,
   remainingAccess,
   canEdit,
   onAddMembers,
@@ -572,27 +601,34 @@ function MembersSection({
 }: {
   project: ProjectSettingsProject;
   members: ProjectSettingsMember[];
+  agents?: ProjectAgents;
   remainingAccess: ProjectRemainingAccess[];
   canEdit: boolean;
   onAddMembers?: () => void;
-  onRoleChange?: (memberId: string, role: "admin" | "member") => void;
-  onRemoveMember?: (memberId: string) => void;
+  onRoleChange?: ProjectSettingsScreenProps["onRoleChange"];
+  onRemoveMember?: ProjectSettingsScreenProps["onRemoveMember"];
   onRetryAccess?: (memberId: string) => void;
   onAcceptInvitation?: () => void;
 }) {
+  const canEditPeople = canEdit && project.repositoryAccessible === true;
+  const editable = (member: ProjectSettingsEntry) =>
+    member.kind === "agent" ? canEdit : canEditPeople;
   // Admins remove members. The owner also removes admins (PJ-11).
-  const canRemove = (member: ProjectSettingsMember) =>
-    canEdit &&
+  const canRemove = (member: ProjectSettingsEntry) =>
+    editable(member) &&
     member.role !== "owner" &&
     (project.role === "owner" || member.role === "member");
-  const canChangeRole = (member: ProjectSettingsMember) =>
-    canEdit && project.role === "owner" && member.role !== "owner";
+  const canChangeRole = (member: ProjectSettingsEntry) =>
+    editable(member) &&
+    (member.kind === "agent" || !member.deactivated) &&
+    project.role === "owner" &&
+    member.role !== "owner";
   const isManager = project.role === "owner" || project.role === "admin";
   return (
     <SettingsSection
       title="Members"
       action={
-        canEdit && (
+        (canEditPeople || (canEdit && agents?.canInvite)) && (
           <Button variant="outline" size="sm" onClick={onAddMembers}>
             <PlusIcon />
             Add members
@@ -604,30 +640,44 @@ function MembersSection({
         data-slot="project-members"
         className="flex flex-col *:not-first:rounded-t-none *:not-first:border-t-border"
       >
-        {members.map((member) => (
+        {[...members, ...(agents?.members ?? [])].map((member) => (
           <Item
-            key={member.id}
+            key={`${member.kind ?? "person"}:${member.id}`}
             size="sm"
             className="grid grid-cols-list-item gap-x-1 gap-y-1.5 px-0"
           >
             <ItemMedia className="mr-1.5">
-              <PersonAvatar person={member.person} />
+              <ProjectMemberAvatar member={member} />
             </ItemMedia>
-            <ItemContent className="mr-2">
-              <ItemTitle className="block w-full truncate">
-                {member.person.name}
+            <ItemContent className="mr-2 min-w-0">
+              <ItemTitle
+                className="block w-full truncate"
+                title={
+                  member.kind === "agent"
+                    ? `@${member.alias}`
+                    : member.person.name
+                }
+              >
+                {member.kind === "agent"
+                  ? `@${member.alias}`
+                  : member.person.name}
               </ItemTitle>
               <ItemDescription className="truncate">
-                {member.githubLogin ?? "GitHub not connected"}
+                {member.kind === "agent"
+                  ? "Cloud agent"
+                  : member.deactivated
+                    ? "Deactivated"
+                    : (member.githubLogin ?? "GitHub not connected")}
               </ItemDescription>
             </ItemContent>
             <ItemActions className="w-26">
               {canChangeRole(member) ? (
                 <Select
                   value={member.role}
+                  disabled={member.kind === "agent" && !!agents?.pendingId}
                   onValueChange={(next) => {
                     if (next === "admin" || next === "member") {
-                      onRoleChange?.(member.id, next);
+                      onRoleChange?.(member, next);
                     }
                   }}
                 >
@@ -652,7 +702,7 @@ function MembersSection({
                 </span>
               )}
             </ItemActions>
-            {canEdit && (
+            {editable(member) && (
               <ItemActions className="col-start-4 row-start-1 size-7">
                 {canRemove(member) && (
                   <DropdownMenu>
@@ -662,6 +712,9 @@ function MembersSection({
                           variant="ghost"
                           size="icon-sm"
                           aria-label="More"
+                          disabled={
+                            member.kind === "agent" && !!agents?.pendingId
+                          }
                         />
                       }
                     >
@@ -670,7 +723,7 @@ function MembersSection({
                     <DropdownMenuContent align="end" className="w-auto">
                       <DropdownMenuItem
                         variant="destructive"
-                        onClick={() => onRemoveMember?.(member.id)}
+                        onClick={() => onRemoveMember?.(member)}
                       >
                         <UserMinusIcon aria-hidden />
                         Remove from project
@@ -680,16 +733,34 @@ function MembersSection({
                 )}
               </ItemActions>
             )}
-            <AccessState
-              member={member}
-              canEdit={canEdit}
-              repositoryAccessible={project.repositoryAccessible === true}
-              onRetry={onRetryAccess}
-              onAccept={onAcceptInvitation}
-            />
+            {member.kind === "agent" ? (
+              agents?.roleError?.id === member.id && (
+                <FieldError className="col-start-2 col-end-5 wrap-anywhere">
+                  {agents.roleError.message}
+                </FieldError>
+              )
+            ) : (
+              <AccessState
+                member={member}
+                canEdit={canEditPeople}
+                repositoryAccessible={project.repositoryAccessible === true}
+                onRetry={onRetryAccess}
+                onAccept={onAcceptInvitation}
+              />
+            )}
           </Item>
         ))}
       </div>
+      {agents?.loadError && (
+        <div className="flex flex-wrap items-center gap-2">
+          <FieldError>Couldn't load cloud agents.</FieldError>
+          <RetryButton
+            size="xs"
+            pending={agents.loadError.retrying}
+            onClick={agents.loadError.onRetry}
+          />
+        </div>
+      )}
       {isManager &&
         project.repositoryAccessible === true &&
         remainingAccess.length > 0 && (
@@ -755,7 +826,7 @@ function AccessState({
   onAccept?: () => void;
 }) {
   const { access, isViewer, retryingAccess: retrying, accessError } = member;
-  if (access === "granted" && !retrying) return null;
+  if (member.deactivated || (access === "granted" && !retrying)) return null;
   const invitationPending = access === "pending" && !retrying;
   const canRetry = repositoryAccessible && (canEdit || isViewer);
   return (

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import type { Transaction } from "@work-system/db";
 import {
   delegatedSessions,
@@ -15,11 +16,12 @@ import {
   accountCommands as a,
   settingsCommands as s,
 } from "@work-system/protocol";
-import { and, asc, desc, eq, gt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, ne, sql } from "drizzle-orm";
 import { sharedLinkOrigin } from "../../public-origin.js";
 import {
   type CommandContext,
   CommandError,
+  isAgentActor,
   type Registry,
   requireRole,
 } from "../../registry.js";
@@ -37,6 +39,12 @@ import { lockEmail } from "./invitations.js";
 import { resetLink } from "./mail.js";
 import { lockPromotion } from "./ownership.ts";
 import { avatar, confirmPassword } from "./profile.js";
+import {
+  deactivationPlan,
+  directManager,
+  needsOwnerTransfer,
+  transferProjectOwners,
+} from "./project-owners.ts";
 import { currentRequest, requests } from "./request.js";
 export const fields = {
   id: members.id,
@@ -72,20 +80,47 @@ export async function identityFor(db: Transaction, id: string) {
     );
   return { workspace, member: await getMember(db, id) };
 }
-async function manage(ctx: CommandContext, id: string) {
+async function manage(
+  ctx: CommandContext,
+  id: string,
+  options: { preflight?: boolean; successors?: string[] } = {},
+) {
   requireRole(ctx.actor, "owner", "admin");
-  const [target] = await ctx.db
-    .select()
+  if (id === ctx.actor.memberId)
+    throw new CommandError("forbidden", "Permission denied.", 403);
+  // Lock the manager, target and all nominees together. A concurrent role
+  // change or deactivation must finish before we check any of their roles.
+  const ids = [
+    ...new Set([ctx.actor.memberId, id, ...(options.successors ?? [])]),
+  ];
+  const query = ctx.db
+    .select({ id: members.id, active: members.active, role: members.role })
     .from(members)
-    .where(eq(members.id, id))
-    .for("no key update");
+    .where(
+      and(
+        eq(members.workspaceId, ctx.actor.workspaceId),
+        inArray(members.id, ids),
+      ),
+    )
+    .orderBy(members.id);
+  const rows = await (options.preflight ? query : query.for("no key update"));
+  const actor = rows.find((m) => m.id === ctx.actor.memberId);
+  const target = rows.find((m) => m.id === id);
+  if (!actor?.active || actor.role !== ctx.actor.role)
+    throw new CommandError("forbidden", "Permission denied.", 403);
   if (!target) throw new CommandError("not_found", "Member not found.", 404);
   if (
-    id === ctx.actor.memberId ||
     target.role === "owner" ||
     (ctx.actor.role === "admin" && target.role !== "member")
   )
     throw new CommandError("forbidden", "Permission denied.", 403);
+  if (rows.length !== ids.length)
+    throw new CommandError(
+      "invalid_project_owner",
+      "Choose an active project member.",
+      409,
+    );
+  return target;
 }
 // The floating tab setting shares the navigation jsonb so existing profiles need no migration.
 const clickOutsideKey = "floating.clickOutside";
@@ -159,18 +194,26 @@ export function registerMembers(r: Registry) {
         }),
     };
   });
-  r.register(a.listMembers, async (input, ctx) => ({
-    members: await ctx.db
-      .select(fields)
+  r.register(a.listMembers, async (input, ctx) => {
+    const rows = await ctx.db
+      .select({ ...fields, needsTransfer: needsOwnerTransfer(ctx) })
       .from(members)
       .innerJoin(user, eq(user.id, members.id))
       .where(
-        input.status === "all" || input.includeDeactivated
-          ? undefined
-          : eq(members.active, input.status !== "deactivated"),
+        and(
+          eq(members.workspaceId, ctx.actor.workspaceId),
+          input.status === "all" || input.includeDeactivated
+            ? undefined
+            : eq(members.active, input.status !== "deactivated"),
+        ),
       )
-      .orderBy(asc(user.name), asc(members.id)),
-  }));
+      .orderBy(asc(user.name), asc(members.id));
+    return {
+      members: rows.map(({ needsTransfer, ...row }) =>
+        needsTransfer ? { ...row, needsOwnerTransfer: true as const } : row,
+      ),
+    };
+  });
   r.register(s.getMember, ({ memberId }, ctx) => getMember(ctx.db, memberId));
   r.register(
     s.workspace,
@@ -240,36 +283,79 @@ export function registerMembers(r: Registry) {
     await ctx.db.update(members).set({ role }).where(eq(members.id, memberId));
     return updated(ctx, memberId);
   });
-  for (const [definition, active] of [
-    [s.deactivate, false],
-    [s.reactivate, true],
-  ] as const) {
-    r.register(definition, async ({ memberId }, ctx) => {
-      await manage(ctx, memberId);
-      await ctx.db
-        .update(members)
-        .set({ active })
-        .where(eq(members.id, memberId));
-      if (!active) {
-        await ctx.db
-          .delete(models)
-          .where(
-            and(eq(models.creatorId, memberId), eq(models.scope, "personal")),
-          );
-        await ctx.db.delete(session).where(eq(session.userId, memberId));
-        await ctx.db
-          .delete(passwordResets)
-          .where(eq(passwordResets.memberId, memberId));
-      }
-      const announceTransfers = active
-        ? undefined
-        : await prepareExternalTransfers(ctx, memberId);
-      for (const handler of r.memberStatusChanged)
-        await handler(ctx, memberId, active);
-      await announceTransfers?.();
-      return updated(ctx, memberId);
+  r.register(s.deactivationPlan, async ({ memberId }, ctx) => {
+    if (!directManager(ctx))
+      throw new CommandError("forbidden", "Permission denied.", 403);
+    await manage(ctx, memberId);
+    return deactivationPlan(ctx, memberId);
+  });
+  r.register(s.deactivate, async (input, ctx) => {
+    const { memberId } = input;
+    const guarded = "expectedActive" in input;
+    const projectOwners = guarded ? (input.projectOwners ?? []) : [];
+    if (
+      !directManager(ctx) &&
+      (guarded ||
+        ctx.onBehalfOfCloudAgent ||
+        ctx.authenticatedMentionAgent ||
+        !isAgentActor(ctx.actor) ||
+        ctx.approvedAction?.command !== s.deactivate.name ||
+        !isDeepStrictEqual(ctx.approvedAction.effect.input, input))
+    )
+      throw new CommandError("forbidden", "Permission denied.", 403);
+    // principal() may already hold the member's session when Join or Create
+    // locks their account. Check authority without locks first so managers
+    // cannot wait on each other's sessions, then recheck under member locks.
+    await manage(ctx, memberId, { preflight: true });
+    await ctx.db
+      .select({ id: session.id })
+      .from(session)
+      .where(eq(session.userId, memberId))
+      .orderBy(session.id)
+      .for("update");
+    const target = await manage(ctx, memberId, {
+      successors: projectOwners.map((p) => p.memberId),
     });
-  }
+    if (guarded && target.active !== input.expectedActive)
+      throw new CommandError(
+        "conflict",
+        "Member status changed. Review the member again.",
+        409,
+      );
+    // Repair is project-only. Never sign the member in, repeat the external
+    // database election or publish a workspace-wide member change.
+    if (!target.active) {
+      await transferProjectOwners(ctx, memberId, projectOwners);
+      return getMember(ctx.db, memberId);
+    }
+    await ctx.db
+      .update(members)
+      .set({ active: false })
+      .where(eq(members.id, memberId));
+    await ctx.db
+      .delete(models)
+      .where(and(eq(models.creatorId, memberId), eq(models.scope, "personal")));
+    await ctx.db.delete(session).where(eq(session.userId, memberId));
+    await ctx.db
+      .delete(passwordResets)
+      .where(eq(passwordResets.memberId, memberId));
+    const announceTransfers = await prepareExternalTransfers(ctx, memberId);
+    for (const handler of r.memberStatusChanged)
+      await handler(ctx, memberId, false);
+    await transferProjectOwners(ctx, memberId, projectOwners);
+    await announceTransfers();
+    return updated(ctx, memberId);
+  });
+  r.register(s.reactivate, async ({ memberId }, ctx) => {
+    await manage(ctx, memberId);
+    await ctx.db
+      .update(members)
+      .set({ active: true })
+      .where(eq(members.id, memberId));
+    for (const handler of r.memberStatusChanged)
+      await handler(ctx, memberId, true);
+    return updated(ctx, memberId);
+  });
   r.register(a.signOut, async (_, ctx) => {
     const state = currentRequest();
     const result = await auth(ctx.db, state).api.signOut({
@@ -333,11 +419,13 @@ export function registerMembers(r: Registry) {
   });
   r.register(s.transfer, async ({ memberId, password }, ctx) => {
     await lockPromotion(ctx.db, memberId);
-    if (ctx.actor.role === "owner")
-      await lockRdbNotifications(ctx, ctx.actor.workspaceId, {
-        kind: "member",
-        userId: ctx.actor.memberId,
-      });
+    // Status changes lock members before publishing to the workspace.
+    requireRole(ctx.actor, "owner");
+    await manage(ctx, memberId);
+    await lockRdbNotifications(ctx, ctx.actor.workspaceId, {
+      kind: "member",
+      userId: ctx.actor.memberId,
+    });
     await ctx.db
       .select({ id: workspaces.id })
       .from(workspaces)
@@ -351,7 +439,6 @@ export function registerMembers(r: Registry) {
         403,
       );
     await confirmPassword(ctx.db, owner.id, password);
-    await manage(ctx, memberId);
     if (!(await getMember(ctx.db, memberId)).active)
       throw new CommandError(
         "member_deactivated",

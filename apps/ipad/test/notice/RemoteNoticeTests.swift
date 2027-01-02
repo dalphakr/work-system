@@ -30,6 +30,8 @@ private final class NoticeWire: URLProtocol {
     var registered = true
     var requests = 0
     var prompts = 0
+    var holdPrompt = false
+    var promptReply: CheckedContinuation<Void, Never>?
     var revoked = [(PadRegistration, NoticeBinding)]()
     var enrollments = 0
     var changes = [String]()
@@ -50,6 +52,7 @@ private final class NoticeWire: URLProtocol {
             if prompt {
                 precondition(self.calls.last == "push.status" && self.available && self.status == 200)
                 self.prompts += 1
+                if self.holdPrompt { await withCheckedContinuation { self.promptReply = $0 } }
                 self.access = .allowed(previews: true, sound: true)
             }
             return self.access
@@ -80,6 +83,49 @@ private final class NoticeWire: URLProtocol {
 }
 
 extension NoticeTests {
+    @MainActor private static func restoredPermission(_ row: PadRegistration) async throws {
+        let session = row.noticeSession!
+        for code in [3000, 3010, 3001] {
+            let device = Device()
+            defer { device.defaults.removePersistentDomain(forName: device.suite) }
+            device.holdPrompt = true
+            let push = device.client()
+            push.sync(device.context(row))
+            try await device.wait { device.promptReply != nil }
+            // Reactivation can precede the grant callback. These are the same
+            // preferences, not a new permission or registration attempt.
+            push.sync(device.context(row))
+            push.sync(device.context(row))
+            device.promptReply?.resume()
+            device.promptReply = nil
+            try await device.wait { device.requests == 1 }
+            precondition(device.prompts == 1 && device.calls == ["push.status"])
+            push.sync(device.context(row))
+            try await device.wait { device.calls.count == 2 }
+            precondition(device.requests == 1)
+            push.registrationFailed(NSError(domain: NSCocoaErrorDomain, code: code))
+            if code == 3001 {
+                precondition(push.state(for: session) == .failed)
+                var retry = device.context(row)
+                retry.allowPrompt = false
+                push.sync(retry)
+                try await device.wait { device.requests == 2 }
+                push.received(Data(repeating: 42, count: 32))
+                try await device.wait { push.state(for: session) == .active }
+                // A stale failure must not delete a newer valid token.
+                push.registrationFailed(NSError(domain: NSCocoaErrorDomain, code: 3010))
+                precondition(push.state(for: session) == .active && device.enrollments == 1)
+            } else {
+                precondition(push.state(for: session) == .unavailable)
+                push.sync(device.context(row))
+                precondition(push.state(for: session) == .unavailable && device.requests == 1)
+                precondition(device.calls.count == 2 && device.posted.isEmpty)
+            }
+            push.end(row)
+        }
+        print("Prompt reactivation, pending token, permanent APNs failures and manual retry passed")
+    }
+
     @MainActor static func push() async throws {
         let workspace = UUID().uuidString.lowercased()
         let who = PadAccount(workspaceId: workspace, memberId: "test-member", workspaceName: "Example",
@@ -87,6 +133,7 @@ extension NoticeTests {
         let row = PadRegistration(id: UUID(), origin: "https://workspace.invalid", deviceKey: "fixture",
                                   cookie: "fixture=one", account: who)
         let session = row.noticeSession!
+        try await restoredPermission(row)
         let fake = Data([0, 1, 2, 3, 4, 5, 0xab, 0xff])
         let hidden = NoticePreferences(pauseUntil: 2_000_000_000_000, quietHours: true,
                                        quietStart: "21:30", quietEnd: "07:00", previews: false, sound: true)

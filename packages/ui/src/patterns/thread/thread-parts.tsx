@@ -340,6 +340,7 @@ export function ThreadHeader({
         className="line-clamp-2 min-w-0 text-paragraph font-semibold wrap-anywhere whitespace-normal text-foreground"
       />
       <ThreadTimestamp
+        data-slot="thread-timestamp"
         label={timestamp}
         exact={timestampTitle}
         className="shrink-0 text-paragraph-small text-muted-foreground"

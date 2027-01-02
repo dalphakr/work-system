@@ -288,9 +288,6 @@ function ControlledAddAgent({
         onModelCheckedChange={(modelId, checked) =>
           updateModel(modelId, { checked })
         }
-        onModelEffortChange={(modelId, effort) =>
-          updateModel(modelId, { effort })
-        }
         adding={adding}
       />
     </Dialog>
@@ -299,7 +296,7 @@ function ControlledAddAgent({
 
 /**
  * Models grouped by AI Model. A registered model stays checked and off, and an unusable one shows why.
- * Each new model has a default effort (rule 1-10). The names to be added show under the list.
+ * Effort is chosen in the composer. The submit button counts the new agents.
  */
 export const AddAgent: Story = {
   args: noArgs,
@@ -322,6 +319,12 @@ export const AddAgent: Story = {
       dialog.getByText("Already added to this harness."),
     ).toBeVisible();
     await expect(dialog.getByText("Codex can't run this model.")).toBeVisible();
+    await expect(dialog.getAllByRole("combobox")).toHaveLength(1);
+    await expect(dialog.queryByText(/Effort|Change aliases|@/)).toBeNull();
+    await fireEvent.click(dialog.getByRole("checkbox", { name: "Fast" }));
+    await expect(
+      dialog.getByRole("button", { name: "Add 2 agents" }),
+    ).toBeEnabled();
   },
 };
 
@@ -336,9 +339,7 @@ export const AddAgentModelAlias: Story = {
       modelGroups={addAgentModelGroups.map((group) => ({
         ...group,
         models: group.models.map((model) =>
-          model.id === "gpt-5.4-mini"
-            ? { ...model, checked: true, effort: "Low" }
-            : model,
+          model.id === "gpt-5.4-mini" ? { ...model, checked: true } : model,
         ),
       }))}
     />

@@ -17,13 +17,8 @@ html[data-platform="ipad"] {
       transform: translateY(-50%);
     }
   }
-  [data-ipad-composer] {
-    position: relative;
-    flex: none;
-    min-height: 0;
-    z-index: 30;
-    container: chat-input / inline-size;
-  }
+
+  /* Shared tablet defaults also apply to pull requests and share dialogs. */
   [data-slot="composer-panel"] {
     box-shadow: none;
     border-color: var(--ipad-rule);
@@ -60,33 +55,6 @@ html[data-platform="ipad"] {
     min-width: var(--ipad-hit);
     font-size: 13px;
   }
-  /* The channel controls keep their desktop faces inside a full touch row. */
-  [data-ipad-composer] {
-    [data-slot="composer-context"]:has([aria-label="Message type"]) {
-      padding-block: 0;
-    }
-    [data-slot="composer-context-controls"]:has([aria-label="Message type"]) {
-      min-height: var(--ipad-hit);
-    }
-    [role="tablist"]:is(
-        [aria-label="Message type"],
-        [aria-label="Writing mode"]
-      ) {
-      height: calc(8 * var(--spacing));
-      [role="tab"] {
-        min-height: 0;
-        font-size: var(--text-sm);
-        &::before {
-          content: "";
-          position: absolute;
-          top: 50%;
-          transform: translateY(-50%);
-          height: var(--ipad-hit);
-          inset-inline: -1px;
-        }
-      }
-    }
-  }
   [data-slot="composer-issue-fields"] button,
   [data-slot="composer-current-issue-area"] button {
     min-height: 40px;
@@ -101,7 +69,7 @@ html[data-platform="ipad"] {
   }
   [data-slot="composer-field"] {
     padding: 0;
-    min-height: 44px;
+    min-height: var(--ipad-hit);
     max-height: min(148px, 20dvh);
     overscroll-behavior: contain;
   }
@@ -114,11 +82,9 @@ html[data-platform="ipad"] {
     outline: none;
     box-shadow: none;
   }
-  [data-slot="composer"][data-state="focus"] [data-slot="composer-panel"] {
-    border-top-color: var(--muted-foreground);
-  }
-  [data-slot="composer-panel"]:has([contenteditable="true"]:focus-visible) {
-    box-shadow: inset 0 2px 0 var(--badge-blue-foreground);
+  [data-slot="thread-row"] :where([aria-label^="More actions for "]) svg {
+    width: 17px;
+    height: 17px;
   }
   [data-slot="composer-toolbar"] {
     align-items: center;
@@ -128,8 +94,8 @@ html[data-platform="ipad"] {
     gap: 0;
   }
   [data-slot="composer-tools"] > button {
-    width: 44px;
-    height: 44px;
+    width: var(--ipad-hit);
+    height: var(--ipad-hit);
   }
   [data-slot="composer-tools"] svg {
     width: 18px;
@@ -139,7 +105,7 @@ html[data-platform="ipad"] {
     gap: 12px;
   }
   [data-slot="composer-send-options"] label {
-    min-height: 44px;
+    min-height: var(--ipad-hit);
     gap: 6px;
     cursor: pointer;
   }
@@ -148,148 +114,38 @@ html[data-platform="ipad"] {
   }
   [data-slot="composer-send-options"] [data-slot="button-group"] button {
     position: relative;
-    min-width: 44px;
+    min-width: var(--ipad-hit);
     height: 36px;
-  }
-  [data-slot="composer-send-options"] [data-slot="button-group"] button::after {
-    content: "";
-    position: absolute;
-    inset: -4px 0;
+    &::after {
+      content: "";
+      position: absolute;
+      inset: -5px -1px;
+    }
   }
 
-  /* Anchor the actual picker to the owning pane, including a Drawer. */
-  [data-ipad-mentions] {
-    position: absolute;
-    z-index: 40;
-    bottom: calc(100% + 4px);
-    left: 12px;
-    padding: 4px;
-    width: min(260px, calc(100% - 24px));
-    max-height: min(240px, 35dvh);
-    overflow: auto;
-    overscroll-behavior: contain;
-    border-radius: var(--radius);
-    border: 1px solid var(--ipad-rule);
-    background: var(--popover);
-    color: var(--popover-foreground);
-    box-shadow: var(--shadow-md);
+  /* Insets follow the pane. The inner width determines which controls
+     fit beside the toolbar. Keep the caret anchor inside this surface. */
+  :is([data-slot="thread-screen"], [data-slot="channel-screen"]),
+  :has(> [data-ipad-composer]) {
+    container-type: inline-size;
   }
-  [data-ipad-mentions] [role="option"] {
-    font-weight: 400;
-  }
-  [data-ipad-mentions] legend.sr-only {
-    position: static;
-    clip-path: none;
-    margin: 0;
-    width: auto;
-    height: auto;
-    padding: 6px 12px;
-    color: var(--muted-foreground);
-    font-size: 12px;
-  }
-  [data-ipad-mentions] :where([role="option"]) > span[title]:first-of-type {
-    max-width: 100%;
-  }
-
-  /* Width is local to the composer. A resized split can be narrower than
-     the device, even with no visible software keyboard. */
-  @container chat-input (width < 512px) {
-    [data-slot="composer-editor"],
-    [data-slot="composer-toolbar"],
-    [data-slot="composer-context"] {
-      padding-inline: 16px;
-    }
-    [data-slot="composer-context"]:has([data-slot="composer-issue-fields"])
-      [data-slot="composer-current-issue-area"] {
-      display: none;
-    }
-    [data-slot="composer-issue-fields"] button {
-      padding-inline: 6px;
+  [data-ipad-composer],
+  [data-transcription="setup"]:has([data-channel-modes]) {
+    --writer-fill: color-mix(in srgb, var(--background) 40%, var(--sidebar));
+    --writer-selection: var(--background);
+    --writer-line: color-mix(in srgb, var(--foreground) 18%, transparent);
+    margin: 8px 20px 12px;
+    border: 0;
+    border-radius: var(--radius-2xl);
+    background: var(--writer-fill);
+    box-shadow: inset 0 0 0 1px var(--writer-line);
+    @container (width < 600px) {
+      margin: 4px 10px 8px;
     }
   }
-  @container chat-input (width < 400px) {
-    [data-slot="composer-toolbar"],
-    [data-slot="composer-send-options"] {
-      gap: 4px;
-    }
-  }
-  [data-ipad-composer][data-short] {
-    [data-slot="composer-editor"] {
-      padding-top: 4px;
-    }
-    [data-slot="composer-context"] {
-      padding-top: 4px;
-    }
-    [data-slot="composer-field"] {
-      max-height: clamp(44px, calc(var(--ipad-height) - 366px), 96px);
-    }
-    [data-ipad-mentions] {
-      position: relative;
-      inset: auto;
-      margin: 2px 16px 5px;
-      max-width: calc(100% - 32px);
-      max-height: 46px;
-      padding: 0;
-      scrollbar-width: none;
-      overflow-y: hidden;
-      scroll-snap-type: x proximity;
-    }
-    [data-ipad-mentions] [role="listbox"] {
-      display: flex;
-      align-items: center;
-      width: 100%;
-      gap: 4px;
-    }
-    [data-ipad-mentions] fieldset {
-      display: contents;
-    }
-    [data-ipad-mentions] :is(legend, fieldset > p),
-    [data-ipad-mentions] [data-slot="mention-agent"] > span:last-child,
-    [data-ipad-mentions] [role="option"] > span[title] + span {
-      display: none;
-    }
-    [data-ipad-mentions] [role="option"] {
-      height: 44px;
-      flex: 0 0 calc((100% - 4px) / 2);
-      scroll-snap-align: start;
-      gap: 6px;
-      padding-inline: 8px;
-      font-size: 13px;
-    }
-    [data-ipad-mentions] [role="option"] > span[title] {
-      min-width: 0;
-      flex-shrink: 1;
-      max-width: 100%;
-    }
-    [data-ipad-mentions] [role="option"][aria-selected="true"] {
-      box-shadow: inset 0 0 0 1px var(--muted-foreground);
-    }
-    [data-ipad-mentions]:not(
-        :has([role="option"] ~ [role="option"], fieldset + fieldset)
-      )
-      [role="option"] {
-      flex-basis: 100%;
-    }
-  }
-  /* Issue properties and the checkout selector always get their own space. */
-  [data-ipad-composer="thread"][data-short]:not(
-      :has(
-        [data-slot="composer-current-issue-area"],
-        [role="tablist"] [role="tab"]:nth-child(3)
-      )
-    )
-    [data-ipad-mentions] {
-    position: absolute;
-    inset: 3px 16px auto auto;
-    margin: 0;
-    max-width: calc(100% - 196px);
-  }
-
-  [data-slot="thread-row"] {
-    padding-block: 14px 8px;
-  }
-  [data-slot="thread-row"]:has([data-slot="thread-row-parent-link"]) {
-    padding-top: 0;
+  &.dark :is([data-ipad-composer], [data-transcription="setup"]) {
+    --writer-fill: var(--muted);
+    --writer-selection: var(--secondary);
   }
   [data-slot="thread-row-parent-link"] > * {
     display: flex;
@@ -298,23 +154,534 @@ html[data-platform="ipad"] {
     padding-block: 4px;
     text-align: left;
   }
+  [data-slot="reply-list"] > button[aria-expanded],
+  [data-slot="root-post-reactions"]:has(> [data-variant="outline"]) > button {
+    min-width: var(--ipad-hit);
+    min-height: var(--ipad-hit);
+  }
+  [data-ipad-composer] {
+    position: relative;
+    flex: none;
+    min-height: 0;
+    z-index: 30;
+    container: chat-input / inline-size;
+    &:has([contenteditable="true"]:focus) {
+      --writer-line: var(--muted-foreground);
+    }
+    [data-slot="composer"] {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      align-items: center;
+      padding: 4px 8px;
+      background: transparent;
+    }
+    [data-slot="composer-panel"],
+    [data-slot="composer-context-area"] {
+      display: contents;
+      border: none;
+      box-shadow: none;
+    }
+    /* Recording, errors and other notices keep the entire text width. */
+    [data-slot="composer"] > *,
+    [data-slot="composer-panel"] > * {
+      grid-column: 1 / -1;
+      min-width: 0;
+    }
+    [data-slot="composer"] [data-slot="composer-editor"],
+    [data-slot="composer-error"] {
+      padding: 0 8px;
+    }
+    [data-slot="composer-error"] {
+      padding-block: 4px;
+    }
+    /* Tiptap anchors its two block controls to the left of the text. Keep
+       their gutter inside the writer while pointer or keyboard controls
+       are visible. A plain draft keeps its normal text inset. */
+    [data-slot="composer-editor"]:has(
+        .work-markdown-message-controls:is(
+            [data-keyboard],
+            :not([style*="visibility: hidden"])
+          )
+      ) {
+      padding-inline-start: calc(8px + 2 * var(--ipad-hit));
+    }
+    .work-markdown-message-controls {
+      background: var(--writer-fill);
+      > button {
+        width: var(--ipad-hit);
+        height: var(--ipad-hit);
+      }
+    }
+    [data-slot="composer-field"] {
+      gap: 0;
+      max-height: clamp(var(--ipad-hit), 22dvh, 148px);
+    }
+    .work-markdown-editor-content {
+      min-height: var(--ipad-hit);
+      padding-block: 10px;
+      caret-color: var(--badge-blue-foreground);
+    }
+    [data-slot="composer-toolbar"] {
+      order: 2;
+      min-height: var(--ipad-hit);
+      padding: 0;
+      gap: 8px;
+    }
+    &[data-short] [data-slot="composer-field"] {
+      max-height: clamp(
+        var(--ipad-hit),
+        calc(var(--ipad-height) - 366px),
+        96px
+      );
+    }
+    /* The short channel writer has room for one line. Keep the gutter
+       outside the scrollport through mention selection and dismissal. */
+    @media (height <= 410px) {
+      &:has(> [data-ipad-mentions]) [data-slot="composer-field"],
+      &[data-ipad-composer="thread"]
+        [data-slot="composer-field"]:has(.work-markdown-editor-content:focus) {
+        border-block: 10px solid transparent;
+        max-height: var(--ipad-hit);
+        .work-markdown-editor-content {
+          min-height: 24px;
+          padding-block: 0;
+        }
+      }
+    }
+    /* After inserting a mention, show its whole name and the sentence
+       above it. Reuse the single-line gutters rather than hiding New. */
+    @media (height <= 410px) {
+      &[data-ipad-composer="thread"]:not(:has(> [data-ipad-mentions])):has(
+          .work-markdown-editor-content:focus
+            :is([data-member-mention], [data-agent-mention])
+        ) {
+        margin-bottom: 4px;
+        [data-slot="composer-field"] {
+          border-block: 0;
+          max-height: 48px;
+        }
+        :is([data-member-mention], [data-agent-mention]) {
+          display: inline-block;
+          max-width: 100%;
+          overflow-wrap: anywhere;
+        }
+      }
+    }
+    /* Keep the toolbar full width for issues, live transcripts and idle replies. */
+    @container chat-input (width >= 568px) {
+      [data-slot="composer"]:has([data-slot="composer-context"]):not(
+          :has(
+            [data-slot="composer-issue-fields"],
+            [data-slot="composer-tools"] > button[title]
+          )
+        ) {
+        grid-template-columns: auto minmax(0, 1fr);
+        column-gap: 12px;
+        [data-slot="composer-context"] {
+          order: 1;
+          grid-column: 1;
+        }
+        [data-slot="composer-toolbar"] {
+          grid-column: 2;
+        }
+        @container chat-input (width < 644px) {
+          column-gap: 4px;
+          [data-slot="composer-toolbar"] {
+            gap: 4px;
+          }
+        }
+      }
+    }
+  }
+
+  /* The 32 pt mode switch sits inside a 44 pt touch row. */
+  :is([data-ipad-composer], [data-transcription="setup"]) {
+    [data-slot="composer-context"] {
+      min-height: var(--ipad-hit);
+      min-width: 0;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0;
+      border: 0;
+      [role="tablist"] {
+        height: 32px;
+        overflow: visible;
+        background: var(--ipad-rule);
+      }
+      [role="tab"] {
+        position: relative;
+        min-height: 0;
+        gap: 6px;
+        font-size: var(--text-sm);
+        &[aria-selected="true"] {
+          background: var(--writer-selection);
+          box-shadow: var(--shadow-sm);
+        }
+        svg {
+          width: 17px;
+          height: 17px;
+        }
+        &::before {
+          content: "";
+          position: absolute;
+          top: 50%;
+          transform: translateY(-50%);
+          height: var(--ipad-hit);
+          inset-inline: -1px;
+        }
+      }
+    }
+    [data-slot="composer-context-controls"] {
+      container-type: normal;
+      overflow: visible;
+      > [data-slot="tabs"] {
+        min-height: var(--ipad-hit);
+        justify-content: center;
+      }
+    }
+    [data-slot="composer-context-controls"],
+    [data-slot="composer-channel-writing-controls"] {
+      gap: 6px;
+      flex: none;
+    }
+    [data-slot="composer-mode-label"] {
+      display: none;
+    }
+    @container chat-input (width >= 684px) {
+      [data-mode="write"] [data-slot="composer-mode-label"],
+      [data-channel-modes="transcribe"] [data-slot="composer-mode-label"] {
+        display: inline;
+      }
+    }
+    @container chat-input (width >= 800px) {
+      [data-slot="composer-context-controls"],
+      [data-slot="composer-channel-writing-controls"] {
+        gap: 10px;
+      }
+      /* The shared icon tabs already carry their full accessible names. */
+      [aria-label="Message type"] [role="tab"][aria-label]::after {
+        content: attr(aria-label);
+        position: static;
+        height: auto;
+        background: none;
+        opacity: 1;
+      }
+    }
+  }
+
+  /* Current issue and issue properties. */
+  [data-ipad-composer] {
+    [data-slot="composer-current-issue-area"] {
+      min-width: var(--ipad-hit);
+      button {
+        min-width: var(--ipad-hit);
+        min-height: var(--ipad-hit);
+        max-width: min(100%, 152px);
+        padding-inline: 8px;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        span {
+          min-width: 0;
+          max-width: 112px;
+        }
+      }
+    }
+    [data-slot="composer-context"]:has([data-slot="composer-issue-fields"])
+      [data-slot="composer-context-controls"] {
+      flex: 1;
+    }
+    [data-slot="composer-issue-fields"] {
+      min-width: 0;
+      flex-shrink: 1;
+      overflow-x: auto;
+      scrollbar-width: none;
+      button {
+        height: var(--ipad-hit);
+        flex: none;
+      }
+    }
+    @container chat-input (width < 526px) {
+      [data-slot="composer-current-issue-area"] button {
+        padding-inline: 4px;
+        font-size: 13px;
+      }
+      [data-slot="composer-context"]:has([data-slot="composer-issue-fields"]) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr);
+        gap: 0;
+        [data-slot="composer-context-controls"] {
+          display: contents;
+        }
+        [data-slot="composer-current-issue-area"] {
+          grid-area: 1 / 2;
+          justify-self: end;
+          max-width: 100%;
+        }
+        [data-slot="composer-issue-fields"] {
+          grid-area: 2 / 1 / 3 / -1;
+          gap: 0;
+          button {
+            padding-inline: 6px;
+          }
+        }
+      }
+    }
+    @container chat-input (568px <= width < 644px) {
+      [data-slot="composer-current-issue-area"] button {
+        max-width: 98px;
+        gap: 4px;
+        padding-inline: 2px;
+        &:has(span) {
+          max-width: 88px;
+        }
+      }
+    }
+    @container chat-input (width < 365px) or (568px <= width < 644px) {
+      /* The empty branch trigger has a text node only. Keep its name and
+         use the same Lucide GitBranch mark as the populated trigger. */
+      [data-slot="composer-current-issue-area"] button:not(:has(svg)) {
+        width: var(--ipad-hit);
+        font-size: 0;
+        gap: 0;
+        &::before {
+          content: "";
+          width: 16px;
+          height: 16px;
+          background: currentColor;
+          mask:
+            url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M15 6a9 9 0 0 0-9 9V3'/%3E%3Ccircle cx='18' cy='6' r='3'/%3E%3Ccircle cx='6' cy='18' r='3'/%3E%3C/svg%3E")
+            center / contain no-repeat;
+        }
+      }
+    }
+    @container chat-input (width < 333px) {
+      [data-channel-modes] [data-slot="composer-current-issue-area"] button {
+        width: var(--ipad-hit);
+        font-size: 0;
+        gap: 0;
+        span {
+          display: none;
+        }
+      }
+    }
+  }
+
+  /* Message tools and delivery. */
+  [data-ipad-composer] {
+    [data-slot="composer-tools"] > button:not([title]) {
+      position: relative;
+      flex: none;
+      color: var(--sidebar-foreground);
+      background: none;
+      &::before {
+        content: "";
+        position: absolute;
+        inset: 5px;
+        border-radius: var(--radius);
+      }
+      &:is(:active, [aria-expanded="true"])::before {
+        background: var(--ipad-rule);
+      }
+      @media (hover: hover) {
+        &:hover::before {
+          background: var(--ipad-rule);
+        }
+      }
+    }
+    /* A live recording pill can carry a long transcript. Let its text
+       shrink without moving the two tools or the send controls offscreen. */
+    [data-slot="composer-tools"]:has(button[title]) {
+      min-width: 0;
+      flex: 1;
+      button[title] {
+        width: auto;
+        flex-shrink: 1;
+      }
+    }
+    [data-slot="composer-send-options"] {
+      gap: 8px;
+      label {
+        position: relative;
+        isolation: isolate;
+        justify-content: center;
+        min-width: var(--ipad-hit);
+        padding-inline: 6px;
+        color: var(--sidebar-foreground);
+        /* The label owns the full target. A checkbox hit extension must
+           never steal a tap from the adjacent option. */
+        [role="checkbox"]::after {
+          inset: 0;
+        }
+        &:not(:has([data-disabled], [aria-disabled="true"])):is(
+            :active,
+            :has([aria-checked="true"])
+          )::before {
+          content: "";
+          position: absolute;
+          z-index: -1;
+          inset: 6px 0;
+          border-radius: var(--radius-md);
+          background: var(--ipad-rule);
+        }
+      }
+      [data-slot="button-group"] button {
+        margin: 0;
+        border-color: color-mix(in srgb, var(--foreground) 12%, transparent);
+        box-shadow: none;
+        & + button {
+          border-inline-start: 0;
+          &::after {
+            inset-inline-start: 0;
+          }
+        }
+        &[aria-label="Send"]:not(:disabled, [aria-disabled="true"]) {
+          background: var(--primary);
+          color: var(--primary-foreground);
+        }
+      }
+    }
+    @container chat-input (width < 526px) {
+      [data-slot="composer-toolbar"] {
+        gap: 0;
+      }
+      [data-slot="composer-send-options"] {
+        gap: 4px;
+      }
+    }
+    @container chat-input (width < 340px) {
+      [data-slot="composer-send-options"] {
+        gap: 2px;
+        label {
+          gap: 3px;
+          padding-inline: 0;
+        }
+      }
+    }
+    /* Keep all targets reachable in an exceptionally narrow split. */
+    @container chat-input (width < 284px) {
+      [data-slot="composer-toolbar"] {
+        flex-wrap: wrap;
+      }
+    }
+  }
+
+  [role="menu"][aria-label="Attach"],
+  [role="menu"]:has([role="menuitemradio"][aria-label="Enter to send"]) {
+    min-width: min(232px, calc(100vw - 24px));
+  }
+
+  [data-transcription="setup"]:has([data-channel-modes]) {
+    container-name: setup chat-input;
+    padding-top: 4px;
+    [data-slot="composer-context"] {
+      padding-inline: 8px;
+    }
+  }
+  /* The host measures the live caret and sets the offsets relative to
+     the writer. Keep the list out of the grid even in a short window. */
+  [data-ipad-mentions] {
+    position: absolute;
+    z-index: 45;
+    bottom: calc(100% + 4px);
+    left: 0;
+    padding: 4px;
+    width: min(304px, 100%);
+    max-height: min(254px, 35dvh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border-radius: var(--radius-xl);
+    border: 1px solid color-mix(in srgb, var(--foreground) 12%, transparent);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: var(--shadow-md);
+    [role="option"] {
+      min-height: var(--ipad-hit);
+      padding: 0 10px;
+      gap: 8px;
+      font-weight: 400;
+    }
+    legend {
+      position: static;
+      clip-path: none;
+      margin: 0;
+      width: auto;
+      height: auto;
+      padding: 6px 10px 4px;
+      color: var(--muted-foreground);
+      font-size: 12px;
+      font-weight: 500;
+      line-height: 16px;
+    }
+  }
+  &.dark [data-ipad-mentions] {
+    background: var(--muted);
+  }
+
+  /* Keep the last reply readable as the keyboard and context row appear. */
+  [data-slot="thread-list"] [data-slot="empty-header"] {
+    gap: 4px;
+    [data-slot="empty-title"] {
+      font-size: 16px;
+      font-weight: 600;
+    }
+  }
+  [data-slot="thread-row"] {
+    padding-block: 12px 4px;
+  }
+  [data-slot="thread-row-content"] {
+    gap: 6px;
+    > :is([data-slot="thread-body"], [data-slot="thread-row-folded-body"]) {
+      padding-top: 0;
+    }
+  }
+  /* Keep the 20-line preview and its two-line fade at tablet line height.
+     The expanded wrapper no longer has overflow-hidden. */
+  [data-slot="thread-row-folded-body"] > .overflow-hidden {
+    max-height: calc(20 * 24px);
+  }
+  [data-slot="root-post"] > [data-slot="thread-body"] {
+    padding-top: 8px;
+  }
+  :is([data-slot="thread-row-content"], [data-slot="root-post"])
+    > [data-slot="thread-body"],
+  [data-slot="thread-row-folded-body"] > div > [data-slot="thread-body"] {
+    font-size: 16px;
+    line-height: 24px;
+  }
+  [data-slot="root-post-section-tabs"] {
+    padding-top: 4px;
+    @container (width < 450px) {
+      [role="tab"] {
+        padding-inline: 4px;
+        gap: 4px;
+        svg {
+          display: none;
+        }
+      }
+    }
+  }
+  [data-slot="thread-row"]:has([data-slot="thread-row-parent-link"]) {
+    padding-top: 0;
+  }
   [data-slot="thread-row-header"] {
     flex-wrap: nowrap;
-    align-items: flex-start;
+    align-items: center;
+    min-height: 24px;
+    > div:last-child {
+      display: flex;
+      align-items: center;
+      margin-block: -10px;
+    }
   }
   [data-slot="thread-row-header"] [data-slot="thread-header"] {
     min-width: 0;
     flex: 1;
   }
   [data-slot="thread-row"] :where([aria-label^="More actions for "]) {
-    margin: -8px -6px;
+    margin: 0 -6px 0 0;
     width: 44px;
     height: 44px;
     color: var(--muted-foreground);
-  }
-  [data-slot="thread-row"] :where([aria-label^="More actions for "]) svg {
-    width: 17px;
-    height: 17px;
   }
   [data-slot="thread-header"] [data-slot="thread-author-name"] {
     font-weight: 500;
@@ -369,7 +736,7 @@ html[data-platform="ipad"] {
     margin-inline-start: -8px;
   }
   [data-slot="thread-row-actions"] {
-    padding-block: 2px 0;
+    padding-block: 0;
   }
   [data-slot="replier-stack"] > [data-slot="avatar"] {
     width: 20px;
@@ -386,8 +753,39 @@ html[data-platform="ipad"] {
   [data-slot="thread-actions"] [data-slot="unread-replies"] {
     background: var(--badge-blue);
   }
+  /* The date pill travels over the posts. Give it one line of clear
+     space so a wrapped sentence never has visible ends with a missing
+     middle. The actual in-flow divider stays above this backing. */
+  [data-slot="thread-list"]
+    .thread-posts:has(> [data-slot="conversation-day"])::before {
+    content: "";
+    display: block;
+    position: sticky;
+    top: 0;
+    z-index: 18;
+    height: var(--ipad-day-height, 44px);
+    margin-bottom: calc(-1 * var(--ipad-day-height, 44px));
+    background: var(--background);
+    pointer-events: none;
+  }
+  [data-slot="thread-list"]
+    [data-slot="conversation-day"]
+    [data-slot="separator"] {
+    position: relative;
+    z-index: 19;
+  }
   [data-slot="conversation-day"] {
-    min-height: 44px;
+    min-height: var(--ipad-day-height, 44px);
+  }
+  /* With a compact keyboard there may only be 54pt between the header
+     and the draft. Fit both the pinned day and New in that space. */
+  @media (height <= 410px) and (width < 544px) {
+    [data-slot="thread-list"] {
+      --ipad-day-height: 34px;
+      [data-slot="conversation-day"] :is([data-slot="date-divider"], .sticky) {
+        height: var(--ipad-day-height);
+      }
+    }
   }
   [data-slot="conversation-day"]
     [data-slot="date-divider"]
@@ -437,8 +835,6 @@ html[data-platform="ipad"] {
     margin: 12px 16px 0;
     scroll-margin-block-start: calc(var(--reply-tabs-height, 0px) + 12px);
   }
-  [data-slot="reply-list"] > button[aria-expanded],
-  [data-slot="root-post-reactions"]:has(> [data-variant="outline"]) > button,
   [data-request-id][data-status="pending"]
     [data-slot="item-footer"]
     fieldset

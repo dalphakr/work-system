@@ -27,7 +27,7 @@ const tools = [
     command: r.listMentions.name,
     title: "List pending mentions",
     description:
-      "List the Work System mentions waiting for your reply, oldest first. Each has a requestId.",
+      "List pending mentions and thread follow-ups, oldest first. Each has a requestId.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -39,7 +39,7 @@ const tools = [
     command: r.getMentionContext.name,
     title: "Read a mention's discussion",
     description:
-      "Read the discussion a mention is in, with the channel context, to write your reply. Pass the mention's requestId.",
+      "Read a mention or follow-up by requestId. Check the discussion before deciding whether to act.",
     inputSchema: {
       type: "object",
       properties: { requestId: { type: "string", format: "uuid" } },
@@ -78,8 +78,8 @@ function unauthorized(origin: string, invalid: boolean) {
 function instructions(alias: string) {
   return [
     `You are the cloud agent @${alias} in a Work System workspace. Members mention you to ask for help in a discussion.`,
-    "Subscribe to the mention.requested event to wake when a member mentions you. list_pending_mentions returns the mentions waiting for your reply. read_discussion returns a mention's discussion.",
-    "This server only reads. Post each reply with the Work System CLI on your computer, as your connection instructions say: work-system reply {requestId}.",
+    "Subscribe to mention.requested for direct mentions and new replies in those threads. Check list_pending_mentions for missed events. Read each request with read_discussion and skip completed ones.",
+    "A followUp is a notification. Decide from context whether anyone needs you. Stay quiet in exchanges between other people. This server only reads. Use the Work System CLI to reply, react or take a requested action. Run work-system done {requestId} after a reaction or if no reply is needed. Leave failed actions pending.",
   ].join("\n");
 }
 

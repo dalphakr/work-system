@@ -573,6 +573,96 @@ function signedBy(entry, key) {
 }
 
 // 04 9-17, P-271: a mention wakes the Agent's service through MCP Events.
+test("an answered thread delivers a follow-up once through MCP and polling", async (t) => {
+  const w = await workspace(t);
+  const outside = await outsideParties(t);
+  const dot = await w.addAgent(w.a, "Dot");
+  const second = await w.addAgent(w.a, "Other");
+  const token = (await w.grant(w.a, dot.id)).access_token;
+  const key = whsec();
+  const subscription = await w.mcp(token, "events/subscribe", {
+    name: "mention.requested",
+    arguments: {},
+    cursor: null,
+    delivery: { mode: "webhook", url: hooks + "/thread", secret: key },
+  });
+  const cli = (name, input, agent = dot) =>
+    w.command(name, input, "Bearer " + agent.credential);
+  const status = (await cli("cloudAgent.deliveryStatus", {})).body;
+  assert.equal(status.authorized, true);
+  assert.deepEqual(status.subscriptions, [
+    {
+      id: subscription.body.result.id,
+      refreshBefore: subscription.body.result.refreshBefore,
+    },
+  ]);
+  const unrelated = (await cli("cloudAgent.deliveryStatus", {}, second)).body;
+  assert.equal(unrelated.authorized, false);
+  assert.deepEqual(unrelated.subscriptions, []);
+  const mention = "[@Dot](agent://" + dot.id + ")";
+  const root = await w.invoke(w.b, "thread.create", {
+    channelId: w.general,
+    body: mention + " Hi!",
+  });
+  const [request] = (await cli("cloudAgent.listMentions", {})).body.mentions;
+  assert.equal(request.followUp, undefined);
+  assert.equal(
+    (
+      await cli("thread.replyToAgentMention", {
+        requestId: request.requestId,
+        body: "Hello!",
+      })
+    ).status,
+    200,
+  );
+  const add = (body) =>
+    w.invoke(w.b, "thread.create", {
+      channelId: w.general,
+      parentThreadId: root.id,
+      body,
+    });
+  const follow = await add("Please react to the original post.");
+  await deliverDueEvents(w.db, w.secret);
+  const sent = outside.sent("/thread");
+  assert.equal(sent.length, 1);
+  assert.ok(signedBy(sent[0], key));
+  const { data } = sent[0].json;
+  assert.equal(data.threadId, follow.id);
+  assert.equal(data.followUp, true);
+  assert.deepEqual((await cli("cloudAgent.listMentions", {})).body.mentions, [
+    data,
+  ]);
+  const input = { requestId: data.requestId };
+  const discussion = await w.mcp(token, "tools/call", {
+    name: "read_discussion",
+    arguments: input,
+  });
+  assert.equal(discussion.body.result.structuredContent.followUp, true);
+  assert.equal(
+    (await cli("cloudAgent.completeMention", input, second)).status,
+    404,
+  );
+  assert.equal((await cli("cloudAgent.completeMention", input)).status, 200);
+  assert.deepEqual(
+    (await cli("cloudAgent.listMentions", {})).body.mentions,
+    [],
+  );
+  const direct = await add(mention + " Is Friday still open?");
+  await deliverDueEvents(w.db, w.secret);
+  assert.equal(outside.sent("/thread").length, 2);
+  const last = outside.sent("/thread")[1].json.data;
+  assert.equal(last.threadId, direct.id);
+  assert.equal(last.followUp, undefined);
+  await w.mcp(token, "events/unsubscribe", {
+    name: "mention.requested",
+    arguments: {},
+    delivery: { url: hooks + "/thread" },
+  });
+  const polling = (await cli("cloudAgent.deliveryStatus", {})).body;
+  assert.equal(polling.authorized, true);
+  assert.deepEqual(polling.subscriptions, []);
+});
+
 test("04 9-17: a cloud Agent's mentions reach its subscribed service as signed MCP Events", async (t) => {
   const w = await workspace(t);
   const outside = await outsideParties(t);

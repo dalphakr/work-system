@@ -539,6 +539,18 @@ export function ArchiveChannel({
   );
 }
 
+function ordinaryChannel(room: ConversationChannel) {
+  return room.type === "workspace" || room.type === "project";
+}
+
+// Older servers include inactive accounts in both fields of channel.get.
+// Directory rows only have a count. Direct conversations retain their peers.
+export function channelMemberCount(room: ConversationChannel) {
+  if (ordinaryChannel(room) && room.participants.length)
+    return room.participants.filter((person) => person.active).length;
+  return room.memberCount;
+}
+
 /**
  * Members of a channel (01 참여자 Dialog). Participants add people who may
  * join it and haven't (C-08).
@@ -613,7 +625,9 @@ export function ChannelMembers({
           <DialogHeader>
             <DialogTitle>
               Members{" "}
-              <span className="text-muted-foreground">{room.memberCount}</span>
+              <span className="text-muted-foreground">
+                {channelMemberCount(room)}
+              </span>
             </DialogTitle>
           </DialogHeader>
           <DialogBody>
@@ -638,9 +652,12 @@ export function ChannelMembers({
   const email = (id: string) =>
     people.data?.members.find((member) => member.id === id)?.email ?? "";
   // Until the list arrives, the participants the channel already knows show.
-  const list =
+  const participants =
     members.data ??
     room.participants.map((person) => ({ ...person, email: email(person.id) }));
+  const list = ordinaryChannel(room)
+    ? participants.filter((person) => person.active)
+    : participants;
   const joined = new Set(list.map((person) => person.id));
   const search = query.trim().toLowerCase();
   const shown = list
@@ -663,10 +680,9 @@ export function ChannelMembers({
     }));
   // canPost already folds in joining, archiving and project access, the same
   // checks channel.addMembers makes (C-08, C-10).
-  const canAdd =
-    room.canPost && (room.type === "workspace" || room.type === "project");
-  // MembersDialog has no slot for a failed add yet, so a picked person stays
-  // listed with the reason in place of their email.
+  const canAdd = room.canPost && ordinaryChannel(room);
+  // A deactivation racing a selection leaves a disabled explanation for
+  // this attempt only. It never contributes to the roster or its count.
   const candidates = canAdd
     ? (people.data?.members ?? [])
         .filter(
@@ -679,6 +695,9 @@ export function ChannelMembers({
           id: member.id,
           name: member.name,
           email: notes[member.id] ?? member.email,
+          disabled:
+            !member.active ||
+            (eligibleIds !== undefined && !eligibleIds.has(member.id)),
           avatarSrc: member.avatar ?? undefined,
         }))
     : undefined;
@@ -686,7 +705,7 @@ export function ChannelMembers({
     <MembersDialog
       open
       onOpenChange={onOpenChange}
-      memberCount={members.data?.length ?? room.memberCount}
+      memberCount={members.data ? list.length : channelMemberCount(room)}
       members={shown}
       agents={shownAgents}
       query={query}

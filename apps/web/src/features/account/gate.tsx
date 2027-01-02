@@ -9,6 +9,7 @@ import { ResetPasswordScreen } from "@work-system/ui/screens/account/reset-passw
 import type { SignInNotice } from "@work-system/ui/screens/account/sign-in-screen";
 import { useContext, useState } from "react";
 import type { AuthScreenProps } from "../../feature";
+import { useTabletAccessFocus } from "../../ipad/access-focus";
 import { TabletRecovery } from "../../ipad/recovery-context";
 import { workspaceOrigin } from "../../registered-workspaces";
 import { JoinWorkspace, messageError, OwnerSetup, SignIn } from "./access-form";
@@ -35,6 +36,7 @@ export function AccountGate(props: AuthScreenProps) {
   );
 }
 function PublicGate(props: AuthScreenProps & { notice?: SignInNotice }) {
+  useTabletAccessFocus("account");
   const recovery = useContext(TabletRecovery);
   const address = workspaceOrigin();
   const info = useQuery({

@@ -166,7 +166,10 @@ test("04 Path 1 adds a model in place and restricts workspace credentials to its
       return model;
     }
     const openAddAgent = (page: Page) =>
-      page.getByRole("button", { name: "Add agent", exact: true }).click();
+      page
+        .locator('[data-slot="tab-header"]:visible')
+        .getByRole("button", { name: "Add agent", exact: true })
+        .click();
     const shot = (page: Page, label: string) =>
       page.screenshot({
         path: info.outputPath(`${label}.png`),

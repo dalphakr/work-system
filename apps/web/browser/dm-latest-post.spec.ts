@@ -7,6 +7,7 @@ import { settingsCommands } from "@work-system/protocol/account-settings";
 import { conversationCommands as c } from "@work-system/protocol/conversations";
 import { invoke, setupAccounts } from "../../../tests/e2e/setup-accounts";
 import { test } from "../../../tests/e2e/workspace";
+import { showWorkspaceSidebar } from "./workspace-sidebar-fixture";
 
 test("DM rows show the latest post and follow new posts without a reload", async ({
   browser,
@@ -172,10 +173,7 @@ test("DM rows show the latest post and follow new posts without a reload", async
       .filter({ hasText: "please check the venue" });
     await expect(note).toBeVisible();
     const tabCount = await tabs.count();
-    await note
-      .getByRole("button")
-      .first()
-      .click({ button: "middle" });
+    await note.getByRole("button").first().click({ button: "middle" });
     await expect(tabs).toHaveCount(tabCount + 1);
     await expect(activeTab).toContainText("Invited Member");
     await expect(note).toBeVisible();
@@ -187,6 +185,7 @@ test("DM rows show the latest post and follow new posts without a reload", async
     await expect(row("Invited Member")).toBeVisible();
     for (const width of [710, 480]) {
       await page.setViewportSize({ width, height: 900 });
+      await showWorkspaceSidebar(page);
       await expect(row("Invited Member")).toBeVisible();
       await capture(`04-light-${width}.png`);
     }
@@ -194,6 +193,7 @@ test("DM rows show the latest post and follow new posts without a reload", async
     await page.evaluate(() => document.documentElement.classList.add("dark"));
     for (const width of [1424, 710, 480]) {
       await page.setViewportSize({ width, height: 900 });
+      await showWorkspaceSidebar(page);
       await expect(row("Invited Member")).toBeVisible();
       await capture(`05-dark-${width}.png`);
     }

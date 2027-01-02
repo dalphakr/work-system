@@ -8,10 +8,14 @@ import {
 import type { z } from "zod";
 import { deviceInput } from "./device.ts";
 import { allowIPadCommand, filterIPadCommandResult } from "./ipad/builtins.ts";
+import { padAction } from "./ipad/native.ts";
 import { isIPad } from "./ipad/platform.ts";
 import {
   checkTabletNavigation,
+  readForStartup,
+  returningToTablet,
   tabletRequestSignal,
+  visibleReadSignal,
 } from "./ipad/session-requests.ts";
 
 export class CommandError extends Error {
@@ -71,6 +75,80 @@ export async function requestCommand(
   signal?: AbortSignal,
 ): Promise<unknown> {
   signal = tabletRequestSignal(signal);
+  // The native session tries its offline cache after 15 seconds. Also
+  // bound the loopback read itself, including a partially delivered body.
+  if (isIPad() && (name === "server.getInfo" || name === "me.get")) {
+    return readForStartup(signal, 25000, (bounded) =>
+      sendCommand(name, input, bounded),
+    );
+  }
+  if (isIPad() && signal && wakeReads.has(name)) {
+    return readAfterWake(name, input, signal);
+  }
+  return sendCommand(name, input, signal);
+}
+
+// Only repeat these read-only operations, never arbitrary POSTs. A failed
+// navigation verdict otherwise stays failed until the user reopens each tab.
+const wakeReads = new Set([
+  "channel.list",
+  "channel.get",
+  "projects.list",
+  "navigation.checkLocations",
+  "thread.listInChannel",
+  "thread.get",
+]);
+let repairing: Promise<unknown> | undefined;
+
+async function readAfterWake(
+  name: string,
+  input: unknown,
+  signal: AbortSignal,
+) {
+  const delays = [180, 600, 1600];
+  // A tentative switch only suspends visible reads. If it is refused,
+  // the original workspace still owns its running requests. Bind retries
+  // to the old selection, and let document retirement cancel all requests.
+  const selection = visibleReadSignal();
+  const waking = returningToTablet();
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      const attemptSignal =
+        attempt && selection ? AbortSignal.any([signal, selection]) : signal;
+      attemptSignal.throwIfAborted();
+      const result = await sendCommand(name, input, attemptSignal);
+      attemptSignal.throwIfAborted();
+      return result;
+    } catch (error) {
+      signal.throwIfAborted();
+      selection?.throwIfAborted();
+      const delay = delays[attempt];
+      if (
+        delay === undefined ||
+        !(error instanceof CommandError) ||
+        (!waking && !returningToTablet()) ||
+        !(
+          serverUnreachable(error) ||
+          error.code === "cancelled" ||
+          (error.code === "http_error" && error.status === 403)
+        )
+      )
+        throw error;
+      if (error.status === 0 || error.status === 403) {
+        if (!repairing)
+          repairing = padAction("restoreTransport")
+            .catch(() => false)
+            .finally(() => {
+              repairing = undefined;
+            });
+      }
+      await new Promise<void>((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
+async function sendCommand(name: string, input: unknown, signal?: AbortSignal) {
   if (isIPad() && !allowIPadCommand(name, input))
     throw new CommandError(
       "forbidden",

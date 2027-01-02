@@ -1,4 +1,3 @@
-import { Badge } from "@work-system/ui/components/ui/badge";
 import { Button } from "@work-system/ui/components/ui/button";
 import { Checkbox } from "@work-system/ui/components/ui/checkbox";
 import {
@@ -10,7 +9,6 @@ import {
 } from "@work-system/ui/components/ui/dialog";
 import {
   Field,
-  FieldDescription,
   FieldLabel,
   FieldSet,
 } from "@work-system/ui/components/ui/field";
@@ -25,7 +23,7 @@ import {
 } from "@work-system/ui/components/ui/select";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
 import { cn } from "@work-system/ui/lib/utils";
-import { BotIcon, PlusIcon, RotateCwIcon } from "lucide-react";
+import { PlusIcon, RotateCwIcon } from "lucide-react";
 import { useId } from "react";
 import type { HarnessConnection } from "./agents-screen";
 
@@ -44,13 +42,9 @@ export interface AddAgentModel {
   registered?: boolean;
   /** Why the harness can't run it, for example `Claude Code can't run this model.` (rule 1-11). */
   unavailableReason?: string;
-  /** Reasoning efforts the model supports, as in Models. Leave it out for a model without effort levels. */
-  efforts?: ReadonlyArray<string>;
-  /** Default effort of the new Agent (rule 1-10). Leave it out to use the harness default. */
-  effort?: string;
 }
 
-/** The models of one AI Model, such as `ChatGPT · jinsu@teamname.com`. */
+/** Models from the same connection. */
 export interface AddAgentModelGroup {
   id: string;
   label: string;
@@ -66,8 +60,6 @@ export interface AddAgentDialogContentProps {
   /** Personal models and the workspace models the member added, with use turned on (rule 1-5). */
   modelGroups: ReadonlyArray<AddAgentModelGroup>;
   onModelCheckedChange?: (modelId: string, checked: boolean) => void;
-  /** Draws the Effort column. Called with one of the model's `efforts`. */
-  onModelEffortChange?: (modelId: string, effort: string) => void;
   /** Starts the harness sign-in when its connection is not ready (rule 1-3). Also `Try again`. */
   onSignIn?: () => void;
   /** Ends the running sign-in command (`harness.cancelSignIn`). */
@@ -160,7 +152,6 @@ export function AddAgentDialogContent({
   onPrefixChange,
   modelGroups,
   onModelCheckedChange,
-  onModelEffortChange,
   onSignIn,
   onCancelSignIn,
   onAddModel,
@@ -172,18 +163,20 @@ export function AddAgentDialogContent({
   const prefixFieldId = useId();
   const harness = harnesses.find((item) => item.id === harnessId);
   const ready = harness?.connection.state === "ready";
-  const newAgentNames = modelGroups.flatMap((group) =>
-    group.models
-      .filter((model) => model.checked && !model.registered)
-      .map((model) => `${prefix.trim()} ${model.alias}`),
-  );
-  const hasModels = modelGroups.some((group) => group.models.length > 0);
-  // Models the harness can't run stay listed with their reasons, so Add model shows under them (rules 1-5, 1-11).
-  const hasUsableModel = modelGroups.some((group) =>
-    group.models.some((model) => model.unavailableReason === undefined),
-  );
-  // The Effort column only has controls when a model can be chosen.
-  const showsEffortColumn = ready && hasUsableModel;
+  // Only show the technical ID when the display name is ambiguous.
+  const names = new Set<string>();
+  const repeated = new Set<string>();
+  let selectedCount = 0;
+  let hasUsableModel = false;
+  for (const group of modelGroups) {
+    for (const model of group.models) {
+      if (names.has(model.alias)) repeated.add(model.alias);
+      names.add(model.alias);
+      if (model.unavailableReason !== undefined) continue;
+      hasUsableModel = true;
+      if (model.checked && !model.registered) selectedCount++;
+    }
+  }
   const addModelNotice = (
     <div className="flex items-center gap-2 rounded-lg border p-3 text-sm">
       <span className="min-w-0 flex-1 text-muted-foreground">
@@ -206,7 +199,7 @@ export function AddAgentDialogContent({
         onCancelSignIn={onCancelSignIn}
       />
     );
-  } else if (!hasModels) {
+  } else if (names.size === 0) {
     models = addModelNotice;
   } else {
     models = (
@@ -214,9 +207,11 @@ export function AddAgentDialogContent({
         <div className="flex max-h-72 flex-col gap-3 overflow-y-auto">
           {modelGroups.map((group) => (
             <div key={group.id} className="flex flex-col gap-1">
-              <span className="text-xs font-medium text-muted-foreground">
-                {group.label}
-              </span>
+              {modelGroups.length > 1 && group.label !== harness?.name && (
+                <span className="wrap-anywhere text-xs font-medium text-muted-foreground">
+                  {group.label}
+                </span>
+              )}
               <ul className="flex flex-col rounded-lg border">
                 {group.models.map((model) => (
                   <ModelRow
@@ -225,10 +220,7 @@ export function AddAgentDialogContent({
                     onCheckedChange={(checked) =>
                       onModelCheckedChange?.(model.id, checked)
                     }
-                    onEffortChange={
-                      onModelEffortChange &&
-                      ((effort) => onModelEffortChange(model.id, effort))
-                    }
+                    showModelId={repeated.has(model.alias)}
                   />
                 ))}
               </ul>
@@ -283,31 +275,8 @@ export function AddAgentDialogContent({
           />
         </Field>
         <FieldSet className="gap-2">
-          {/* pr-3 lines the column names up with the row controls inside the list's padding. */}
-          <div className="flex items-center gap-3 pr-3 text-sm font-medium">
-            <span className="flex-1">Models</span>
-            {showsEffortColumn && onModelEffortChange && (
-              <span className="w-28 font-normal text-muted-foreground">
-                Effort
-              </span>
-            )}
-          </div>
+          <legend className="text-sm font-medium">Models</legend>
           {models}
-          {ready && newAgentNames.length > 0 && (
-            <div className="flex flex-col gap-1">
-              <div className="flex flex-wrap items-center gap-1">
-                {newAgentNames.map((name) => (
-                  <Badge key={name} variant="outline">
-                    <BotIcon />
-                    {name}
-                  </Badge>
-                ))}
-              </div>
-              <FieldDescription>
-                Agent names use each model's alias. Change aliases in Models.
-              </FieldDescription>
-            </div>
-          )}
         </FieldSet>
       </DialogBody>
       <DialogFooter>
@@ -315,13 +284,11 @@ export function AddAgentDialogContent({
           Cancel
         </Button>
         <Button
-          disabled={
-            !ready || newAgentNames.length === 0 || !prefix.trim() || adding
-          }
+          disabled={!ready || selectedCount === 0 || !prefix.trim() || adding}
           onClick={onAdd}
         >
           {adding && <Spinner data-icon="inline-start" />}
-          Add
+          {selectedCount > 1 ? `Add ${selectedCount} agents` : "Add"}
         </Button>
       </DialogFooter>
     </DialogContent>
@@ -331,15 +298,14 @@ export function AddAgentDialogContent({
 function ModelRow({
   model,
   onCheckedChange,
-  onEffortChange,
+  showModelId,
 }: {
   model: AddAgentModel;
   onCheckedChange: (checked: boolean) => void;
-  onEffortChange?: (effort: string) => void;
+  showModelId: boolean;
 }) {
   const id = useId();
   const disabled = model.registered || model.unavailableReason !== undefined;
-  const efforts = model.efforts ?? [];
   return (
     <li className="flex items-center gap-3 border-b px-3 py-2 last:border-b-0">
       <Checkbox
@@ -348,7 +314,11 @@ function ModelRow({
         disabled={disabled}
         onCheckedChange={onCheckedChange}
       />
-      <label htmlFor={id} className="flex min-w-0 flex-1 flex-col">
+      <label
+        htmlFor={id}
+        title={model.modelId}
+        className="flex min-w-0 flex-1 flex-col"
+      >
         <span
           className={cn(
             "wrap-anywhere text-sm font-medium",
@@ -357,9 +327,11 @@ function ModelRow({
         >
           {model.alias}
         </span>
-        <span className="break-all font-mono text-xs text-muted-foreground">
-          {model.modelId}
-        </span>
+        {showModelId && model.alias !== model.modelId && (
+          <span className="break-all font-mono text-xs text-muted-foreground">
+            {model.modelId}
+          </span>
+        )}
         {model.registered && (
           <span className="text-xs text-muted-foreground">
             Already added to this harness.
@@ -371,33 +343,6 @@ function ModelRow({
           </span>
         )}
       </label>
-      {!disabled && onEffortChange && efforts.length > 0 && (
-        <Select
-          items={efforts.map((effort) => ({ value: effort, label: effort }))}
-          value={model.effort ?? null}
-          disabled={!model.checked}
-          onValueChange={(value) => {
-            const effort = efforts.find((candidate) => candidate === value);
-            if (effort) onEffortChange(effort);
-          }}
-        >
-          <SelectTrigger
-            aria-label={`Default effort for ${model.alias}`}
-            className="w-28"
-          >
-            <SelectValue placeholder="Default" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectGroup>
-              {efforts.map((effort) => (
-                <SelectItem key={effort} value={effort}>
-                  {effort}
-                </SelectItem>
-              ))}
-            </SelectGroup>
-          </SelectContent>
-        </Select>
-      )}
     </li>
   );
 }

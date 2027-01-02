@@ -12,6 +12,7 @@ import { channels, threads } from "@work-system/db/schema/conversations";
 import { and, asc, count, eq, gt, isNull, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { context } from "../../context.ts";
+import { CloudAgentActor } from "../../registry.ts";
 import { decrypt, encrypt } from "../../sealed-value.ts";
 import { cloudAgentCanRead } from "../conversations/cloud-agent-access.ts";
 import { cloudAgentRole } from "./index.ts";
@@ -41,6 +42,7 @@ const mentionPayload = {
   type: "object",
   properties: {
     requestId: { type: "string" },
+    followUp: { type: "boolean" },
     threadId: { type: "string" },
     channel: {
       type: "object",
@@ -68,9 +70,9 @@ const mentionPayload = {
 export const eventDefinitions = [
   {
     name: mentionEvent,
-    title: "Mention waiting for your reply",
+    title: "New mention or thread follow-up",
     description:
-      "A member mentioned you in Work System and waits for your reply. Read the discussion with read_discussion, then reply with the Work System CLI: work-system reply {requestId}.",
+      "Read the discussion with read_discussion. A follow-up may need a reply, a reaction, another requested action or no response. Use the Work System CLI to finish the request.",
     delivery: ["webhook"],
     inputSchema: {
       type: "object",
@@ -344,6 +346,9 @@ async function eventData(db: Transaction, { subscription, delivery }: Due) {
       and(
         eq(mentions.requestId, delivery.requestId),
         eq(mentions.agentId, subscription.cloudAgentId),
+        eq(mentions.memberId, cloudAgents.memberId),
+        eq(mentions.workspaceId, subscription.workspaceId),
+        eq(cloudAgents.workspaceId, subscription.workspaceId),
         eq(mentions.completed, false),
         isNull(mentions.cancelledAt),
         eq(cloudAgents.status, "connected"),
@@ -352,12 +357,13 @@ async function eventData(db: Transaction, { subscription, delivery }: Due) {
       ),
     );
   if (!row) return null;
-  const ctx = context(db, {
-    workspaceId: row.agent.workspaceId,
-    memberId: row.agent.memberId,
-    agentId: row.agent.id,
-    role: cloudAgentRole(row.member.role, row.agent.permission),
-  });
+  const ctx = context(
+    db,
+    new CloudAgentActor(
+      row.agent,
+      cloudAgentRole(row.member.role, row.agent.permission),
+    ),
+  );
   if (!(await cloudAgentCanRead(ctx, row.agent, row.thread, true))) return null;
   const [channel] = await db
     .select({ id: channels.id, name: channels.name })

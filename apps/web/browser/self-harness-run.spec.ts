@@ -209,6 +209,7 @@ test(
       // Register from the dialog with a personal device model and no ChatGPT plan.
       await page.goto("/#/agents");
       await page
+        .locator('[data-slot="tab-header"]:visible')
         .getByRole("button", { name: "Add agent", exact: true })
         .click();
       const dialog = page.getByRole("dialog", { name: "Add agent" });

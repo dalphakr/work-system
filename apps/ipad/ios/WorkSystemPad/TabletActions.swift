@@ -130,9 +130,11 @@ import UniformTypeIdentifiers
 @MainActor final class TabletNotices: NSObject, UNUserNotificationCenterDelegate {
     static let shared = TabletNotices()
     private var account: String?
+    private var attachedScope: (origin: String, member: PadAccount)?
     private weak var owner: PadController?
     private var sessionID: String?
     private var activation = NoticeActivation()
+    private var incomingTap: Task<Void, Never>?
     private var previewsEnabled: Bool?
     private var replay = NoticeReplay()
     private var generation = 0
@@ -140,6 +142,7 @@ import UniformTypeIdentifiers
     private var deferredSync: Task<Void, Never>?
     private var expiry: Task<Void, Never>?
     private var prompted = false
+    private var authorizing = false
     private static let receiptKey = "ipad.notice-receipts.v1"
     private var receipts = NoticeReceipts(recent: UserDefaults.standard.stringArray(forKey: TabletNotices.receiptKey) ?? [])
     var liveSession: PadSession? { owner?.session }
@@ -158,9 +161,12 @@ import UniformTypeIdentifiers
     })
 
     private func pushChanged(_ session: String) {
-        guard sessionID == session, let owner, let web = owner.browser, owner.allows(web.url),
-              (try? PadVault.load().active?.noticeSession) == session else { return }
-        web.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-push-changed')); void 0")
+        guard sessionID == session, let client = liveSession else { return }
+        Task {
+            guard await client.currentNoticeSession(session), sessionID == session, liveSession === client,
+                  let owner, let web = owner.browser, owner.allows(web.url) else { return }
+            _ = try? await web.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-push-changed')); void 0")
+        }
     }
 
     func enterForeground() {
@@ -174,17 +180,7 @@ import UniformTypeIdentifiers
 
     func resumeNotices() {
         guard UIApplication.shared.applicationState == .active else { return }
-        if let vault = try? PadVault.load(), let record = push.binding,
-           !record.matches(vault.active?.noticeSession) {
-            if let previous = vault.saved.first(where: { record.matches($0.noticeFingerprint) }) {
-                push.end(previous)
-            } else {
-                push.discard()
-                UIApplication.shared.unregisterForRemoteNotifications()
-                clearDeliveries()
-            }
-        }
-        sync()
+        Task { await sync() }
         reconcile()
         openIfReady()
     }
@@ -209,6 +205,12 @@ import UniformTypeIdentifiers
         if settings.authorizationStatus == .notDetermined, prompt, !prompted,
            UIApplication.shared.applicationState == .active, !Task.isCancelled {
             prompted = true
+            authorizing = true
+            let controller = owner
+            defer {
+                authorizing = false
+                if controller === owner { controller?.checkSurface() }
+            }
             do { _ = try await center.requestAuthorization(options: [.alert, .badge, .sound]) }
             catch { prompted = false; throw error }
             settings = await center.notificationSettings()
@@ -226,19 +228,33 @@ import UniformTypeIdentifiers
         deferredSync?.cancel()
         deferredSync = Task {
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-            sync(allowPrompt: false)
+            await sync(allowPrompt: false)
         }
     }
 
     @discardableResult
-    func sync(allowPrompt: Bool = true) -> Bool {
+    func sync(allowPrompt: Bool = true) async -> Bool {
         deferredSync?.cancel()
         deferredSync = nil
-        guard let owner, let client = owner.session, let web = owner.browser, !web.isLoading,
-              owner.allows(web.url), let row = try? PadVault.load().active,
-              let token = row.noticeSession, token == sessionID, let member = row.account else { return false }
+        guard owner != nil || push.binding != nil else { return false }
         capture += 1
         let request = capture
+        let record = push.binding
+        guard let vault = try? await PadVault.read(), request == capture else { return false }
+        // Retire a previous account before a new capture can replace its
+        // binding. This also runs on cold launch without a mounted owner.
+        if let record, record == push.binding, !record.matches(vault.active?.noticeSession) {
+            if let previous = vault.saved.first(where: { record.matches($0.noticeFingerprint) }) {
+                push.end(previous)
+            } else {
+                push.discard()
+                UIApplication.shared.unregisterForRemoteNotifications()
+                clearDeliveries()
+            }
+        }
+        guard let owner, let client = owner.session, let web = owner.browser, !web.isLoading,
+              owner.allows(web.url), let row = vault.active,
+              let token = row.noticeSession, token == sessionID, let member = row.account else { return false }
         NoticePreferences.capture(in: web, origin: row.origin, member: member) { [weak owner, weak web] device in
             guard self.capture == request, let owner, let web, self.owner === owner,
                   owner.browser === web, owner.allows(web.url), self.sessionID == token else { return }
@@ -250,9 +266,8 @@ import UniformTypeIdentifiers
             self.previewsEnabled = device?.previews == true
             guard let device else { self.push.unreadable(row); return }
             self.push.sync(.init(row: row, device: device, timeZone: .current, current: { [weak self] in
-                guard self?.sessionID == token, self?.liveSession === client,
-                      (try? PadVault.load().active?.noticeSession) == token else { return false }
-                return await client.permitsNotices(token)
+                guard await client.currentNoticeSession(token) else { return false }
+                return self?.sessionID == token && self?.liveSession === client
             }, permission: { [weak self] prompt in
                 guard let self else { throw PadFailure.expired }
                 return try await self.permission(prompt: prompt)
@@ -290,6 +305,7 @@ import UniformTypeIdentifiers
         owner = controller
         sessionID = row.noticeSession
         account = row.noticeAccount
+        attachedScope = row.account.map { (row.origin, $0) }
         expiry?.cancel()
         if let end = row.expires, let token = row.noticeSession {
             expiry = Task {
@@ -306,8 +322,9 @@ import UniformTypeIdentifiers
 
     func prepareForBackground() {
         reconciliation?.cancel()
-        guard let owner, let account else { return }
-        BackgroundNotices.shared.prepare(owner: owner, account: account)
+        guard !authorizing, let owner, let attachedScope, let sessionID else { return }
+        BackgroundNotices.shared.prepare(owner: owner, session: sessionID,
+                                         origin: attachedScope.origin, member: attachedScope.member)
     }
 
     private func status() async -> String {
@@ -323,6 +340,7 @@ import UniformTypeIdentifiers
         reconciliation?.cancel()
         expiry?.cancel()
         account = nil
+        attachedScope = nil
         sessionID = nil
         previewsEnabled = nil
         replay.resume()
@@ -330,6 +348,7 @@ import UniformTypeIdentifiers
     }
 
     private func clearDeliveries() {
+        incomingTap?.cancel()
         activation = NoticeActivation()
         systemNotices.removeAll()
         BackgroundNotices.shared.cancel()
@@ -352,9 +371,9 @@ import UniformTypeIdentifiers
         let settings = await center.notificationSettings()
         try Task.checkCancellation()
         guard settings.permitsNotice, let identity = registration.noticeAccount,
-              let session = registration.noticeSession, await client.permitsNotices(session),
-              !Task.isCancelled, revision == generation, valid(),
-              try PadVault.load().active?.noticeSession == session else { return }
+              let session = registration.noticeSession, try await PadVault.read().active?.noticeSession == session,
+              await client.permitsNotices(session),
+              !Task.isCancelled, revision == generation, valid() else { return }
         let identifier = identity + "." + banner.id
         guard claim(identifier),
               replay.permits(banner.id, remote: push.ownsBackground(session),
@@ -374,7 +393,7 @@ import UniformTypeIdentifiers
             throw error
         }
         // Logout, expiry and workspace replacement can race an in-flight add.
-        if (try? PadVault.load().active?.noticeSession) != session || generation != revision {
+        if !(await client.currentNoticeSession(session)) || generation != revision {
             center.removePendingNotificationRequests(withIdentifiers: [identifier])
             center.removeDeliveredNotifications(withIdentifiers: [identifier])
         }
@@ -411,10 +430,10 @@ import UniformTypeIdentifiers
         case "notices.permission":
             // Keep explicit opt-in to local banners available on old servers.
             _ = try await permission(prompt: true)
-            sync()
+            await sync()
             return await status()
         case "notices.pushStatus": return push.state(for: token).rawValue
-        case "notices.pushRetry": return sync(allowPrompt: false)
+        case "notices.pushRetry": return await sync(allowPrompt: false)
         case "notices.sync": settingsChanged()
         case "notices.online": resumeNotices()
         case "notices.opened":
@@ -471,7 +490,7 @@ import UniformTypeIdentifiers
         }
     }
 
-    func observed(command: String, input: Data, status: Int, data: Data, session: String) {
+    func observed(command: String, input: Data, status: Int, data: Data, session: String) async {
         guard session == sessionID, let params = try? padObject(input) else { return }
         if command == "notification.get", let id = params["id"] as? String, !(200..<300).contains(status) {
             activation.failed(id, status: status)
@@ -487,13 +506,13 @@ import UniformTypeIdentifiers
             // read elsewhere. An inbox filter or a cursor cannot prove it.
             if !systemNotices.isEmpty, notes.count < 100, params["limit"] as? Int == 100,
                params["offset"] as? Int == 0, Set(params.keys) == ["filter", "limit", "offset"],
-               let row = try? PadVault.load().active, row.noticeSession == session {
+               let row = try? await PadVault.read().active, row.noticeSession == session, session == sessionID {
                 remove(Array(systemNotices.subtracting(notes.map(\.id))), row: row)
             }
             openIfReady()
         case "notification.markRead":
-            if let ids = params["ids"] as? [String], let row = try? PadVault.load().active,
-               row.noticeSession == session { remove(ids, row: row) }
+            if let ids = params["ids"] as? [String], let row = try? await PadVault.read().active,
+               row.noticeSession == session, session == sessionID { remove(ids, row: row) }
         case "notification.markAllRead": reconcile()
         default: break
         }
@@ -510,7 +529,7 @@ import UniformTypeIdentifiers
             return
         }
         Task { @MainActor in
-            guard let row = try? PadVault.load().active, self.sessionID == row.noticeSession,
+            guard let row = try? await PadVault.read().active, self.sessionID == row.noticeSession,
                   tap.matches(row, current: nil) else { completionHandler([]); return }
             completionHandler([.banner,.list,.sound,.badge])
         }
@@ -529,31 +548,36 @@ import UniformTypeIdentifiers
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               let tap = NoticeTap(request.content.userInfo, remote: request.trigger is UNPushNotificationTrigger),
               activation.pending != tap else { return }
-        if let vault = try? PadVault.load() {
-            guard let row = vault.active, tap.matches(row, current: push.binding) else { return }
+        // Preserve tap order even if the vault is locked or slow.
+        incomingTap?.cancel()
+        incomingTap = Task {
+            if let vault = try? await PadVault.read() {
+                guard let row = vault.active, tap.matches(row, current: push.binding) else { return }
+            }
+            guard !Task.isCancelled else { return }
+            activation.receive(tap)
+            openIfReady()
         }
-        activation.receive(tap)
-        openIfReady()
     }
 
     private func openIfReady() {
-        guard let tap = activation.pending, activation.opening == nil, UIApplication.shared.applicationState == .active,
-              let row = try? PadVault.load().active, let member = row.account,
-              let token = row.noticeSession, let identity = row.noticeAccount else { return }
-        guard tap.matches(row, current: push.binding),
-              !receipts.recent.contains(digest(Data(("opened." + token + "." + tap.id).utf8))) else {
-            activation = NoticeActivation()
-            return
-        }
-        _ = claim(identity + "." + tap.id)
-        guard sessionID == token, let owner, let client = owner.session,
-              let web = owner.browser, owner.allows(web.url), !web.isLoading else { return }
-        guard activation.begin(tap) else { return }
+        guard let tap = activation.pending, activation.opening == nil, UIApplication.shared.applicationState == .active else { return }
         Task {
-            let current = await client.permitsNotices(token)
+            guard let row = try? await PadVault.read().active, let member = row.account,
+                  let token = row.noticeSession, let identity = row.noticeAccount,
+                  activation.pending == tap, activation.opening == nil,
+                  UIApplication.shared.applicationState == .active else { return }
+            guard tap.matches(row, current: push.binding),
+                  !receipts.recent.contains(digest(Data(("opened." + token + "." + tap.id).utf8))) else {
+                activation = NoticeActivation()
+                return
+            }
+            _ = claim(identity + "." + tap.id)
+            guard sessionID == token, let owner, let client = owner.session,
+                  let web = owner.browser, owner.allows(web.url), !web.isLoading, activation.begin(tap) else { return }
+            let current = await client.currentNoticeSession(token)
             guard current, self.activation.opening == tap, self.owner === owner, owner.browser === web,
-                  self.sessionID == token, owner.allows(web.url),
-                  (try? PadVault.load().active?.noticeSession) == token else {
+                  self.sessionID == token, owner.allows(web.url), UIApplication.shared.applicationState == .active else {
                 self.activation.retry(tap)
                 return
             }

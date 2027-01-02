@@ -421,6 +421,60 @@ test("a toolbar tap commits a reselected word without formatting a later edit", 
   expect(phone.commands).not.toContain(c.createThread.name);
 });
 
+test("mentions skip uninvited agents in a mixed list and omit the empty DM section", async ({
+  page,
+  scenario,
+  phone,
+}) => {
+  await signIn(page, scenario);
+  await text(page, "discussion").click();
+  await page.evaluate(() => {
+    const host = window as unknown as {
+      WorkSystemMobile: { postMessage: (data: string) => void };
+      workSystemReceive: (reply: string) => void;
+    };
+    const send = host.WorkSystemMobile.postMessage;
+    host.WorkSystemMobile.postMessage = (data) => {
+      const { id, name } = JSON.parse(data);
+      if (name !== "channel.mentionableAgents") return send(data);
+      const body = ["Dot Visitor", "Dot Member"].map((alias, index) => ({
+        id: crypto.randomUUID(),
+        alias,
+        service: "chatgpt_dot",
+        status: "connected",
+        blocked: index === 0 ? "private-project" : undefined,
+      }));
+      queueMicrotask(() =>
+        host.workSystemReceive(
+          JSON.stringify({ id, value: { status: 200, body } }),
+        ),
+      );
+    };
+  });
+  const composer = field(page);
+  await composer.tap();
+  await composer.fill("@Dot");
+  const choices = page.getByRole("region", { name: "Mentions" });
+  const disabled = choices.getByRole("button", { name: /Dot Visitor Agent/ });
+  await expect(disabled).toBeDisabled();
+  await expect(disabled).toHaveAttribute("title", /invited/);
+  await expect(disabled).toHaveAccessibleName(/invited/);
+  await expect(choices).not.toContainText("invited");
+  const invited = choices.getByRole("button", { name: /Dot Member Agent/ });
+  await expect(invited).toBeEnabled();
+  await invited.tap();
+  await expect(composer).toContainText("Dot Member");
+  await composer.fill("");
+  await button(page, "Back").click();
+  await page.getByRole("tab", { name: "DMs" }).click();
+  await page.getByText("Launch team", { exact: true }).first().click();
+  await field(page).tap();
+  await field(page).fill("@");
+  await expect(choices.locator(".m-mention-people")).toBeVisible();
+  await expect(choices.locator(".m-mention-agents")).toHaveCount(0);
+  expect(phone.commands).not.toContain("thread.create");
+});
+
 test("a connected Cloud Agent is mentioned once and answers live in the same conversation", async ({
   page,
   scenario,

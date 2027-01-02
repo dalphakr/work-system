@@ -19,6 +19,28 @@ export interface Actor {
   workspaceId: string;
   role: z.infer<typeof role>;
 }
+
+// Only the authenticated cloud runtime and server-side delivery checks create
+// this identity. A delegated run, a matching ID or a copy for another reader
+// must never inherit the Agent's project memberships.
+export class CloudAgentActor implements Actor {
+  readonly workspaceId: string;
+  readonly memberId: string;
+  readonly agentId: string;
+  readonly role: "member" | "admin";
+
+  constructor(
+    agent: { id: string; workspaceId: string; memberId: string },
+    role: Actor["role"],
+  ) {
+    this.workspaceId = agent.workspaceId;
+    this.memberId = agent.memberId;
+    this.agentId = agent.id;
+    this.role = role === "member" ? "member" : "admin";
+    Object.freeze(this);
+  }
+}
+
 export function isAgentActor(actor: Actor) {
   return Boolean(actor.agentId || actor.runId);
 }
@@ -285,13 +307,17 @@ export class Registry {
     });
   }
   register<I extends z.ZodType, O extends z.ZodType>(
-    definition: CommandDefinition<I, O>,
+    definition: CommandDefinition<I, O> & { agentInput?: z.ZodType },
     handler: (input: z.output<I>, ctx: CommandContext) => Promise<z.input<O>>,
   ) {
     if (this.commands.has(definition.name))
       throw new Error(`Duplicate command: ${definition.name}`);
     this.commands.set(definition.name, {
-      definition,
+      // Tool discovery and delegated action previews read this schema. The
+      // handler still validates direct calls against the full command input.
+      definition: definition.agentInput
+        ? { ...definition, input: definition.agentInput }
+        : definition,
       run: async (raw, ctx) => {
         const result = definition.input.safeParse(raw);
         if (!result.success) throw invalidInput(result.error);

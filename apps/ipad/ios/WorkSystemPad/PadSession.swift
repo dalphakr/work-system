@@ -76,6 +76,7 @@ actor PadSession {
     private var inactiveNotices = [UUID: Int]()
     private var checkingIdentities = Set<UUID>()
     private var activeRequests = 0
+    var hasPendingRequests: Bool { activeRequests > 0 || !waitingRequests.isEmpty }
     private var waitingRequests: [CheckedContinuation<Bool, Never>] = []
 
     /// Only authenticated requests reach the session. Give brief bursts a
@@ -388,8 +389,12 @@ actor PadSession {
         let before = epoch
         let result: PadHTTP
         do {
+            // Give the existing, session-bound offline cache a chance to
+            // answer before the web client's startup read deadline.
+            let opening = name == "server.getInfo" || name == "me.get"
             result = try await send(current, name: name, body: incoming.body,
-                                    anonymous: Self.login.contains(name), headers: incoming.headers)
+                                    anonymous: Self.login.contains(name), headers: incoming.headers,
+                                    timeout: opening ? 15 : 75)
         } catch let error as URLError where before == epoch && !transition && !Task.isCancelled {
             #if os(iOS)
             if name == "notification.get", let token = current.noticeSession {

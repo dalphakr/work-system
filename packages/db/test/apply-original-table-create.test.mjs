@@ -76,6 +76,7 @@ test("1315 migrates a pre-1315 installation with minimal anchor privileges while
   await cp(repoMigrationsDir, olderMigrations, { recursive: true });
   await rm(join(olderMigrations, `${anchorPrivilegesId}.sql`));
   await rm(join(olderMigrations, "20261202T1330_agent_mention_replies.sql"));
+  await rm(join(olderMigrations, "20270103T0110_cloud_agent_follow_ups.sql"));
   // The private Cloud delivery binding also references the missing 1330 table.
   await rm(join(olderMigrations, "20261228T0640_agent_context_access.sql"));
   await rm(join(olderMigrations, "20261202T1345_metric_views.sql"));

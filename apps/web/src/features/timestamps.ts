@@ -3,6 +3,7 @@ import {
   type DateTimeInput,
   formatExactDateTime,
   formatPostDate,
+  formatTime,
   relativeTime,
 } from "@work-system/ui/lib/date-time.ts";
 
@@ -46,4 +47,20 @@ export function threadTimestamp(post: PostTime, size?: RowSize) {
     editedAfterPublication(post),
     size,
   );
+}
+
+/** A day header already supplies the date, including for queued posts. */
+export function timelineTimestamp(
+  post: PostTime | Pick<PostTime, "createdAt">,
+) {
+  const value =
+    "publishedAt" in post
+      ? (post.publishedAt ?? post.createdAt)
+      : post.createdAt;
+  return {
+    timestamp:
+      formatTime(value) +
+      ("isPrivate" in post && editedAfterPublication(post) ? " (edited)" : ""),
+    timestampTitle: formatExactDateTime(value),
+  };
 }

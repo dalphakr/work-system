@@ -136,11 +136,12 @@ extension PadSession {
     // Neither a cached read nor an auth transition can authorize registration.
     func pushCommand(_ token: String, name: String, body: Data) async throws -> PadHTTP {
         try Task.checkCancellation()
-        guard permitsNotices(token), let active, try PadVault.load().active?.noticeSession == token else {
+        guard await currentNoticeSession(token), let active else {
             throw PadFailure.expired
         }
+        try Task.checkCancellation()
         let reply = try await send(active, name: name, body: body, timeout: 8)
-        guard permitsNotices(token), try PadVault.load().active?.noticeSession == token else {
+        guard await currentNoticeSession(token) else {
             throw PadFailure.expired
         }
         return reply
@@ -199,6 +200,9 @@ extension PadSession {
         }
     }
     private var token: Data?
+    private var requestingToken = false
+    private var tokenUnavailable = false
+    private var prompting: Int?
     private var context: Context?
     private var worker: Task<Void, Never>?
     private var retry: Task<Void, Never>?
@@ -266,23 +270,42 @@ extension PadSession {
 
     func sync(_ next: Context) {
         guard let session = next.row.noticeSession else { return }
-        if !next.allowPrompt, worker != nil, context?.row.noticeSession == session,
+        // Dismissing authorization can activate the scene before the OS
+        // returns its answer. Don't invalidate that very request.
+        if (!next.allowPrompt || prompting == revision), worker != nil, context?.row.noticeSession == session,
            context?.device == next.device, context?.timeZone == next.timeZone { return }
         if let prior = context?.row, prior.noticeFingerprint != session { end(prior) }
         if binding?.matches(session) == false { binding = nil }
         context = next
+        if tokenUnavailable { unavailable(next.row, session: session); return }
         schedule()
+    }
+
+    func registrationFailed(_ error: Error) {
+        guard requestingToken, let row = context?.row, let session = row.noticeSession else { return }
+        let failure = error as NSError
+        // Match the phone host. Neither a missing entitlement nor an
+        // unsupported simulator can recover by registering every few seconds.
+        guard failure.domain == NSCocoaErrorDomain, [3000, 3010].contains(failure.code) else {
+            received(nil)
+            return
+        }
+        tokenUnavailable = true
+        unavailable(row, session: session)
     }
 
     func received(_ data: Data?) {
         guard context != nil else { return }
         guard let data, (8...512).contains(data.count) else {
+            guard requestingToken else { return }
+            requestingToken = false
             token = nil
             failed()
             if worker == nil && retry == nil { retryLater() }
             return
         }
-        guard data != token else { return }
+        guard !tokenUnavailable, data != token else { return }
+        requestingToken = false
         token = data
         schedule()
     }
@@ -295,6 +318,7 @@ extension PadSession {
         worker?.cancel()
         worker = nil
         token = nil
+        requestingToken = false
         reported = nil
     }
 
@@ -343,8 +367,23 @@ extension PadSession {
         attempts += 1
         retry = Task {
             do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-            if !Task.isCancelled { schedule(reset: false) }
+            if !Task.isCancelled {
+                requestingToken = false
+                schedule(reset: false)
+            }
         }
+    }
+
+    private func unavailable(_ row: PadRegistration, session: String) {
+        // Preserve an unconfirmed opt-out until the server acknowledges it.
+        if previewRisk {
+            if tokenUnavailable { cancel() }
+            binding?.enrolled = false
+            report(.sync, session: session)
+            return
+        }
+        end(row)
+        report(.unavailable, session: session)
     }
 
     private func synchronize(_ next: Context, version: Int) async throws {
@@ -352,17 +391,7 @@ extension PadSession {
         guard await next.current() else { throw PadFailure.expired }
         guard version == revision else { return }
         var candidate = binding ?? NoticeBinding(session: session)
-        func unavailable() {
-            // An unsupported server can resume delivery later. Preserve the
-            // unconfirmed opt-out and retry it before exposing normal status.
-            if previewRisk {
-                binding?.enrolled = false
-                report(.sync, session: session)
-                return
-            }
-            end(next.row)
-            report(.unavailable, session: session)
-        }
+        func unavailable() { self.unavailable(next.row, session: session) }
         guard (try? candidate.recipient(next.row)) != nil, next.device.valid else { unavailable(); return }
         var permission = try await next.permission(false)
         guard version == revision else { return }
@@ -387,7 +416,11 @@ extension PadSession {
             unavailable()
             return
         }
-        if permission == .undetermined && next.allowPrompt { permission = try await next.permission(true) }
+        if permission == .undetermined && next.allowPrompt {
+            prompting = version
+            defer { if prompting == version { prompting = nil } }
+            permission = try await next.permission(true)
+        }
         guard !Task.isCancelled, version == revision else { return }
         guard await next.current() else { throw PadFailure.expired }
         guard version == revision else { return }
@@ -397,7 +430,10 @@ extension PadSession {
             return
         }
         guard let token else {
-            requestToken()
+            if !requestingToken {
+                requestingToken = true
+                requestToken()
+            }
             if revision == version { retryLater() }
             return
         }

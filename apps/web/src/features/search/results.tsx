@@ -399,7 +399,7 @@ export function ChannelRow({
             return { pendingProject: projectLocation(project) };
         }
         const updated = await access.command(c.joinChannel, { channelId });
-        return { joined: updated.joined, memberCount: updated.memberCount };
+        return { joined: updated.joined };
       }
       await access.command(c.leaveChannel, { channelId });
       return { joined: false };
@@ -440,7 +440,7 @@ export function ChannelRow({
         folder: row.folderPath,
         location: [project?.name, row.folderPath].filter(Boolean).join(" · "),
         description: row.description,
-        memberCount: membership.data?.memberCount ?? row.memberCount,
+        memberCount: row.memberCount,
         membership: joined
           ? "joined"
           : requiresProject
@@ -583,8 +583,7 @@ export function ProjectRow({
       />
     );
   if (!details.data) return <Skeleton className="mx-4 h-12" />;
-  const { name, identifier, repository, visibility, role, members } =
-    details.data;
+  const { name, identifier, repository, visibility, role } = details.data;
   const location = projectDestination(project);
   return (
     <>
@@ -593,7 +592,7 @@ export function ProjectRow({
         name={name}
         identifier={identifier}
         repository={repository}
-        memberCount={members.length}
+        memberCount={project.memberCount}
         isPrivate={visibility === "private"}
         joined={Boolean(membership.data?.role ?? role)}
         onOpen={(target) => open(location, target)}

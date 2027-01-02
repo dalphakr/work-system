@@ -15,7 +15,26 @@ export function checkTabletNavigation() {
     throw new DOMException("The document is leaving.", "AbortError");
 }
 
+// Scope recovery to a brief foreground transition, including the time
+// between WebKit visibility and the native scene activation callback.
+let returningUntil = 0;
+let suspended = false;
+
+export function returningToTablet() {
+  return suspended || performance.now() < returningUntil;
+}
+
 export function trackTabletNavigation() {
+  function returned() {
+    suspended = false;
+    returningUntil = performance.now() + 12000;
+  }
+  function visibility() {
+    if (document.hidden) suspended = true;
+    else returned();
+  }
+  document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("work-system:ipad-resumed", returned);
   function leaving(event: BeforeUnloadEvent) {
     if (event.isTrusted) navigation = event;
   }
@@ -29,6 +48,10 @@ export function trackTabletNavigation() {
   window.addEventListener("pagehide", hidden);
   window.addEventListener("pageshow", shown);
   return () => {
+    document.removeEventListener("visibilitychange", visibility);
+    window.removeEventListener("work-system:ipad-resumed", returned);
+    suspended = false;
+    returningUntil = 0;
     window.removeEventListener("beforeunload", leaving);
     window.removeEventListener("pagehide", hidden);
     window.removeEventListener("pageshow", shown);
@@ -45,9 +68,44 @@ export function tabletRequestSignal(signal?: AbortSignal) {
   return signal ? AbortSignal.any([lifetime, signal]) : lifetime;
 }
 
+// A stalled loopback read can remain pending in WebKit even after the
+// request is cancelled. Release the caller independently, and never apply
+// a late response to the next workspace. Only use this for startup reads.
+export async function readForStartup<T>(
+  lifetime: AbortSignal | undefined,
+  milliseconds: number,
+  read: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  const deadline = new AbortController();
+  const signal = lifetime
+    ? AbortSignal.any([lifetime, deadline.signal])
+    : deadline.signal;
+  signal.throwIfAborted();
+  const timeout = setTimeout(
+    () =>
+      deadline.abort(new DOMException("Workspace timed out.", "TimeoutError")),
+    milliseconds,
+  );
+  let cancel: (() => void) | undefined;
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () => reject(signal.reason);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
+  try {
+    const result = await Promise.race([read(signal), cancelled]);
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    clearTimeout(timeout);
+    if (cancel) signal.removeEventListener("abort", cancel);
+  }
+}
+
 export function retireTabletDocument() {
+  // If a replacement navigation fails, the old DOM is no longer usable.
   documentLifetime ??= new AbortController();
   documentLifetime.abort();
+  document.getElementById("root")?.setAttribute("data-ipad-retired", "");
 }
 
 // The iPad transport changes the active registration before the browser

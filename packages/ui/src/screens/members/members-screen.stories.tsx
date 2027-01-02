@@ -39,6 +39,7 @@ import {
   james,
   jinsu,
   MembersWindow,
+  mina,
 } from "./members.fixtures";
 import {
   type MemberStatusFilter,
@@ -48,6 +49,11 @@ import {
   type MembersSection,
   MembersTabHeader,
 } from "./members-screen";
+import {
+  type OwnedProject,
+  type OwnershipPlan,
+  ProjectOwnersDialog,
+} from "./project-owners-dialog";
 
 const meta = {
   title: "Screens/Members",
@@ -58,11 +64,11 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 const noop = () => {};
-const ready: MembersContent = {
+const ready = {
   state: "ready",
   members: exampleMembers,
   invitations: exampleInvitations,
-};
+} satisfies MembersContent;
 
 function Members({
   initialSection = "members",
@@ -135,6 +141,41 @@ export const InvitationsAsAdmin: Story = {
 };
 export const Deactivated: Story = {
   render: () => inWindow(<Members initialStatus="deactivated" />),
+  play: async ({ canvas }) => {
+    await expect(
+      canvas.getByRole("tab", { name: /Members\s*4/ }),
+    ).toBeVisible();
+    await expect(
+      canvas.getByRole("tab", { name: /Deactivated\s*2/ }),
+    ).toHaveAttribute("aria-selected", "true");
+    await expect(
+      canvas.getAllByRole("button", { name: /^Reactivate / }),
+    ).toHaveLength(2);
+    await expect(
+      canvas.getByRole("button", { name: /^Reassign projects for / }),
+    ).toHaveAccessibleName("Reassign projects for Chris Park");
+  },
+};
+export const Reactivating: Story = {
+  render: () =>
+    inWindow(
+      <Members
+        initialStatus="deactivated"
+        memberProgress={(id) => (id === chris.id ? "Reactivating…" : undefined)}
+      />,
+    ),
+};
+export const DeactivatedAsMember: Story = {
+  render: () => inWindow(<Members viewer={anna} initialStatus="deactivated" />),
+};
+export const NoDeactivatedMembers: Story = {
+  render: () =>
+    inWindow(
+      <Members
+        initialStatus="deactivated"
+        content={{ ...ready, members: [jinsu] }}
+      />,
+    ),
 };
 export const Loading: Story = {
   render: () => inWindow(<Members content={{ state: "loading" }} />),
@@ -155,21 +196,18 @@ export const NoInvitations: Story = {
       />,
     ),
 };
+const narrowHeader = (
+  <TabHeader
+    layout="narrow"
+    path={[]}
+    current={{ label: "Members", icon: <UsersRoundIcon /> }}
+  />
+);
+
 /** The Members tab as a floating tab, at the width of 480. */
 export const Narrow: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },
-  render: () => (
-    <Members
-      size="floating"
-      header={
-        <TabHeader
-          layout="narrow"
-          path={[]}
-          current={{ label: "Members", icon: <UsersRoundIcon /> }}
-        />
-      }
-    />
-  ),
+  render: () => <Members size="floating" header={narrowHeader} />,
 };
 export const NarrowInvitations: Story = {
   globals: { viewport: { value: "narrow", isRotated: false } },
@@ -177,15 +215,55 @@ export const NarrowInvitations: Story = {
     <Members
       size="floating"
       initialSection="invitations"
-      header={
-        <TabHeader
-          layout="narrow"
-          path={[]}
-          current={{ label: "Members", icon: <UsersRoundIcon /> }}
-        />
-      }
+      header={narrowHeader}
     />
   ),
+};
+
+export const NarrowDeactivated: Story = {
+  globals: Narrow.globals,
+  render: () => (
+    <Members
+      size="floating"
+      header={narrowHeader}
+      initialStatus="deactivated"
+      content={{
+        ...ready,
+        members: [
+          ...exampleMembers,
+          {
+            ...chris,
+            id: "alex",
+            name: "Alexandria Catherine Montgomery-Fitzgerald",
+            email:
+              "alexandria.montgomery-fitzgerald@customer-success.example.com",
+          },
+        ],
+      }}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    const rows = canvasElement.querySelectorAll(
+      '[data-slot="members-screen"] li',
+    );
+    await expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      const badge = row.querySelector(
+        '[data-slot="item-title"] [data-slot="badge"]',
+      );
+      await expect(badge).toHaveTextContent("Member");
+      await expect(badge).toBeVisible();
+      await expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+      for (const action of row.querySelectorAll<HTMLButtonElement>(
+        '[data-slot="item-actions"] button',
+      )) {
+        const rect = action.getBoundingClientRect();
+        await expect(Math.min(rect.width, rect.height)).toBeGreaterThanOrEqual(
+          28,
+        );
+      }
+    }
+  },
 };
 
 function memberMenu(viewer: WorkspaceMember, member: WorkspaceMember) {
@@ -243,13 +321,12 @@ export const DeactivatedMemberMenu: Story = {
       canvasElement,
       "Change role",
       "Create password reset link",
-      "Reactivate",
     ),
 };
 export const DeactivatedMemberMenuAsAdmin: Story = {
   render: () => memberMenu(james, chris),
   play: ({ canvasElement }) =>
-    expectMemberMenu(canvasElement, "Create password reset link", "Reactivate"),
+    expectMemberMenu(canvasElement, "Create password reset link"),
 };
 export const DeactivatedAdminMenuAsAdmin: Story = {
   render: () => memberMenu(james, { ...chris, role: "admin" }),
@@ -463,6 +540,143 @@ export const DeactivateMember: Story = {
     </AlertDialog>
   ),
 };
+
+const website: OwnedProject = {
+  id: "web",
+  name: "Website",
+  identifier: "WEB",
+  candidates: [anna, james, jinsu],
+};
+const campaigns: OwnedProject = {
+  id: "mkt",
+  name: "Campaigns",
+  identifier: "MKT",
+  candidates: [james],
+};
+const assignments: OwnershipPlan = {
+  state: "ready",
+  projects: [website, campaigns],
+};
+
+function ownership(plan: OwnershipPlan, member = mina) {
+  return (
+    <ProjectOwnersDialog
+      member={member}
+      plan={plan}
+      pending={false}
+      onConfirm={noop}
+      onRefresh={noop}
+      onClose={noop}
+    />
+  );
+}
+
+export const DeactivateProjectOwner: Story = {
+  render: () => ownership(assignments),
+};
+export const ReassignProjects: Story = {
+  render: () => ownership(assignments, chris),
+};
+export const NoProjectsToReassign: Story = {
+  render: () => ownership({ state: "ready", projects: [] }, chris),
+};
+export const CheckingOwnership: Story = {
+  render: () => ownership({ state: "loading" }),
+};
+export const OwnershipLoadFailed: Story = {
+  render: () =>
+    ownership({
+      state: "error",
+      message: "Couldn’t load projects.",
+      retry: "Try again",
+    }),
+};
+export const OwnershipDenied: Story = {
+  render: () =>
+    ownership({
+      state: "error",
+      message:
+        "A workspace manager with access to all affected projects must do this.",
+    }),
+};
+export const NoEligibleMembers: Story = {
+  render: () =>
+    ownership({
+      state: "ready",
+      projects: [website, { ...campaigns, candidates: [] }],
+    }),
+};
+export const ManyProjects: Story = {
+  globals: Narrow.globals,
+  render: () =>
+    ownership({
+      state: "ready",
+      projects: [
+        {
+          ...website,
+          name: "International partnerships and customer onboarding for the spring release",
+          identifier: "INTL",
+          candidates: [
+            {
+              id: "alex",
+              name: "Alexandria Catherine Montgomery-Fitzgerald",
+              email:
+                "alexandria.montgomery-fitzgerald@customer-success.example.com",
+            },
+            jinsu,
+          ],
+        },
+        { ...campaigns, candidates: [] },
+        ...Array.from({ length: 16 }, (_, i) => ({
+          ...website,
+          id: `ws${i}`,
+          identifier: `WS${i + 1}`,
+          name: `Customer support ${i + 1}`,
+        })),
+      ],
+    }),
+};
+
+export const ConfirmAssignments: Story = {
+  play: async ({ mount, canvasElement, userEvent }) => {
+    const onConfirm = fn();
+    await mount(
+      <ProjectOwnersDialog
+        member={mina}
+        plan={assignments}
+        pending={false}
+        onConfirm={onConfirm}
+        onRefresh={noop}
+        onClose={noop}
+      />,
+    );
+    const page = within(canvasElement.ownerDocument.body);
+    const submit = await page.findByRole("button", {
+      name: "Reassign and deactivate",
+    });
+    await expect(submit).toBeDisabled();
+    await userEvent.click(
+      page.getByRole("button", { name: /^New owner for Website/ }),
+    );
+    await userEvent.type(await page.findByRole("combobox"), "anna@");
+    await userEvent.click(
+      await page.findByRole("option", { name: /anna@example.com/ }),
+    );
+    await expect(submit).toBeDisabled();
+    await userEvent.click(
+      page.getByRole("button", { name: /^New owner for Campaigns/ }),
+    );
+    await userEvent.click(
+      await page.findByRole("option", { name: /james@example.com/ }),
+    );
+    await userEvent.click(submit);
+    await expect(onConfirm).toHaveBeenCalledWith([
+      { projectId: website.id, memberId: anna.id },
+      { projectId: campaigns.id, memberId: james.id },
+    ]);
+  },
+};
+
 export const ResetLink: Story = {
   render: () => (
     <Dialog open>

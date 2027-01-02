@@ -158,6 +158,11 @@ extension PadSession {
         !authTransition && active?.noticeSession == session
     }
 
+    func currentNoticeSession(_ session: String) async -> Bool {
+        guard permitsNotices(session), (try? await PadVault.read().active?.noticeSession) == session else { return false }
+        return permitsNotices(session)
+    }
+
     // A cold launch rebuilds the web client's list of shown IDs from scratch.
     // Reconcile native deliveries without treating a partial page as proof of removal.
     func reconcileMentions(account: String, binding: NoticeBinding?,
@@ -185,8 +190,9 @@ extension PadSession {
 
     fileprivate func noticeRead(_ session: String, command: String, input: Data) async throws -> Data {
         try Task.checkCancellation()
-        guard permitsNotices(session), let active,
-              try PadVault.load().active?.noticeSession == session else { throw PadFailure.expired }
+        guard permitsNotices(session), try await PadVault.read().active?.noticeSession == session,
+              permitsNotices(session), let active else { throw PadFailure.expired }
+        try Task.checkCancellation()
         // send bypasses offline fallback, cache writes and cookie renewal.
         let reply = try await send(active, name: command, body: input, timeout: 5)
         guard permitsNotices(session),
@@ -260,14 +266,12 @@ import UIKit
 
     // The top-level client is still in the foreground here. Never spin up
     // WebKit or attempt to access localStorage from a background task.
-    func prepare(owner: PadController, account: String) {
+    func prepare(owner: PadController, session: String, origin: String, member: PadAccount) {
         guard registered, UIApplication.shared.backgroundRefreshStatus == .available,
               let web = owner.browser, owner.allows(web.url), !web.isLoading,
-              let row = try? PadVault.load().active, row.noticeAccount == account,
-              let session = row.noticeSession, let member = row.account,
               !TabletNotices.shared.push.ownsBackground(session) else { return }
         let revision = generation
-        NoticePreferences.capture(in: web, origin: row.origin, member: member) { [weak owner, weak web] device in
+        NoticePreferences.capture(in: web, origin: origin, member: member) { [weak owner, weak web] device in
             guard self.generation == revision, let device, let web, owner?.browser === web,
                   owner?.allows(web.url) == true else { return }
             self.snapshot = NoticeWindow(session: session, since: Date(), device: device)
@@ -286,7 +290,11 @@ import UIKit
         let revision = generation
         Task {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
-            guard revision == generation, settings.permitsNotice,
+            // A prompt can resign activity without ever entering background.
+            // Validate the captured scope before scheduling real background work.
+            guard settings.permitsNotice, let row = try? await PadVault.read().active,
+                  row.noticeSession == snapshot.session, revision == generation,
+                  !TabletNotices.shared.push.ownsBackground(snapshot.session),
                   let encoded = try? JSONEncoder().encode(snapshot) else { return }
             UserDefaults.standard.set(encoded, forKey: storage)
             schedule()
@@ -343,7 +351,8 @@ import UIKit
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         try Task.checkCancellation()
         guard settings.permitsNotice else { cancel(); return }
-        let vault = try PadVault.load()
+        let vault = try await PadVault.read()
+        try Task.checkCancellation()
         guard let row = vault.active, let member = row.account,
               row.noticeSession == window.session else { throw PadFailure.expired }
         let live = TabletNotices.shared.liveSession

@@ -59,7 +59,12 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
   });
   await db.insert(channelMembers).values({ channelId: general, userId: a.id });
   const registry = makeRegistry();
-  const { invoke, origin } = await listenToCommands(t, db, registry, secret);
+  const { invoke, origin, server } = await listenToCommands(
+    t,
+    db,
+    registry,
+    secret,
+  );
 
   function computer(name) {
     const home = join(dir, name);
@@ -90,6 +95,8 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
     alias: "Dot",
   });
   assert.match(created.connection.instructions, /connect https:\/\/work/);
+  assert.match(created.connection.instructions, /work-system done <requestId>/);
+  assert.match(created.connection.instructions, /work-system react <threadId>/);
   const old = computer("old");
   await writeFile(old.cli, await readFile(phaseOneCli), { mode: 0o755 });
   await old.agent(["connect", origin, created.connection.code]);
@@ -117,6 +124,8 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
   assert.equal(updated.cli, undefined);
   const read = await old.agent(["instructions"]);
   assert.match(read.instructions, /You are already connected/);
+  assert.match(read.instructions, /followUp/);
+  assert.match(read.instructions, /work-system done <requestId>/);
   assert.match(read.instructions, /request-merge/);
   assert.doesNotMatch(read.instructions, /connect https/);
   assert.equal((await old.agent(["mentions"])).instructionsChanged, undefined);
@@ -131,6 +140,13 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
   assert.equal((await old.agent(["mentions"])).instructionsChanged, undefined);
 
   // A CLI that differs from the server's replaces itself and drops the notice.
+  const requests = new Map();
+  server.on("request", ({ url, headers }) => {
+    requests.set(url, {
+      userAgent: headers["user-agent"],
+      authenticated: !!headers.authorization,
+    });
+  });
   await writeFile(old.cli, cliScript + "\n# older copy\n", { mode: 0o755 });
   const refreshed = await old.agent(["mentions"]);
   assert.ok(refreshed.updated);
@@ -146,8 +162,28 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
   const fresh = computer("fresh");
   await writeFile(fresh.cli, cliScript, { mode: 0o755 });
   await fresh.agent(["connect", origin, second.connection.code]);
+  assert.deepEqual(await fresh.agent(["status"]), {
+    workspace: { id: workspaceId, name: "Cloud" },
+    agent: { id: second.agent.id, alias: "Nova" },
+    mcpUrl: "https://work.example.test/api/cloud-agents/mcp",
+    authorized: false,
+    subscriptions: [],
+  });
   const quiet = await fresh.agent(["mentions"]);
   assert.deepEqual(Object.keys(quiet), ["mentions"]);
+
+  // Proxies can reject the default Python-urllib signature before the
+  // workspace receives the request. Only signed-in commands need a token.
+  const userAgent = "Work-System-CLI/0.1";
+  assert.deepEqual(requests.get("/api/commands/cloudAgent.connect"), {
+    userAgent,
+    authenticated: false,
+  });
+  assert.deepEqual(requests.get("/api/commands/cloudAgent.listMentions"), {
+    userAgent,
+    authenticated: true,
+  });
+  assert.deepEqual(requests.get(cliPath), { userAgent, authenticated: false });
 
   // The new CLI against a server without these fields keeps working.
   const older = makeRegistry();
@@ -159,6 +195,7 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
     }),
   });
   older.commands.delete("cloudAgent.getInstructions");
+  older.commands.delete("cloudAgent.deliveryStatus");
   const previous = await listenToCommands(t, db, older, secret);
   const config = JSON.parse(
     await readFile(join(fresh.home, ".work-system", "agent.json"), "utf8"),
@@ -169,5 +206,6 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
   );
   assert.deepEqual(await fresh.agent(["mentions"]), { mentions: [] });
   await assert.rejects(fresh.agent(["instructions"]), { code: "unsupported" });
+  await assert.rejects(fresh.agent(["status"]), { code: "unsupported" });
   assert.equal(await readFile(fresh.cli, "utf8"), cliScript);
 });

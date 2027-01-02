@@ -1172,12 +1172,9 @@ export const conversationCommands = {
     z.array(z.object({ id, name: z.string(), email: z.email() })),
     true,
   ),
-  // Cloud Agents a member can mention here (01 I-08). Empty in DMs, Private
-  // threads, private projects and data channels. Pending Agents are listed so
-  // the menu can show why they can't be chosen yet. Disconnected Agents are
-  // left out (P-249). With withBlocked, a DM, a Private thread or a private
-  // project lists the workspace's connected Agents with `blocked` set to the
-  // reason, so the menu can tell why none can be chosen.
+  // Private projects require an explicit invitation for each agent. With
+  // withBlocked, connected but unavailable agents include their own reason.
+  // Private posts, DMs and data channels do not grant agent access.
   // In a member's own chat without an Agent of theirs, "self-others" lists
   // other members' connected ones.
   mentionableAgents: command(

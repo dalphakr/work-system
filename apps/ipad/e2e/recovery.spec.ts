@@ -126,6 +126,59 @@ test("a mounted server form releases the native opening view even if WebKit stop
   }
 });
 
+test("a silent local registration read offers a retry without restarting the app", async ({
+  page,
+}, info) => {
+  // Simulate a live HTTP listener with an unanswered request, not a refusal.
+  await page.route("**/__ipad/registrations", () => {}, { times: 1 });
+  const host = await tablet(page);
+  try {
+    await expect(page.getByText("Opening workspace…")).toBeVisible();
+    expect(host.entrySignals()).toBe(0);
+    await expect(page.getByText("Couldn't load saved workspaces.")).toBeVisible(
+      {
+        timeout: 16000,
+      },
+    );
+    await capture(page, info, "registration-timeout");
+    await expect.poll(host.entrySignals).toBe(1);
+    await page.getByRole("button", { name: "Try again" }).tap();
+    await expect(page.getByLabel("Server address")).toBeVisible();
+    expect(host.entrySignals()).toBe(1);
+  } finally {
+    await host.close();
+  }
+});
+
+test("a stalled cold session read preserves the saved account and permits retry", async ({
+  page,
+  scenario,
+}, info) => {
+  const host = await tablet(page);
+  try {
+    await connect(page, scenario);
+    await page.route("**/api/commands/me.get", () => {}, { times: 1 });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await expect(page.getByText("Opening workspace…")).toBeVisible();
+    const previous = page
+      .getByRole("listitem")
+      .filter({ hasText: scenario.email });
+    await expect(previous).toContainText("Couldn't reach this server.", {
+      timeout: 35000,
+    });
+    await capture(page, info, "session-timeout");
+    await previous.getByRole("button", { name: "Try again" }).tap();
+    await expect(
+      page.getByText("discussion", { exact: true }).first(),
+    ).toBeVisible({
+      timeout: 25000,
+    });
+    await expect(page.getByText("Opening workspace…")).toHaveCount(0);
+  } finally {
+    await host.close();
+  }
+});
+
 test("an unreadable list can be retried before adding the first workspace", async ({
   page,
 }, info) => {

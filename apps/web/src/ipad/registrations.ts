@@ -8,6 +8,7 @@ import { sameRegistration } from "../unread.ts";
 import { tabletRequest } from "./git/disk.ts";
 import { padAction } from "./native.ts";
 import {
+  readForStartup,
   retireTabletDocument,
   stopVisibleReads,
   trackTabletNavigation,
@@ -155,10 +156,10 @@ export function installWorkspaceBridge(actions: {
   }
   async function refresh() {
     const request = ++generation;
-    const snapshot = await tabletRequest<Registrations>(
-      "registrations",
-      {},
-      lifetime.signal,
+    // This is a read from the local session, with no upstream request. A
+    // stalled loopback connection must leave the chooser's Retry usable.
+    const snapshot = await readForStartup(lifetime.signal, 10000, (signal) =>
+      tabletRequest<Registrations>("registrations", {}, signal),
     );
     return request === generation ? accept(snapshot) : snapshot;
   }

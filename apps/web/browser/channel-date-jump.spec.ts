@@ -69,6 +69,8 @@ test("the date divider moves the channel to a chosen time (01 C-14)", async ({
       });
       posted.push({ id: post.id, at });
     }
+    const oldest = posted[0];
+    if (!oldest) throw Error("The date jump history is empty");
     const pid = await readFile(
       join(workspaceDataDir, "postgres", "postmaster.pid"),
       "utf8",
@@ -92,6 +94,9 @@ test("the date divider moves the channel to a chosen time (01 C-14)", async ({
       .filter({ hasText: channel.name })
       .click();
     const post = (body: string) => page.getByText(body, { exact: true });
+    const days = page.locator(
+      '[data-slot="thread-list"] [data-slot="conversation-day"]',
+    );
     const newer = page.getByRole("button", {
       name: "Load newer messages",
       exact: true,
@@ -162,7 +167,7 @@ test("the date divider moves the channel to a chosen time (01 C-14)", async ({
           );
         });
         await invoke(owner.request, c.addReaction, {
-          threadId: posted[0].id,
+          threadId: oldest.id,
           emoji: width === 1424 ? "👍" : width === 710 ? "🎉" : "👀",
         });
         await refreshed;
@@ -182,6 +187,12 @@ test("the date divider moves the channel to a chosen time (01 C-14)", async ({
         await post("Post 15").scrollIntoViewIfNeeded();
         await expect(post("Post 15")).toBeInViewport();
         await expect(earlier).toHaveCount(0);
+        // Loading the first page adds the missing days without duplicating
+        // the former first divider. The five recent posts share three days.
+        await expect(days).toHaveCount(63);
+        await expect(
+          days.locator('[data-slot="date-divider"] button'),
+        ).toHaveCount(63);
         expect(olderReads).toBe(2);
         console.log(
           JSON.stringify({
@@ -217,10 +228,10 @@ test("the date divider moves the channel to a chosen time (01 C-14)", async ({
       });
     };
     const openMenu = async () => {
-      const divider = page
-        .locator('[data-slot="date-divider"] button')
-        .filter({ visible: true })
-        .first();
+      // Exercise the first in-flow divider even when a later date is pinned.
+      const firstDay = days.first();
+      await firstDay.evaluate((day) => day.scrollIntoView({ block: "center" }));
+      const divider = firstDay.locator('[data-slot="date-divider"] button');
       await divider.click();
       await expect(page.getByRole("menu")).toBeVisible();
       await expect(divider).toHaveAttribute("aria-haspopup", "menu");
@@ -260,7 +271,7 @@ test("the date divider moves the channel to a chosen time (01 C-14)", async ({
       await capture(`date-jump-menu-${width}.png`);
       // The hidden menu and calendar anchors stay out of the tab order. Base
       // UI's own focus guards around an open popup are left as they are.
-      const anchorTabIndexes = await page
+      const anchorTabIndexes = await days
         .locator(
           '[data-slot="date-divider"] span[aria-hidden="true"]:not([data-base-ui-focus-guard])',
         )

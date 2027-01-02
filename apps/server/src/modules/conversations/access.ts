@@ -25,6 +25,7 @@ import {
 import { delegatedRead, generatedPost } from "../../delegated-posts.ts";
 import {
   type Actor,
+  CloudAgentActor,
   type CommandContext,
   CommandError,
 } from "../../registry.ts";
@@ -39,7 +40,11 @@ import { readableChannelRdb } from "../structured-data/data-channel-access.ts";
 import { recordChannelEvent } from "./channel-events.ts";
 import { emitDmLatest } from "./dm-latest.ts";
 import { projectFolderMains } from "./folder-main.ts";
-import { participants } from "./people.ts";
+import {
+  activeChannelMemberCount,
+  channelParticipants,
+  participants,
+} from "./people.ts";
 import {
   type ChannelReadCursor,
   isUnreadAfterCursor,
@@ -115,11 +120,25 @@ export async function readableChannel(
         eq(channels.workspaceId, actor.workspaceId),
       ),
     );
-  if (
-    !channel ||
-    (channel.projectId && !(await readProject(db, actor, channel.projectId)))
-  )
-    return null;
+  if (!channel) return null;
+  if (actor instanceof CloudAgentActor) {
+    // A project invitation covers its conversation channels only. A direct
+    // chat, a file or a data channel never inherits the connector's access.
+    if (channel.archived) return null;
+    if (channel.type === "project") {
+      if (!channel.projectId) return null;
+    } else if (
+      channel.projectId ||
+      (channel.type !== "workspace" &&
+        !(channel.type === "self" && channel.creatorId === actor.memberId))
+    )
+      return null;
+  }
+  if (channel.projectId) {
+    const project = await readProject(db, actor, channel.projectId);
+    if (!project || (actor instanceof CloudAgentActor && project.archived))
+      return null;
+  }
   if (
     isDataChannel(channel.type) &&
     !(await readableChannelRdb({ db, actor }, channel))
@@ -163,7 +182,8 @@ export async function requireChannel(
         (
           await import("../file-comments/index.ts")
         ).isPostingFileChannel(ctx, channelId),
-    )) ?? missing();
+    )) ??
+    (write && ctx.actor instanceof CloudAgentActor ? denied() : missing());
   if (
     write &&
     channel.type === "dm" &&
@@ -176,25 +196,40 @@ export async function requireChannel(
     !(await readableChannelRdb(ctx, channel))?.summary.my_role
   )
     denied("Join the database first.");
-  if (write && channel.projectId)
-    await requireProject(ctx, channel.projectId, write);
+  const project =
+    write && channel.projectId
+      ? await requireProject(
+          ctx,
+          channel.projectId,
+          write === true && channel.type === "project" ? "conversation" : write,
+        )
+      : undefined;
   if (
     write &&
     (channel.archived ||
       (channel.type !== "file" &&
         !isDataChannel(channel.type) &&
-        !(await membership(ctx.db, ctx.actor.memberId, channel.id)) &&
+        (project?.agentRole ||
+          !(await membership(ctx.db, ctx.actor.memberId, channel.id))) &&
         !(await cloudAgentJoined(ctx, channel.id))))
   )
     denied();
   return channel;
 }
 
-// A cloud Agent called into a public channel joins it on its own, so it writes
-// there even when the member who connected it has not joined (05, 12; P-249).
+// An invited Agent writes through its own channel membership, including
+// channels it joined on mention. Its connector may have joined other rooms.
 async function cloudAgentJoined(ctx: CommandContext, channelId: string) {
-  const { agentId, runId } = ctx.actor;
-  if (!agentId || runId || ctx.authenticatedMentionAgent?.agentId !== agentId)
+  const { agentId, runId, workspaceId, memberId } = ctx.actor;
+  const verified = ctx.authenticatedMentionAgent;
+  if (
+    !(ctx.actor instanceof CloudAgentActor) ||
+    !agentId ||
+    runId !== undefined ||
+    verified?.agentId !== agentId ||
+    verified.memberId !== memberId ||
+    verified.workspaceId !== workspaceId
+  )
     return false;
   const [joined] = await ctx.db
     .select({ channelId: channelAgents.channelId })
@@ -202,7 +237,7 @@ async function cloudAgentJoined(ctx: CommandContext, channelId: string) {
     .where(
       and(
         eq(channelAgents.channelId, channelId),
-        sql`${channelAgents.cloudAgentId}::text = ${agentId}`,
+        eq(channelAgents.cloudAgentId, agentId),
       ),
     );
   return Boolean(joined);
@@ -320,6 +355,8 @@ export async function findThread(
   threadId: string,
   excludePrivateThreads?: boolean,
 ) {
+  const cloud = ctx.actor instanceof CloudAgentActor;
+  const sharedOnly = cloud || excludePrivateThreads;
   const [t] = await ctx.db
     .select()
     .from(threads)
@@ -327,8 +364,13 @@ export async function findThread(
       and(
         eq(threads.id, threadId),
         visiblePost(ctx.actor.memberId),
-        sharedBranch(excludePrivateThreads),
-        hasVisibleContent(ctx.actor.memberId, excludePrivateThreads),
+        sharedBranch(sharedOnly),
+        cloud
+          ? sql`(${threads.dataReviewRdbId} is null and not exists (
+              select 1 from ${threads} a where a.id = any(${threads.path})
+              and a.data_review_rdb_id is not null))`
+          : undefined,
+        hasVisibleContent(ctx.actor.memberId, sharedOnly),
       ),
     );
   if (!t || !(await visibleChannel(ctx.db, ctx.actor, t.channelId)))
@@ -560,14 +602,12 @@ export async function channelView(
             ),
           )
       : [];
-  const [members] = await ctx.db
-    .select({ total: count() })
-    .from(channelMembers)
-    .where(eq(channelMembers.channelId, channel.id));
   const people =
     direct(channel) || includeParticipants
-      ? await participants(ctx, channel.id)
-      : [];
+      ? await channelParticipants(ctx, channel)
+      : undefined;
+  const memberCount =
+    people?.length ?? (await activeChannelMemberCount(ctx, channel.id));
   const [unseen] = member
     ? await ctx.db
         .select({ total: count(), ...contributors })
@@ -594,7 +634,7 @@ export async function channelView(
     isMain: folderMain?.id === channel.id,
     joined,
     people,
-    memberCount: members?.total ?? 0,
+    memberCount,
     unreadCount: visibleCount(unread),
     unreadNotifications: visibleCount(unseen),
     subChannelDisplay:

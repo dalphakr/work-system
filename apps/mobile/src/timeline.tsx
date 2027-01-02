@@ -15,7 +15,6 @@ import {
 import { fileCommentCommands } from "@work-system/protocol/file-comments";
 import { projectMediaFormat } from "@work-system/protocol/project-media";
 import { fileCommands, issueCommands } from "@work-system/protocol/projects";
-import { DateDivider as ThreadDateDivider } from "@work-system/ui/patterns/thread/date-divider";
 import {
   ArrowDownIcon,
   BotIcon,
@@ -72,7 +71,7 @@ import { PublicationReceipt } from "./private-publication";
 import { privateReplies, readableBranch, visibleTo } from "./private-threads";
 import { channelReadCursorOf, isPostAfterReadCursor } from "./read-cursor";
 import { useReadingPosition, useVisibleRead } from "./reading";
-import { postedAt, ReplyDay } from "./reply-day";
+import { dayLabel, postedAt, TimelineDay, timelineDays } from "./reply-day";
 import { replyPages, visibleReplies } from "./reply-pages";
 import { countLabel, sectionCount } from "./thread-counts";
 import { loadingThread, threadContext, threadPlace } from "./thread-loading";
@@ -345,82 +344,13 @@ function DateDivider({
     .toISOString()
     .slice(0, 10);
   return (
-    <div className="m-day" data-anchor={anchor ? "" : undefined}>
-      <ThreadDateDivider
-        label={
-          date.toDateString() === new Date().toDateString()
-            ? "Today"
-            : date.toLocaleDateString("en-US", {
-                weekday: "long",
-                month: "long",
-                day: "numeric",
-                ...(date.getFullYear() === new Date().getFullYear()
-                  ? {}
-                  : { year: "numeric" }),
-              })
-        }
-        onClick={() =>
-          ui.show("Jump to date", <Jump initial={initial} move={move} />)
-        }
-      />
-    </div>
-  );
-}
-
-// Keep the temporary date control out of the scrolling layout. Only the
-// control updates as the reader moves across a day boundary.
-function ScrollingDay({
-  view,
-  move,
-}: {
-  view: ReturnType<typeof useReadingPosition>["el"];
-  move: (at?: string) => void;
-}) {
-  const [at, show] = useState<number>();
-  useEffect(() => {
-    const port = view.current;
-    if (!port) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let frame = 0;
-    const update = () => {
-      frame = 0;
-      const rect = port.getBoundingClientRect();
-      const row = document
-        .elementFromPoint(rect.left + 4, rect.top + 16)
-        ?.closest<HTMLElement>("[data-day]");
-      // Never place the floating date's touch target over the first row's
-      // actions when a narrow viewport scrolls during a resize.
-      const actions = row
-        ?.querySelector(".m-row-actions")
-        ?.getBoundingClientRect();
-      const hit = parseFloat(
-        getComputedStyle(port).getPropertyValue("--m-hit"),
-      );
-      const overlaps =
-        actions && actions.bottom > rect.top && actions.top < rect.top + hit;
-      show(!overlaps && row?.dataset.day ? Number(row.dataset.day) : undefined);
-    };
-    const scroll = () => {
-      clearTimeout(timer);
-      if (!frame) frame = requestAnimationFrame(update);
-      timer = setTimeout(() => {
-        // A throttled WebView can run the timeout before the queued frame.
-        cancelAnimationFrame(frame);
-        frame = 0;
-        show(undefined);
-      }, 650);
-    };
-    port.addEventListener("scroll", scroll, { passive: true });
-    return () => {
-      port.removeEventListener("scroll", scroll);
-      cancelAnimationFrame(frame);
-      clearTimeout(timer);
-    };
-  }, [view]);
-  return (
-    <div className="m-floating-day">
-      {at !== undefined && <DateDivider date={new Date(at)} move={move} />}
-    </div>
+    <TimelineDay
+      anchor={anchor}
+      label={dayLabel(date)}
+      onClick={() =>
+        ui.show("Jump to date", <Jump initial={initial} move={move} />)
+      }
+    />
   );
 }
 
@@ -933,7 +863,6 @@ export function Conversation({
         className="m-stream m-channel-stream"
         data-first={first ? "" : undefined}
       >
-        <ScrollingDay view={view.el} move={move} />
         {first && !id && (
           <div className="m-chat-state m-first-comment" role="status" data-fill>
             <strong>No comments yet</strong>
@@ -983,58 +912,60 @@ export function Conversation({
             )}
           </div>
         )}
-        {rows.map((row, index) => {
-          const prior = rows[index - 1],
-            date = new Date(row.at);
-          const key = itemId(row);
-          const day =
-            !prior || date.toDateString() !== new Date(prior.at).toDateString();
-          return (
-            <Fragment key={key}>
-              {day && (
-                <DateDivider
-                  date={date}
-                  move={move}
-                  anchor={key === anchor || row === dateAnchor}
-                />
-              )}
-              {!day && row === dateAnchor && <div data-anchor="" />}
-              {key === anchor && <NewDivider />}
-              {row.kind === "post" ? (
-                <div
-                  data-day={row.at}
-                  data-child-channel={row.post.subChannel ? "" : undefined}
-                  data-skip-read={
-                    !isChannelReadPost(row.post, id) ? "" : undefined
-                  }
-                >
-                  <Post
-                    post={row.post}
-                    edits={canPost ? edits : undefined}
-                    channel={row.post.subChannel ? undefined : channel}
-                    onMarkUnread={
-                      row.post.subChannel
-                        ? undefined
-                        : () => {
-                            hold();
-                            freeze(row.post.id);
-                          }
-                    }
-                    unread={unreadThreads.has(row.post.id)}
+        {timelineDays(
+          rows,
+          (row) => row.at,
+          (row, date) => {
+            const key = itemId(row);
+            return (
+              <Fragment key={key}>
+                {date && (
+                  <DateDivider
+                    date={date}
+                    move={move}
+                    anchor={key === anchor || row === dateAnchor}
                   />
-                </div>
-              ) : (
-                <div data-day={row.at} data-post={key} data-skip-read="">
-                  {row.kind === "activity" ? (
-                    <FileEvent activity={row.activity} />
-                  ) : (
-                    <ChannelEvent event={row.event} />
-                  )}
-                </div>
-              )}
-            </Fragment>
-          );
-        })}
+                )}
+                {!date && (row === dateAnchor || key === anchor) && (
+                  <div className="m-day-offset" data-anchor="" />
+                )}
+                {key === anchor && <NewDivider />}
+                {row.kind === "post" ? (
+                  <div
+                    data-day={row.at}
+                    data-child-channel={row.post.subChannel ? "" : undefined}
+                    data-skip-read={
+                      !isChannelReadPost(row.post, id) ? "" : undefined
+                    }
+                  >
+                    <Post
+                      post={row.post}
+                      edits={canPost ? edits : undefined}
+                      channel={row.post.subChannel ? undefined : channel}
+                      onMarkUnread={
+                        row.post.subChannel
+                          ? undefined
+                          : () => {
+                              hold();
+                              freeze(row.post.id);
+                            }
+                      }
+                      unread={unreadThreads.has(row.post.id)}
+                    />
+                  </div>
+                ) : (
+                  <div data-day={row.at} data-post={key} data-skip-read="">
+                    {row.kind === "activity" ? (
+                      <FileEvent activity={row.activity} />
+                    ) : (
+                      <ChannelEvent event={row.event} />
+                    )}
+                  </div>
+                )}
+              </Fragment>
+            );
+          },
+        )}
         {canPost && ordinary && (
           <PendingRecording channelId={id} rows={visiblePosts} move={move} />
         )}
@@ -1462,10 +1393,16 @@ function Replies({
       marker.getBoundingClientRect().top -
       port.getBoundingClientRect().top +
       port.scrollTop;
+    const day = marker.closest(".m-day-group")?.querySelector(".m-day");
+    const inset = day
+      ? (Number.parseFloat(getComputedStyle(day).top) || 0) +
+        day.getBoundingClientRect().height +
+        8
+      : 0;
     port.scrollTop = linked
-      ? top - port.clientHeight * 0.38
+      ? top - Math.max(inset, port.clientHeight * 0.38)
       : top > port.clientHeight - 120
-        ? top - 96
+        ? top - Math.max(inset, 96)
         : 0;
     view.remember(port);
   }, [view, ready, section, ui.entryId, ui.scroll]);
@@ -1856,14 +1793,12 @@ function Replies({
                   />
                 )}
               {!unavailable(replies.error) &&
-                list.map((row, index) => (
+                timelineDays(list, postedAt, (row, date) => (
                   <Fragment key={row.id}>
-                    <ReplyDay
-                      previous={postedAt(list[index - 1] ?? post)}
-                      current={postedAt(row)}
-                    />
+                    {date && <TimelineDay label={dayLabel(date)} />}
                     {row.id === divider && <NewDivider />}
                     <div
+                      data-day={postedAt(row)}
                       className={
                         row.id === separatedReply && row.id !== divider
                           ? "tx-followup"

@@ -207,6 +207,69 @@ test("04 9-17: a connected Cloud Agent reads its mention and replies once with i
   assert.equal(seen.authorCloudAgent?.id, created.agent.id);
   assert.deepEqual((await agent(["mentions"])).mentions, []);
 
+  // A member continues the same discussion without repeating the mention.
+  // The mention was in a sibling, and the Agent has already answered it.
+  const other = await invoke(a, "thread.create", {
+    channelId: general,
+    body: "Separate discussion about an invoice.",
+  });
+  await invoke(b, "thread.create", {
+    parentThreadId: other.id,
+    body: "Please send the invoice tomorrow.",
+  });
+  const follow = await invoke(b, "thread.create", {
+    channelId: general,
+    parentThreadId: root.id,
+    body: "Please react to my first question with a thumbs up.",
+  });
+  const [next, extra] = (await agent(["mentions"])).mentions;
+  assert.equal(next?.threadId, follow.id);
+  assert.equal(next.followUp, true);
+  assert.equal(extra, undefined);
+  const conversation = await agent(["context", next.requestId]);
+  assert.equal(conversation.followUp, true);
+  assert.match(conversation.context, /thumbs up/);
+  assert.match(conversation.context, /can you summarize this/);
+  assert.ok(conversation.context.includes(asked.id));
+  assert.doesNotMatch(conversation.context, /owner-only private note|invoice/);
+  await agent(["react", asked.id, "👍"]);
+  await agent(["done", next.requestId]);
+  await agent(["done", next.requestId]);
+  const original = (await invoke(b, "thread.get", { threadId: asked.id }))
+    .thread;
+  assert.equal(original.reactions[0].emoji, "👍");
+  assert.equal(original.reactions[0].count, 1);
+  assert.equal((await agent(["context", next.requestId])).completed, true);
+  await assert.rejects(agent(["reply", next.requestId], "Late duplicate"), {
+    code: "not_found",
+  });
+  assert.deepEqual((await agent(["mentions"])).mentions, []);
+
+  // Another level of replies can be handled silently, then answered normally.
+  const aside = await invoke(a, "thread.create", {
+    parentThreadId: first.id,
+    body: "Thanks, I have everything I need.",
+  });
+  const pending = (await agent(["mentions"])).mentions;
+  assert.deepEqual(
+    pending.map((item) => item.threadId),
+    [aside.id],
+  );
+  await agent(["done", pending[0].requestId]);
+  const question = await invoke(a, "thread.create", {
+    parentThreadId: aside.id,
+    body: "Actually, which day did we agree on?",
+  });
+  const [againPending] = (await agent(["mentions"])).mentions;
+  assert.equal(againPending.threadId, question.id);
+  await agent(["context", againPending.requestId]);
+  const answer = await agent(
+    ["reply", againPending.requestId, "--parent", aside.id],
+    "Friday.",
+  );
+  assert.equal(answer.parentThreadId, aside.id);
+  assert.deepEqual((await agent(["mentions"])).mentions, []);
+
   // In the connecting member's own chat the Agent reads only that thread.
   await invoke(a, "thread.create", {
     channelId: self,

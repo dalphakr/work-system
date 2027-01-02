@@ -29,7 +29,7 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@work-system/ui/components/ui/tooltip";
-import { CircleArrowUpIcon } from "lucide-react";
+import { RefreshCwIcon } from "lucide-react";
 import { type RefObject, useEffect, useRef, useState } from "react";
 
 export type AppUpdateReady = {
@@ -141,14 +141,14 @@ export function AppUpdateButton({
                 />
               }
             >
-              <CircleArrowUpIcon aria-hidden="true" />
+              <RefreshCwIcon aria-hidden="true" />
             </TooltipTrigger>
             <TooltipContent side={side}>{triggerLabel}</TooltipContent>
           </Tooltip>
         </ContextMenuTrigger>
         <ContextMenuContent>
           <ContextMenuItem onClick={() => changeOpen(true)}>
-            <CircleArrowUpIcon aria-hidden />
+            <RefreshCwIcon aria-hidden />
             Show update
           </ContextMenuItem>
         </ContextMenuContent>

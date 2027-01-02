@@ -51,12 +51,16 @@
   border-radius: 999px;
   color: color-mix(in srgb, var(--m-ink-2) 94%, var(--m-ink));
 }
-.private-toggle[aria-pressed="true"] > span {
+/* The button owns the full touch target. Only the inner pill paints it. */
+.private-toggle:active {
+  background: transparent;
+}
+.private-toggle:is(:active, [aria-pressed="true"]) > span {
   color: var(--m-ink);
   background: color-mix(in srgb, var(--m-ink) 10%, var(--m-fill));
   font-weight: 500;
 }
-.private-toggle:active > span {
+.private-toggle[aria-pressed="true"]:active > span {
   opacity: 0.75;
 }
 .private-toggle:focus-visible {

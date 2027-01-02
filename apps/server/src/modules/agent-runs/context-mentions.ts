@@ -5,10 +5,11 @@ import {
 } from "@work-system/db/schema/agent-context-access";
 import { agentMentionReplies as requests } from "@work-system/db/schema/agent-mention-replies";
 import { channels, threads } from "@work-system/db/schema/conversations";
-import { projects } from "@work-system/db/schema/projects";
-import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
-import type { CommandContext } from "../../registry.ts";
+import { projectMembers, projects } from "@work-system/db/schema/projects";
+import { and, eq, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { CloudAgentActor, type CommandContext } from "../../registry.ts";
 import { missing, type Thread, visiblePost } from "../conversations/access.ts";
+import { projectAgentRole } from "../projects/access.ts";
 import {
   changed,
   loadGroups,
@@ -27,11 +28,23 @@ export function mentionPolicy(
   mention: Thread,
   self: boolean,
 ): SourcePolicy {
-  const publicReach = or(
+  // A share into another project or a workspace channel cannot carry private
+  // sources with it, even if the Agent belongs to both projects.
+  const invitedProject =
+    ctx.actor instanceof CloudAgentActor
+      ? and(
+          isNotNull(projectAgentRole(ctx.actor)),
+          sql`exists (select from ${channels} origin
+          join ${projectMembers} pm on pm.project_id = origin.project_id
+          where origin.id = ${mention.channelId} and origin.project_id = ${projects.id}
+            and pm.user_id = ${members.id})`,
+        )
+      : undefined;
+  const channelReach = or(
     and(eq(channels.type, "workspace"), isNull(channels.projectId)),
     and(
       eq(channels.type, "project"),
-      eq(projects.visibility, "public"),
+      or(eq(projects.visibility, "public"), invitedProject),
       eq(projects.archived, false),
     ),
   );
@@ -61,7 +74,7 @@ export function mentionPolicy(
         and(
           eq(channels.workspaceId, ctx.actor.workspaceId),
           eq(channels.archived, false),
-          publicReach,
+          channelReach,
           sql`${channels.id}=any(array(select jsonb_array_elements_text(${JSON.stringify(ids)}::jsonb)))`,
         ),
       );
@@ -108,7 +121,7 @@ export function mentionPolicy(
                 eq(channels.id, mention.channelId),
                 eq(members.id, ctx.actor.memberId),
               )
-            : publicReach,
+            : channelReach,
         ),
       );
     return new Set(rows.map((r) => r.id));

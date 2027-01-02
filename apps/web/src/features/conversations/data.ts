@@ -53,6 +53,8 @@ export function useChannels(p: Access) {
   });
 }
 export function usePeople(p: Access) {
+  // Historical authors and DM peers stay identifiable. Pickers filter active
+  // people separately from this shared directory.
   return useQuery({
     queryKey: [...key(p), "members"],
     queryFn: ({ signal }) =>
@@ -165,6 +167,18 @@ function notifyReaders(scope: string, message: unknown) {
 }
 
 type Subscriber = Access & { client: QueryClient; stamp?: string };
+const rosterReads = new Set([
+  "members",
+  "channel",
+  "channel-members",
+  "channel-agents",
+  "mention-agents",
+  "channels",
+  "dm",
+  "mentions",
+  "share-targets",
+]);
+
 const connections = new Map<
   string,
   { subscribe: (reader: Subscriber) => () => void; interrupted: () => boolean }
@@ -253,10 +267,28 @@ function connect(subscriber: Subscriber) {
             typeof msg === "object" &&
             msg &&
             "type" in msg &&
-            typeof msg.type === "string" &&
-            /^(notification|unread|read|preference)\./.test(msg.type)
-          )
-            window.dispatchEvent(new Event(noticeRefresh));
+            typeof msg.type === "string"
+          ) {
+            if (/^(notification|unread|read|preference)\./.test(msg.type))
+              window.dispatchEvent(new Event(noticeRefresh));
+            const reader = current();
+            if (
+              reader &&
+              (msg.type === "member.updated" ||
+                msg.type === "projects.membershipChanged" ||
+                msg.type === "cloudAgent.changed")
+            ) {
+              // Invalidation reuses an in-flight first read. Discard it so the
+              // batched refresh below sees deactivations and reactivations.
+              void reader.client.cancelQueries({
+                queryKey: key(reader),
+                fetchStatus: "fetching",
+                predicate: ({ queryKey, state }) =>
+                  state.data === undefined &&
+                  rosterReads.has(String(queryKey[2])),
+              });
+            }
+          }
           if (awaitingStamp) {
             awaitingStamp = false;
             const reader = current();

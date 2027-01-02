@@ -614,6 +614,45 @@ export const issueCommands = {
   },
 };
 
+const projectAgentRef = projectRef.extend({ cloudAgentId: z.uuid() }).strict();
+const projectAgentRole = z.enum(["member", "admin"]);
+
+export const projectAgentCommands = {
+  list: {
+    name: "projects.listAgents",
+    description: "List Cloud Agent roles and eligible project invitees",
+    input: projectRef.strict(),
+    output: z.object({
+      agents: z.array(
+        z.object({
+          id: z.uuid(),
+          alias: z.string(),
+          service: cloudAgentAuthor.shape.service,
+          role: projectAgentRole.nullable(),
+        }),
+      ),
+    }),
+  },
+  invite: {
+    name: "projects.inviteAgent",
+    description: "Invite a connected Cloud Agent as a project member",
+    input: projectAgentRef,
+    output: ok,
+  },
+  setRole: {
+    name: "projects.setAgentRole",
+    description: "Change a Cloud Agent's role in this project",
+    input: projectAgentRef.extend({ role: projectAgentRole }),
+    output: ok,
+  },
+  remove: {
+    name: "projects.removeAgent",
+    description: "Remove a Cloud Agent from this project",
+    input: projectAgentRef,
+    output: ok,
+  },
+};
+
 export const managementCommands = {
   addMembers: {
     name: "projects.addMembers",

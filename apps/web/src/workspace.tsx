@@ -52,9 +52,14 @@ import {
 import { WorkspaceUpdateScreen } from "@work-system/ui/shell/workspace-update-screen";
 import { produce } from "immer";
 import {
+  ChevronLeft,
+  ChevronRight,
   File,
+  GalleryVerticalEnd,
   ListTodo,
   MessageCircle,
+  PanelTop,
+  PictureInPicture2,
   Plus,
   Shapes,
   TriangleAlertIcon,
@@ -118,6 +123,7 @@ import {
 import { FrameHosts, FrameSlot, frameHosts, MountedFrames } from "./frame-host";
 import { FrameNotices, FrameToast } from "./frame-toast";
 import { historyAccessOf, historySteps } from "./history-access";
+import { useAppRail } from "./ipad/app-rail.ts";
 import {
   selectedPaneLayout,
   useTabletLayout,
@@ -211,6 +217,7 @@ function canPreview(event: ReactPointerEvent<HTMLButtonElement>) {
 const floatingInside = [
   ".ws-floating-position",
   ".ws-floats",
+  "[data-new-floating]",
   '[role="menu"]',
   '[role="listbox"]',
   '[role="tooltip"]',
@@ -324,6 +331,7 @@ export function Workspace({
   );
   const [peek, setPeek] = useState<{ app?: string; sticky?: boolean }>();
   const tabletMode = !!tablet;
+  useAppRail(tabletMode);
   const narrow = tablet?.narrow ?? narrowWindow;
   const railFits = tablet?.railFits ?? windowFitsRail;
   const sidebarPreview = !!peek;
@@ -879,6 +887,14 @@ export function Workspace({
   function focusVerticalTabs() {
     setTabList("vertical");
     window.dispatchEvent(new Event("work-system:focus-vertical-tabs"));
+    // A folded iPad sidebar opens over the pane without changing the
+    // preferred sidebar width or leaving the workspace expanded on return.
+    if (tablet && !narrow && state.collapsed) {
+      edit((s) => {
+        s.collapsed = true;
+      });
+      setPeek({ app: "tabs", sticky: true });
+    }
     requestVerticalFocus((request) => request + 1);
   }
   function reloadFrame(id: string) {
@@ -1367,7 +1383,7 @@ export function Workspace({
       </ContextMenu>
     );
   }
-  function tabList(mode: "horizontal" | "vertical") {
+  function tabActions(mode: "horizontal" | "vertical") {
     const createTab = () => {
       if (mode === "vertical") dismissSidebarDrawer();
       edit(newTab);
@@ -1396,6 +1412,41 @@ export function Workspace({
           </TooltipContent>
         </Tooltip>
       );
+    if (!tablet) return add;
+    const inList = mode === "vertical";
+    const label = inList
+      ? "Switch to horizontal tabs"
+      : vertical
+        ? "Open Tabs"
+        : "Switch to vertical tabs";
+    return (
+      <div className="ipad-tab-actions">
+        {add}
+        {floatingButton()}
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                aria-label={label}
+                data-tab-layout=""
+                onClick={() => {
+                  if (!inList) return focusVerticalTabs();
+                  dismissSidebarDrawer();
+                  setTabList("horizontal");
+                }}
+              />
+            }
+          >
+            {inList ? <PanelTop /> : <GalleryVerticalEnd />}
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{label}</TooltipContent>
+        </Tooltip>
+      </div>
+    );
+  }
+  function tabList(mode: "horizontal" | "vertical") {
     const items = state.tabs.map((t) => (
       <fieldset
         key={t.id}
@@ -1431,16 +1482,19 @@ export function Workspace({
             />
           }
         >
-          {mode === "vertical" && add}
-          {mode === "horizontal" ? (
+          {mode === "vertical" && tabActions(mode)}
+          {mode === "vertical" ? (
+            items
+          ) : tablet ? (
+            <TabletTabStrip tabs={state.tabs} selected={selectedMain}>
+              {items}
+            </TabletTabStrip>
+          ) : (
             <div ref={topTabs} data-tab-scroll="" className="ws-tab-scroll">
               {items}
-              {tablet && add}
             </div>
-          ) : (
-            items
           )}
-          {!tablet && mode === "horizontal" && add}
+          {mode === "horizontal" && tabActions(mode)}
         </ContextMenuTrigger>
         <ContextMenuContent>
           <TabListMenuItems
@@ -1451,6 +1505,31 @@ export function Workspace({
           />
         </ContextMenuContent>
       </ContextMenu>
+    );
+  }
+  function floatingButton() {
+    const button = (
+      <Button
+        size="icon-xs"
+        variant="ghost"
+        aria-label="New floating tab"
+        className="shrink-0"
+        data-tab-end=""
+        data-new-floating=""
+        onClick={() => {
+          if (tablet && vertical) dismissSidebarDrawer();
+          edit(newFloatingTab);
+        }}
+      >
+        {tablet ? <PictureInPicture2 /> : <Plus />}
+      </Button>
+    );
+    if (!tablet) return button;
+    return (
+      <Tooltip>
+        <TooltipTrigger render={button} />
+        <TooltipContent>New floating tab</TooltipContent>
+      </Tooltip>
     );
   }
   function body(id: string, children?: ReactNode) {
@@ -1583,7 +1662,7 @@ export function Workspace({
         sidebarMode={sidebarMode}
         state={state}
         collapsed={sidebarCollapsed}
-        tablet={tablet}
+        tablet={tablet && { ...tablet, portrait: !railFits }}
         rail={hasRail && (!!tablet || !sidebarDrawer)}
         previewApp={peek?.app}
         onPreviewApp={previewApp}
@@ -1650,10 +1729,20 @@ export function Workspace({
       >
         <div className={`ws-top ${vertical ? "is-vertical" : ""}`}>
           {!vertical && tabList("horizontal")}
+          {tablet &&
+            vertical &&
+            (narrow || state.collapsed) &&
+            !tabletCover &&
+            tabActions("horizontal")}
         </div>
         <div className="ws-panes">
           {mountedPanes.map((id) => (
             <Pane
+              tabletChannel={
+                tabletMode &&
+                !!state.frames[id] &&
+                current(state.frames[id]).kind === "channel"
+              }
               hidden={
                 !tab.panes.includes(id) ||
                 (!!tablet?.singlePane && tab.selected !== id)
@@ -1705,16 +1794,7 @@ export function Workspace({
               {paneTab(id, "floating")}
             </fieldset>
           ))}
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            aria-label="New floating tab"
-            className="shrink-0"
-            data-tab-end=""
-            onClick={() => edit(newFloatingTab)}
-          >
-            <Plus />
-          </Button>
+          {!tablet && floatingButton()}
         </div>
         {state.floating
           .filter((id) => id === state.dialog || retainedNow.has(id))
@@ -1884,6 +1964,133 @@ export function Workspace({
   );
 }
 
+// Keep the scroller and its groups as direct children for tab drag/drop.
+// Only the cells move. The track and edge controls stay in the toolbar.
+function TabletTabStrip({
+  tabs,
+  selected,
+  children,
+}: {
+  tabs: MainTab[];
+  selected: string;
+  children: ReactNode;
+}) {
+  const scroll = useRef<HTMLDivElement>(null);
+  const pitch = useRef(0);
+  const [edges, setEdges] = useState({
+    left: false,
+    right: false,
+    passive: false,
+  });
+  useLayoutEffect(() => {
+    const bar = scroll.current;
+    if (!bar) return;
+    const panes = tabs.flatMap((tab) => tab.panes);
+    const cells = Array.from(bar.querySelectorAll(".ws-tab"));
+    let slots = panes.length;
+    let lane = 0;
+    function updateEdges() {
+      if (!bar) return;
+      const left = lane > 0 && bar.scrollLeft > 1;
+      const right =
+        lane > 0 && bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1;
+      const passive = lane === 18;
+      setEdges((prev) =>
+        prev.left === left && prev.right === right && prev.passive === passive
+          ? prev
+          : { left, right, passive },
+      );
+    }
+    function reveal(index: number) {
+      if (!bar || !lane || index < 0) return;
+      const start = Math.round(bar.scrollLeft / pitch.current);
+      const cell = cells[index];
+      if (!cell) return;
+      const pair = slots > 1 && cell.hasAttribute("data-split");
+      const first = pair && cell.previousElementSibling ? index - 1 : index;
+      const last = pair ? first + 1 : first;
+      if (first < start || last >= start + slots) {
+        const offset = Math.min(
+          first,
+          Math.max(last - slots + 1, index - Math.floor(slots / 2)),
+        );
+        bar.scrollLeft = Math.max(0, offset) * pitch.current;
+      }
+    }
+    function resize() {
+      if (!bar?.clientWidth) return;
+      const width = bar.clientWidth;
+      // Each pane needs 176pt plus its share of the gaps and end padding.
+      const overflow = panes.length * 180 > width;
+      lane = overflow ? (width < 264 ? 18 : 44) : 0;
+      slots = overflow
+        ? Math.max(1, Math.floor((width - 2 * lane) / 132))
+        : panes.length;
+      pitch.current = (width - 2 * lane) / slots;
+      bar.style.setProperty("--ipad-pitch", `${pitch.current}px`);
+      bar.style.setProperty("--ipad-lane", `${lane}px`);
+      bar.toggleAttribute("data-tab-overflow", overflow);
+      reveal(panes.indexOf(selected));
+      updateEdges();
+    }
+    const focus = (event: FocusEvent) => {
+      if (!(event.target instanceof Element)) return;
+      const cell = event.target.closest(".ws-tab");
+      if (cell) reveal(cells.indexOf(cell));
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
+    observer.observe(bar);
+    bar.addEventListener("focusin", focus);
+    bar.addEventListener("scroll", updateEdges);
+    return () => {
+      observer.disconnect();
+      bar.removeEventListener("focusin", focus);
+      bar.removeEventListener("scroll", updateEdges);
+    };
+  }, [tabs, selected]);
+  function arrow(side: "left" | "right") {
+    if (!edges[side]) return null;
+    const icon = side === "left" ? <ChevronLeft /> : <ChevronRight />;
+    if (edges.passive)
+      return (
+        <span data-tab-edge={side} aria-hidden="true">
+          {icon}
+        </span>
+      );
+    return (
+      <button
+        type="button"
+        data-tab-edge={side}
+        aria-label={`Scroll tabs ${side}`}
+        onClick={() => {
+          const bar = scroll.current;
+          if (!bar || !pitch.current) return;
+          const start = Math.round(bar.scrollLeft / pitch.current);
+          bar.scrollLeft = (start + (side === "left" ? -1 : 1)) * pitch.current;
+        }}
+      >
+        {icon}
+      </button>
+    );
+  }
+  return (
+    <>
+      <div
+        ref={scroll}
+        data-tab-scroll=""
+        data-more-left={edges.left || undefined}
+        data-more-right={edges.right || undefined}
+        className="ws-tab-scroll"
+      >
+        {children}
+      </div>
+      {arrow("left")}
+      {arrow("right")}
+    </>
+  );
+}
+
 function watchActiveTab(bar: HTMLElement, beforeReveal?: () => void) {
   const item = bar.querySelector("[data-scroll-active]");
   function reveal() {
@@ -1923,7 +2130,80 @@ function clampSplit(value: number, min: number) {
   return Math.max(min, Math.min(1 - min, value));
 }
 
+// The pane can be resized without resizing the window. Measure the actual
+// breadcrumb after the member count, notification controls and badges fit.
+function watchChannelHeader(pane: HTMLFieldSetElement | null) {
+  if (!pane) return;
+  let header: HTMLElement | null = null;
+  function fit() {
+    if (!header?.clientWidth) return;
+    const path = header.querySelector<HTMLElement>(
+      'nav[aria-label="Breadcrumb"]',
+    );
+    const channel = path?.querySelector<HTMLButtonElement>(
+      'button[aria-current="page"]',
+    );
+    if (!path || !channel) return;
+    const labels = Array.from(
+      path.querySelectorAll<HTMLElement>(":scope > button > .truncate"),
+    );
+    const clipped = () =>
+      path.scrollWidth > path.clientWidth ||
+      labels.some((label) => label.scrollWidth > label.clientWidth);
+    header.removeAttribute("data-ipad-compact");
+    header.removeAttribute("data-ipad-tight");
+    if (clipped()) {
+      header.setAttribute("data-ipad-compact", "");
+      // Reserve a little slack for WebKit's rounded text metrics when a
+      // split view shrinks before its button widths have settled.
+      if (header.clientWidth < 340 || clipped())
+        header.setAttribute("data-ipad-tight", "");
+      const names = labels.map((label) => label.textContent);
+      channel.setAttribute("aria-label", names.join(", "));
+      channel.title = names.join(" / ");
+    } else {
+      channel.removeAttribute("aria-label");
+      channel.title = labels.at(-1)?.textContent ?? "";
+    }
+  }
+  const size = new ResizeObserver(fit);
+  const update = () => {
+    const next = pane.querySelector<HTMLElement>(
+      '[data-slot="channel-screen"] [data-slot="tab-header"][data-layout="wide"]',
+    );
+    if (next !== header) {
+      size.disconnect();
+      header = next;
+      if (header) size.observe(header);
+    }
+    fit();
+  };
+  // Frame portals can arrive after the pane mounts. Ignore changes in the
+  // feed and editor once the header is attached.
+  const changes = new MutationObserver((records) => {
+    if (
+      !header ||
+      !pane.contains(header) ||
+      records.some((record) => header?.contains(record.target))
+    )
+      update();
+  });
+  changes.observe(pane, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+  });
+  document.fonts.addEventListener("loadingdone", fit);
+  update();
+  return () => {
+    size.disconnect();
+    changes.disconnect();
+    document.fonts.removeEventListener("loadingdone", fit);
+  };
+}
+
 function Pane({
+  tabletChannel,
   hidden,
   index,
   ratio,
@@ -1935,6 +2215,7 @@ function Pane({
   onResize,
   children,
 }: {
+  tabletChannel: boolean;
   hidden: boolean;
   index: number;
   ratio: number;
@@ -1996,6 +2277,7 @@ function Pane({
         />
       )}
       <fieldset
+        ref={tabletChannel && !hidden ? watchChannelHeader : undefined}
         className="ws-pane"
         hidden={hidden}
         data-pane-id={frameId}

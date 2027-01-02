@@ -5,11 +5,19 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import {
   beginHistoryCheck,
+  channelVisit,
   finishHistoryCheck,
   historyAccessOf,
   historyTargets,
+  recheckChannelVisit,
 } from "../src/history-access.ts";
-import { fresh, restore, serialize } from "../src/layout.ts";
+import {
+  current,
+  duplicateFrame,
+  fresh,
+  restore,
+  serialize,
+} from "../src/layout.ts";
 
 const vite = await createServer({
   root: fileURLToPath(new URL("..", import.meta.url)),
@@ -37,6 +45,44 @@ const scope = {
   expectedMemberId: session.member.id,
 };
 const at = (kind, data) => ({ kind, id: JSON.stringify(data) });
+
+test("a background verdict belongs to one channel visit, never its copy, restored history or another login", () => {
+  const room = { kind: "channel", id: randomUUID(), title: "Launch dates" };
+  const state = fresh(room);
+  const entry = current(state.frames[state.focus]);
+  const account = session.member.id;
+  const visit = channelVisit(state, account);
+  assert.ok(visit);
+  recheckChannelVisit(state, account, visit);
+  const pending = state.historyAccess;
+  assert.equal(historyAccessOf(pending, entry), undefined);
+  assert.equal(historyAccessOf(pending, historyTargets(state)[0]), "checking");
+  assert.equal(
+    historyAccessOf(restore(serialize(state)).historyAccess, room),
+    "checking",
+  );
+  duplicateFrame(state, state.focus);
+  const copy = current(state.frames[state.focus]);
+  assert.equal(historyAccessOf(pending, copy), "checking");
+  recheckChannelVisit(state, account, visit);
+  assert.equal(historyAccessOf(state.historyAccess, copy), "checking");
+  finishHistoryCheck(state, state.historyAccess.epoch, [room], [false]);
+  finishHistoryCheck(state, pending.epoch, [room], [true]);
+  assert.equal(historyAccessOf(state.historyAccess, entry), "denied");
+  assert.equal(entry.title, undefined);
+
+  const other = fresh(room);
+  recheckChannelVisit(other, randomUUID(), channelVisit(other, account));
+  assert.equal(
+    historyAccessOf(other.historyAccess, current(other.frames[other.focus])),
+    "checking",
+  );
+  assert.equal(
+    channelVisit(fresh({ ...room, replyId: randomUUID() }), account),
+    undefined,
+  );
+});
+
 async function check(targets, io) {
   const answers = new Map();
   await checkHistoryLocations(

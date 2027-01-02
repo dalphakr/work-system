@@ -5,7 +5,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { openDatabase } from "@work-system/db/connection";
-import { members, user, workspaces } from "@work-system/db/schema/account";
+import {
+  delegatedSessions,
+  members,
+  session,
+  user,
+  workspaces,
+} from "@work-system/db/schema/account";
 import {
   githubAccounts,
   githubApps,
@@ -14,9 +20,10 @@ import {
   projects,
   repositoryGrants,
 } from "@work-system/db/schema/projects";
-import { eq } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { context } from "../../context.ts";
 import { Registry } from "../../registry.ts";
+import { hash, principal } from "../account/auth.ts";
 import { registerMembers } from "../account/members.ts";
 import { registerMembership } from "./membership.ts";
 
@@ -25,7 +32,7 @@ const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 // Member M owns two private projects that also have member S, has a linked
 // GitHub account with a pending connect challenge and holds an outstanding
 // managed invitation on each.
-async function fixture(t) {
+async function fixture(t, beforeHead) {
   const dir = await mkdtemp(join(tmpdir(), "membership lock order "));
   const { db, close } = await openDatabase(dir);
   t.after(async () => {
@@ -107,6 +114,29 @@ async function fixture(t) {
     const route = `${init.method} ${new URL(url).pathname}`;
     if (route === "POST /app/installations/1/access_tokens")
       return Response.json({ token: "installation" });
+    if (route === "GET /installation/repositories")
+      return Response.json({
+        repositories: [{ id: 904, full_name: "fixture/joinable" }],
+        total_count: 1,
+      });
+    if (route === "GET /user/801")
+      return Response.json({ id: 801, login: "owner" });
+    if (route === "GET /repos/fixture/joinable/collaborators/owner/permission")
+      return Response.json({ permission: "write", user: { id: 801 } });
+    if (beforeHead && route === "GET /repos/fixture/new-project")
+      return Response.json({
+        id: 903,
+        full_name: "fixture/new-project",
+        default_branch: "main",
+        permissions: { admin: true },
+      });
+    if (
+      beforeHead &&
+      route === "GET /repos/fixture/new-project/git/ref/heads/main"
+    ) {
+      await beforeHead();
+      return Response.json({ object: { type: "commit", sha: "a".repeat(40) } });
+    }
     if (/^DELETE \/repos\/fixture\/project[01]\/invitations\/42$/.test(route))
       return new Response(null, { status: 204 });
     throw new Error(`Unexpected GitHub request ${route}`);
@@ -121,7 +151,7 @@ async function fixture(t) {
         ...extra,
       }),
     );
-  return { db, workspace, admin, owner, successor, projectIds, run };
+  return { db, workspace, admin, owner, successor, projectIds, registry, run };
 }
 
 /**
@@ -131,23 +161,23 @@ async function fixture(t) {
  * needs the command's event or row.
  */
 async function crossing(db, hold, then, command) {
-  let ready;
-  const held = new Promise((done) => {
-    ready = done;
-  });
+  const held = Promise.withResolvers();
   const other = db.transaction(async (tx) => {
     await hold(tx);
-    ready();
+    held.resolve();
     await delay(400);
     await then(tx);
   });
-  await held;
+  other.catch(held.reject);
+  await held.promise;
   const results = await Promise.allSettled([other, command()]);
   for (const result of results)
     assert.equal(
       result.status,
       "fulfilled",
-      String(result.reason?.cause?.code ?? result.reason?.code),
+      String(
+        result.reason?.cause?.code ?? result.reason?.code ?? result.reason,
+      ),
     );
 }
 
@@ -179,12 +209,34 @@ const pollerBeside = (db, workspace, projectId, command) =>
     command,
   );
 
-test("deactivating a project owner while the poller holds a project does not deadlock", async (t) => {
-  const { db, workspace, admin, owner, successor, projectIds, run } =
-    await fixture(t);
-  await pollerBeside(db, workspace, projectIds[1], () =>
-    run("member.deactivate", { memberId: owner }, admin, "owner"),
+async function withAssignments(t, beforeHead) {
+  const data = await fixture(t, beforeHead);
+  const { db, admin, owner, successor, projectIds, run } = data;
+  const projectOwners = projectIds.map((projectId) => ({
+    projectId,
+    memberId: successor,
+  }));
+  await db.insert(projectMembers).values(
+    projectIds.map((projectId) => ({
+      projectId,
+      userId: admin,
+      role: "admin",
+    })),
   );
+  const deactivate = () =>
+    run(
+      "member.deactivate",
+      { memberId: owner, expectedActive: true, projectOwners },
+      admin,
+      "owner",
+    );
+  return { ...data, deactivate };
+}
+
+test("deactivating a project owner while the poller holds a project does not deadlock", async (t) => {
+  const { db, workspace, successor, projectIds, deactivate } =
+    await withAssignments(t);
+  await pollerBeside(db, workspace, projectIds[1], deactivate);
   const owners = await db
     .select({
       projectId: projectMembers.projectId,
@@ -197,6 +249,238 @@ test("deactivating a project owner while the poller holds a project does not dea
     owners,
     projectIds.map((projectId) => ({ projectId, userId: successor })),
   );
+});
+
+test("a request holding a target session can finish joining before deactivation locks the member", async (t) => {
+  const { db, registry, workspace, admin, owner, deactivate } =
+    await withAssignments(t);
+  const projectId = randomUUID();
+  await db.insert(projects).values({
+    id: projectId,
+    workspaceId: workspace.id,
+    name: "Joinable",
+    identifier: "JOIN",
+    repository: "fixture/joinable",
+    repositoryId: "904",
+    defaultBranch: "main",
+    visibility: "public",
+  });
+  await db
+    .insert(projectMembers)
+    .values({ projectId, userId: admin, role: "owner" });
+  const expiresAt = new Date(Date.now() + 600_000);
+  const bearer = randomUUID();
+  await db.insert(session).values(
+    ["a", "b"].map((id) => ({
+      id,
+      userId: owner,
+      token: randomUUID(),
+      expiresAt,
+      lastUsedAt: new Date(0),
+    })),
+  );
+  await db.insert(delegatedSessions).values({
+    sessionId: "b",
+    tokenHash: hash(bearer),
+    agentId: "fixture",
+    expiresAt,
+  });
+  let actor;
+  await crossing(
+    db,
+    async (tx) => {
+      const request = await principal(tx, {
+        headers: new Headers({ authorization: `Bearer ${bearer}` }),
+      });
+      actor = request.actor;
+      assert.equal(actor.memberId, owner);
+      const [held] = await tx.select().from(session).where(eq(session.id, "b"));
+      assert.ok(held.lastUsedAt.getTime() > 0);
+    },
+    async (tx) => {
+      // Wait for an actual blocked request before taking the Join locks.
+      const deadline = Date.now() + 5000;
+      while (true) {
+        const waiting = await tx.execute(sql`select 1 from pg_locks
+          where not granted and pg_backend_pid() = any(pg_blocking_pids(pid)) limit 1`);
+        if (waiting.length) break;
+        assert.ok(
+          Date.now() < deadline,
+          "Deactivation never waited for the target session",
+        );
+        await delay(20);
+      }
+      const joined = await registry.commands
+        .get("projects.join")
+        .run({ projectId }, context(tx, actor));
+      assert.equal(joined.role, "member");
+    },
+    deactivate,
+  );
+  assert.equal(await db.$count(session, eq(session.userId, owner)), 0);
+  const [member] = await db.select().from(members).where(eq(members.id, owner));
+  assert.equal(member.active, false);
+  assert.equal(
+    await db.$count(
+      projectMembers,
+      and(
+        eq(projectMembers.projectId, projectId),
+        eq(projectMembers.userId, owner),
+      ),
+    ),
+    1,
+  );
+});
+
+test("two nominees on both projects do not lock each other's unselected memberships", async (t) => {
+  const {
+    db,
+    registry,
+    workspace,
+    admin,
+    owner,
+    successor,
+    projectIds: [first, second],
+  } = await withAssignments(t);
+  await db.transaction(async (holding) => {
+    const unrelated = await holding
+      .select()
+      .from(projectMembers)
+      .where(
+        or(
+          and(
+            eq(projectMembers.projectId, first),
+            eq(projectMembers.userId, successor),
+          ),
+          and(
+            eq(projectMembers.projectId, second),
+            eq(projectMembers.userId, admin),
+          ),
+        ),
+      )
+      .for("update");
+    assert.equal(unrelated.length, 2);
+    await db.transaction(async (tx) => {
+      await tx.execute(sql`set local lock_timeout = '2s'`);
+      await registry.commands.get("member.deactivate").run(
+        {
+          memberId: owner,
+          expectedActive: true,
+          projectOwners: [
+            { projectId: first, memberId: admin },
+            { projectId: second, memberId: successor },
+          ],
+        },
+        context(tx, {
+          memberId: admin,
+          workspaceId: workspace.id,
+          role: "owner",
+        }),
+      );
+    });
+  });
+  const owners = await db
+    .select({ id: projectMembers.userId })
+    .from(projectMembers)
+    .where(eq(projectMembers.role, "owner"))
+    .orderBy(projectMembers.projectId);
+  assert.deepEqual(owners, [{ id: admin }, { id: successor }]);
+});
+
+test("a pending project creation cannot install a creator deactivated during GitHub setup", async (t) => {
+  const { db, owner, run, deactivate } = await withAssignments(t, () =>
+    deactivate(),
+  );
+  await assert.rejects(
+    run(
+      "projects.create",
+      {
+        repository: "fixture/new-project",
+        identifier: "NEW",
+        visibility: "private",
+      },
+      owner,
+      "member",
+    ),
+    { code: "forbidden" },
+  );
+  assert.equal(await db.$count(projects), 2);
+  assert.equal(
+    await db.$count(
+      members,
+      and(eq(members.id, owner), eq(members.active, true)),
+    ),
+    0,
+  );
+});
+
+test("a departing nominee invalidates the whole selection before any ownership event", async (t) => {
+  const { db, workspace, projectIds, owner, successor, deactivate } =
+    await withAssignments(t);
+  const projectId = projectIds[1];
+  await crossing(
+    db,
+    (tx) =>
+      tx
+        .delete(projectMembers)
+        .where(
+          and(
+            eq(projectMembers.projectId, projectId),
+            eq(projectMembers.userId, successor),
+          ),
+        ),
+    (tx) => emitFor(tx, workspace, "projects.memberUpdated", projectId),
+    () => assert.rejects(deactivate(), { code: "invalid_project_owner" }),
+  );
+  const owners = await db
+    .select()
+    .from(projectMembers)
+    .where(eq(projectMembers.role, "owner"));
+  assert.equal(owners.length, 2);
+  assert.ok(owners.every((row) => row.userId === owner));
+  const [target] = await db.select().from(members).where(eq(members.id, owner));
+  assert.equal(target.active, true);
+});
+
+test("concurrent deactivation cannot leave a newly assigned project with an inactive owner", async (t) => {
+  const { db, workspace, projectIds, owner, successor, run, deactivate } =
+    await withAssignments(t);
+  const manager = randomUUID();
+  await db
+    .insert(user)
+    .values({ id: manager, name: "Manager", email: "manager@example.test" });
+  await db
+    .insert(members)
+    .values({ id: manager, workspaceId: workspace.id, role: "admin" });
+  await db.insert(projectMembers).values(
+    projectIds.map((projectId) => ({
+      projectId,
+      userId: manager,
+      role: "member",
+    })),
+  );
+  const results = await Promise.allSettled([
+    deactivate(),
+    run("member.deactivate", { memberId: successor }, manager, "admin"),
+  ]);
+  assert.equal(
+    results.filter((result) => result.status === "fulfilled").length,
+    1,
+  );
+  const failed = results.find((result) => result.status === "rejected");
+  assert.ok(
+    ["project_owners_required", "invalid_project_owner"].includes(
+      failed.reason.code,
+    ),
+    String(failed.reason.cause ?? failed.reason),
+  );
+  const owners = await db
+    .select({ id: members.id, active: members.active })
+    .from(projectMembers)
+    .innerJoin(members, eq(members.id, projectMembers.userId))
+    .where(eq(projectMembers.role, "owner"));
+  const id = results[0].status === "fulfilled" ? successor : owner;
+  assert.deepEqual(owners, Array(2).fill({ id, active: true }));
 });
 
 test("disconnecting GitHub while the poller holds a project does not deadlock", async (t) => {

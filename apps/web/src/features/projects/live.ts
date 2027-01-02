@@ -1,6 +1,9 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { conversationCommands } from "@work-system/protocol/conversations";
-import { projectCommands } from "@work-system/protocol/projects";
+import {
+  projectAgentCommands,
+  projectCommands,
+} from "@work-system/protocol/projects";
 import { useEffect } from "react";
 import { z } from "zod";
 import type { Session } from "../../feature";
@@ -112,6 +115,18 @@ export function useProjectEvents(session: Session) {
           const event = envelope.safeParse(input);
           if (!event.success || event.data.sequence <= cursor) return;
           cursor = event.data.sequence;
+          if (event.data.type === "cloudAgent.changed") {
+            // A rename, connection or disconnect can change the picker without
+            // a project membership write. Only refresh the settings roster.
+            void client.invalidateQueries({
+              queryKey: [
+                "projects",
+                workspace,
+                member,
+                projectAgentCommands.list.name,
+              ],
+            });
+          }
           if (event.data.type === "member.updated") {
             const update = z
               .object({ id: z.string(), role: z.string() })

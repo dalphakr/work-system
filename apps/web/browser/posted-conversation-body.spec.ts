@@ -147,6 +147,9 @@ test("posted content agrees in channel, reply, detail, ancestor and personal fee
     await page.goto(`/#/thread/${share.id}`);
     const rootPost = page.locator(root);
     await readyComplex(rootPost);
+    await expect(
+      rootPost.locator('[data-slot="shared-thread-card"]'),
+    ).toHaveCount(1);
     expect(await formattedContent(rootPost)).toEqual(complexContent);
     const replyPost = page
       .locator(threadRow)
@@ -165,7 +168,7 @@ test("posted content agrees in channel, reply, detail, ancestor and personal fee
     expect(await formattedContent(replyAncestor)).toEqual(replyContent);
     await expect(
       ancestor.locator('[data-slot="shared-thread-card"]'),
-    ).toHaveCount(1);
+    ).toHaveCount(0);
     const link = ancestor.getByRole("link", { name: "the reference" });
     await expect(link).toBeVisible();
     await expect(ancestor.locator("a a")).toHaveCount(0);
@@ -250,7 +253,20 @@ test("posted content agrees in channel, reply, detail, ancestor and personal fee
         `[data-conversation-thread="${reply.id}"]`,
       );
       const ownerParent = ownerDetail.locator(parent);
-      const checkbox = ownerParent.getByRole("checkbox");
+      await expect(ownerParent.getByRole("checkbox")).toBeDisabled();
+      // The preview is read-only. Open the original to change its checklist.
+      const rail = ownerParent.locator('[data-slot="parent-thread-rail"]');
+      await rail.scrollIntoViewIfNeeded();
+      const bounds = await rail.boundingBox();
+      if (!bounds) throw Error("Missing parent rail");
+      await checkPage.mouse.click(
+        bounds.x + bounds.width / 2,
+        bounds.y + bounds.height / 2,
+      );
+      const original = checkPage.locator(
+        `[data-conversation-thread="${share.id}"]:visible`,
+      );
+      const checkbox = original.locator(root).getByRole("checkbox");
       await expect(checkbox).toBeEnabled();
       await checkbox.click();
       await expect
@@ -264,16 +280,7 @@ test("posted content agrees in channel, reply, detail, ancestor and personal fee
         )
         .toContain("- [x] Review the plan");
       await expect(checkbox).toBeChecked();
-      await expect(ownerDetail).toBeVisible();
-
-      // The row opens from its gutter; the middle includes interactive code.
-      await ownerParent
-        .locator("..")
-        .getByRole("link", { name: "Open parent thread" })
-        .click({ position: { x: 12, y: 22 } });
-      await expect(
-        checkPage.locator(`[data-conversation-thread="${share.id}"]`),
-      ).toBeVisible();
+      await expect(original).toBeVisible();
     } finally {
       await checkContext.close();
     }

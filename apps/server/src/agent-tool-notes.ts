@@ -217,7 +217,7 @@ const changeNotes: Record<string, string> = {
   "member.reactivate":
     "Lets a deactivated member sign in again, which they and admins see. You can deactivate them again.",
   "member.deactivate":
-    "Stops a member from signing in, which everyone in the workspace sees. Reactivating them restores sign-in, but their deleted personal models and sessions and the transferred ownership of their projects don't come back.",
+    "Stops a member from signing in. Everyone in the workspace can see this. Reactivation does not restore personal models or sessions. A manager must reassign any owned projects in Members before deactivation can finish.",
   "invitation.create":
     "Creates an invitation to the workspace that admins see. You can revoke it before it is accepted.",
   "invitation.revoke":

@@ -111,16 +111,18 @@ export function modelChoices(
     !aiModels || !!inList(aiModelId, modelId)?.enabled;
   const off = (aiModelId: string, modelId: string) =>
     !!aiModels && inList(aiModelId, modelId)?.enabled === false;
-  const groups = bindings.map((b) => ({
-    id: b.aiModelId,
-    label:
-      b.label ??
-      (h === "work-system" ? rowOf(b.aiModelId)?.provider : undefined) ??
-      b.aiModelId,
-    choices: data.models
-      .filter((m) => b.modelIds.includes(m.model) && on(b.aiModelId, m.model))
-      .map((m) => choice(m, b.aiModelId)),
-  }));
+  const groups = bindings.map((b) => {
+    const source = rowOf(b.aiModelId);
+    return {
+      id: b.aiModelId,
+      label: source
+        ? providerName(source.provider)
+        : (b.label ?? harnessNames[h]),
+      choices: data.models
+        .filter((m) => b.modelIds.includes(m.model) && on(b.aiModelId, m.model))
+        .map((m) => choice(m, b.aiModelId)),
+    };
+  });
   const email = data.account?.email;
   const unlinked = data.models.filter(
     (m) =>
@@ -131,7 +133,7 @@ export function modelChoices(
   if ((h !== "work-system" || email) && unlinked.length > 0)
     groups.push({
       id: "account",
-      label: `${h === "work-system" ? "ChatGPT" : harnessNames[h]} · ${email ?? "Signed-in account"}`,
+      label: h === "work-system" ? "ChatGPT" : harnessNames[h],
       choices: unlinked.map((m) =>
         email
           ? choice(m)

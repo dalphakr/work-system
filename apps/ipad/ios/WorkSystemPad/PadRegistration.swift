@@ -130,6 +130,16 @@ struct PadVault: Codable {
          kSecAttrAccount as String: "workspaces"]
     }
 
+    // SecItemCopyMatching can block on the system service, especially
+    // around unlock and scene changes. Keep it off the UI executor.
+    static func read() async throws -> Self {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result { try load() })
+            }
+        }
+    }
+
     static func load() throws -> Self {
         guard UserDefaults.standard.bool(forKey: "hasWorkspaces") else { return Self() }
         var q = query

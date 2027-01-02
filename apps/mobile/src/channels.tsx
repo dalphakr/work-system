@@ -713,7 +713,15 @@ export function Home() {
   );
 }
 
-function memberCount(count: number) {
+// Channel details on older servers can include inactive participants. The
+// directory only supplies a count, and DMs retain their original participants.
+function channelMemberCount(channel: Channel) {
+  if (ordinary(channel) && channel.participants.length)
+    return channel.participants.filter((person) => person.active).length;
+  return channel.memberCount;
+}
+
+function memberCountLabel(count: number) {
   return `${count} ${count === 1 ? "member" : "members"}`;
 }
 const archiveDate = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
@@ -723,7 +731,7 @@ function BrowseRow({ channel }: { channel: Channel }) {
   const { id, joined, name, archived } = channel;
   const Icon = archived ? ArchiveIcon : HashIcon;
   const open = () => ui.go({ kind: "channel", id });
-  const count = memberCount(channel.memberCount);
+  const count = memberCountLabel(channelMemberCount(channel));
   const detail = archived
     ? channel.archivedAt
       ? `Archived on ${archiveDate.format(new Date(channel.archivedAt))}`
@@ -1866,8 +1874,11 @@ function Members({ channel }: { channel: Channel }) {
   );
   const [filter, set] = useScreenState("member-filter", "");
   const q = filter.trim().toLowerCase();
+  const people = (query.data ?? []).filter(
+    (person) => !ordinary(channel) || person.active,
+  );
   const rows = [
-    ...(query.data ?? []).map((person) => ({ ...person, agent: false })),
+    ...people.map((person) => ({ ...person, agent: false })),
     ...(agents.data ?? []).map((agent) => ({
       id: agent.id,
       name: `@${agent.alias}`,
@@ -1883,6 +1894,7 @@ function Members({ channel }: { channel: Channel }) {
   const matches = rows.filter((p) =>
     `${p.name} ${p.email}`.toLowerCase().includes(q),
   );
+  const matchingAgents = q ? matches.filter((row) => row.agent).length : 0;
   return (
     <>
       {(rows.length > 8 || filter) && (
@@ -1909,8 +1921,10 @@ function Members({ channel }: { channel: Channel }) {
         <div className="f-section">
           <h2>
             {q
-              ? `${matches.length} of ${rows.length}`
-              : memberCount(channel.memberCount)}
+              ? `${matches.length - matchingAgents} of ${people.length}`
+              : memberCountLabel(people.length)}
+            {matchingAgents > 0 &&
+              ` · ${matchingAgents} ${matchingAgents === 1 ? "agent" : "agents"}`}
           </h2>
         </div>
         {matches.map((p) => {
@@ -2184,15 +2198,17 @@ function useChannelChoices(
   };
   if (!quick) {
     if (!detail && (direct || regular)) nav.push(open);
-    if (regular || ch.type === "group_dm")
+    if (regular || ch.type === "group_dm") {
+      const count = channelMemberCount(ch);
       nav.push({
         title: "Members",
         image: "person.2",
         icon: UsersRoundIcon,
-        value: detail ? String(ch.memberCount) : memberCount(ch.memberCount),
+        value: detail ? String(count) : memberCountLabel(count),
         run: go("members"),
         page: true,
       });
+    }
     nav.push({
       title:
         appleUI && ch.type === "dm"

@@ -519,6 +519,11 @@ test("04 9-17 / P-277: a Cloud Agent's archived project permanent deletion card 
   );
   await invoke(projectAdmin, "member.deactivate", {
     memberId: projectOwner.id,
+    expectedActive: true,
+    projectOwners: [launch, hidden, second].map(({ projectId }) => ({
+      projectId,
+      memberId: projectAdmin.id,
+    })),
   });
   await invoke(projectAdmin, "member.reactivate", {
     memberId: projectOwner.id,

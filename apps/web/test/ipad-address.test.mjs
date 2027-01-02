@@ -354,14 +354,17 @@ async function sessionHost(t) {
     "/src/ipad/session-requests.ts",
   );
   globalThis.window = Object.assign(new EventTarget(), { clearTimeout });
-  globalThis.document = new EventTarget();
+  const root = { setAttribute: t.mock.fn() };
+  globalThis.document = Object.assign(new EventTarget(), {
+    getElementById: (id) => (id === "root" ? root : null),
+  });
   const bridge = install({ manage() {}, changed() {}, add() {} });
   t.after(() => {
     bridge.stop();
     delete globalThis.window;
     delete globalThis.document;
   });
-  return { bridge, requestCommand, tabletRequest, visibleReadSignal };
+  return { bridge, requestCommand, tabletRequest, visibleReadSignal, root };
 }
 
 test("reload pauses new requests, but an editor veto and a cached return preserve the document", async (t) => {
@@ -407,7 +410,7 @@ test("reload pauses new requests, but an editor veto and a cached return preserv
 });
 
 test("a failed selection preserves active requests and a committed change retires both transports", async (t) => {
-  const { bridge, requestCommand, tabletRequest, visibleReadSignal } =
+  const { bridge, requestCommand, tabletRequest, visibleReadSignal, root } =
     await sessionHost(t);
   const sent = new Map();
   let refuse = true;
@@ -437,6 +440,7 @@ test("a failed selection preserves active requests and a committed change retire
     code: "busy",
   });
   assert.equal(visibleReadSignal().aborted, false);
+  assert.equal(root.setAttribute.mock.callCount(), 0);
   assert.equal(file.aborted, false);
   assert.equal(list.aborted, false);
   const one = new AbortController();
@@ -447,6 +451,10 @@ test("a failed selection preserves active requests and a committed change retire
   refuse = false;
   await bridge.choose({ id: second.id }, second);
   assert.equal(caller.signal.aborted, false);
+  assert.deepEqual(
+    root.setAttribute.mock.calls.map((call) => call.arguments),
+    [["data-ipad-retired", ""]],
+  );
   assert.equal(file.aborted, true);
   assert.equal(list.aborted, true);
   assert.equal(visibleReadSignal().aborted, true);

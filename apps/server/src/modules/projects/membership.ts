@@ -1,5 +1,6 @@
 import { lockTarget } from "@work-system/db";
 import { members as workspaceMembers } from "@work-system/db/schema/account";
+import { cloudAgents } from "@work-system/db/schema/cloud-agents";
 import {
   channelMembers,
   channels,
@@ -28,9 +29,11 @@ import {
 } from "../../registry.ts";
 import { lockPromotion } from "../account/ownership.ts";
 import { ensureDefaultChannel } from "../conversations/channels.ts";
+import { cloudAgentActor } from "../conversations/cloud-agent-access.ts";
 import { deleteRevokedProjectNotifications } from "../conversations/revoked-notifications.ts";
 import {
   projectForJoin,
+  readProject,
   requireGithubRepository,
   requireProject,
 } from "./access.ts";
@@ -106,9 +109,33 @@ async function requireCurrentJoinRole(ctx: CommandContext) {
         eq(workspaceMembers.id, ctx.actor.memberId),
         eq(workspaceMembers.active, true),
       ),
-    );
+    )
+    .for("share");
   if (!member || (member.role === "owner") !== (ctx.actor.role === "owner"))
     throw forbidden();
+}
+
+// P-045 applies only to a legacy public project with no active participants.
+// The joining account and project are locked, and no membership was added yet.
+async function releaseInactiveOwner(ctx: CommandContext, projectId: string) {
+  const former = await ctx.db
+    .update(projectMembers)
+    .set({ role: "member" })
+    .where(
+      and(
+        eq(projectMembers.projectId, projectId),
+        eq(projectMembers.role, "owner"),
+        sql`exists (select 1 from ${workspaceMembers} m
+          where m.id = ${projectMembers.userId} and m.workspace_id = ${ctx.actor.workspaceId}
+            and not m.active)`,
+        sql`not exists (select 1 from ${projectMembers} pm
+          join ${workspaceMembers} m on m.id = pm.user_id
+          where pm.project_id = ${projectId} and m.workspace_id = ${ctx.actor.workspaceId}
+            and m.active)`,
+      ),
+    )
+    .returning({ id: projectMembers.userId });
+  return former.length > 0;
 }
 
 // Record an observed permission without taking ownership of it. Preserve the
@@ -183,6 +210,35 @@ function requirePublicForCloudAgent(ctx: CommandContext, project: Project) {
       409,
     );
 }
+
+// The approving member's management rights and the requesting Agent's
+// invitation are independent. Check both under the project lock. Only the
+// original public archive request is available without an invitation.
+async function requireAgentArchive(
+  ctx: CommandContext,
+  project: Project,
+  archived: boolean,
+) {
+  const agent = ctx.onBehalfOfCloudAgent;
+  if (!agent) return;
+  if (!archived || project.archived) throw forbidden();
+  const [connection] = await ctx.db
+    .select()
+    .from(cloudAgents)
+    .where(
+      and(
+        eq(cloudAgents.workspaceId, ctx.actor.workspaceId),
+        eq(cloudAgents.id, agent.id),
+      ),
+    );
+  const actor = connection && (await cloudAgentActor(ctx, connection));
+  if (!actor) throw forbidden();
+  const current = await readProject(ctx.db, actor, project.id);
+  if (current?.agentRole === "admin") return;
+  requirePublicForCloudAgent(ctx, project);
+  if (!current || current.agentRole) throw forbidden();
+}
+
 async function accounts(ctx: CommandContext, match?: SQL) {
   return ctx.db
     .select({
@@ -592,38 +648,8 @@ const repo = z.object({
   default_branch: z.string(),
   permissions: z.object({ admin: z.boolean() }).optional(),
 });
-async function transfer(
-  ctx: CommandContext,
-  projectId: string,
-  oldOwner: string,
-  newOwner: string,
-) {
-  await ctx.db
-    .update(projectMembers)
-    .set({ role: "member" })
-    .where(
-      and(
-        eq(projectMembers.projectId, projectId),
-        eq(projectMembers.userId, oldOwner),
-      ),
-    );
-  await ctx.db
-    .update(projectMembers)
-    .set({ role: "owner" })
-    .where(
-      and(
-        eq(projectMembers.projectId, projectId),
-        eq(projectMembers.userId, newOwner),
-      ),
-    );
-  await ctx.emit(
-    "projects.ownerChanged",
-    { projectId, ownerId: newOwner },
-    { type: "project", id: projectId },
-  );
-}
 export function registerMembership(registry: Registry) {
-  registry.onMemberStatusChanged(async (ctx, memberId, active) => {
+  registry.onMemberStatusChanged(async (ctx, memberId) => {
     // Lock every affected project in id order before the first ownership
     // event. Locking one project after another's event inverts the
     // project-then-workspace order used by the poller and issue.create.
@@ -648,40 +674,6 @@ export function registerMembership(registry: Registry) {
           target: [projectAccessJobs.projectId, projectAccessJobs.memberId],
           set: { nextAttempt: new Date() },
         });
-      if (active) continue;
-      const [wasOwner] = await ctx.db
-        .select({ role: projectMembers.role })
-        .from(projectMembers)
-        .where(
-          and(
-            eq(projectMembers.projectId, id),
-            eq(projectMembers.userId, memberId),
-            eq(projectMembers.role, "owner"),
-          ),
-        );
-      if (!wasOwner) continue;
-      const [successor] = await ctx.db
-        .select({ id: workspaceMembers.id })
-        .from(projectMembers)
-        .innerJoin(
-          workspaceMembers,
-          eq(workspaceMembers.id, projectMembers.userId),
-        )
-        .where(
-          and(
-            eq(projectMembers.projectId, id),
-            eq(workspaceMembers.active, true),
-            eq(workspaceMembers.workspaceId, ctx.actor.workspaceId),
-            sql`${projectMembers.userId}<>${memberId}`,
-          ),
-        )
-        .orderBy(
-          sql`case when ${projectMembers.role}='admin' then 0 else 1 end`,
-          projectMembers.joinedAt,
-          projectMembers.userId,
-        )
-        .limit(1);
-      if (successor) await transfer(ctx, id, memberId, successor.id);
     }
   });
   const ownGrant = (ctx: CommandContext, projectId: string) =>
@@ -1001,6 +993,20 @@ export function registerMembership(registry: Registry) {
     const filesCommitSha = await createStep("save-default-branch", () =>
       readDefaultHead(installed.full_name, installed.default_branch, token),
     );
+    // A deactivation can finish during GitHub setup. Serialize the first
+    // ownership row with the status check before making the project visible.
+    const [creator] = await ctx.db
+      .select({ id: workspaceMembers.id })
+      .from(workspaceMembers)
+      .where(
+        and(
+          eq(workspaceMembers.workspaceId, ctx.actor.workspaceId),
+          eq(workspaceMembers.id, ctx.actor.memberId),
+          eq(workspaceMembers.active, true),
+        ),
+      )
+      .for("share");
+    if (!creator) throw forbidden();
     const [project] = await ctx.db
       .insert(projects)
       .values({
@@ -1091,25 +1097,14 @@ export function registerMembership(registry: Registry) {
       } else {
         await memberToken(ctx);
       }
-      await ctx.db
-        .insert(projectMembers)
-        .values({ projectId, userId: ctx.actor.memberId, role: "member" })
-        .onConflictDoNothing();
-      const [oldOwner] = await ctx.db
-        .select({ id: workspaceMembers.id, active: workspaceMembers.active })
-        .from(projectMembers)
-        .innerJoin(
-          workspaceMembers,
-          eq(workspaceMembers.id, projectMembers.userId),
-        )
-        .where(
-          and(
-            eq(projectMembers.projectId, projectId),
-            eq(projectMembers.role, "owner"),
-          ),
-        );
-      if (oldOwner && !oldOwner.active && p.visibility === "public")
-        await transfer(ctx, projectId, oldOwner.id, ctx.actor.memberId);
+      const repair =
+        p.visibility === "public" &&
+        (await releaseInactiveOwner(ctx, projectId));
+      await ctx.db.insert(projectMembers).values({
+        projectId,
+        userId: ctx.actor.memberId,
+        role: repair ? "owner" : "member",
+      });
       if (verified) {
         if (p.access !== "granted")
           await repositoryAccessChanged(ctx, projectId);
@@ -1120,6 +1115,12 @@ export function registerMembership(registry: Registry) {
           await installationToken(await githubApp(ctx, p.repository)),
         );
       }
+      if (repair)
+        await ctx.emit(
+          "projects.ownerChanged",
+          { projectId, ownerId: ctx.actor.memberId },
+          { type: "project", id: projectId },
+        );
       await ctx.emit(
         "projects.memberAdded",
         { projectId },
@@ -1263,7 +1264,7 @@ export function registerMembership(registry: Registry) {
   registry.register(c.archive, async ({ projectId, archived }, ctx) => {
     const p = await locked(ctx, projectId);
     if (!p.role || p.role === "member") throw forbidden();
-    requirePublicForCloudAgent(ctx, p);
+    await requireAgentArchive(ctx, p, archived);
     await ctx.db
       .update(projects)
       .set({ archived })

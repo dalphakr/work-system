@@ -21,6 +21,7 @@ import {
   projects,
   repositoryGrants,
 } from "@work-system/db/schema/projects";
+import { settingsCommands } from "@work-system/protocol";
 import { conversationCommands } from "@work-system/protocol/conversations";
 import {
   fileCommands,
@@ -32,6 +33,7 @@ import { eq, sql } from "drizzle-orm";
 import { agentCommands } from "../../agent-commands.ts";
 import { context } from "../../context.ts";
 import { Registry } from "../../registry.ts";
+import { registerMembers } from "../account/members.ts";
 import {
   ensureDefaultChannel,
   register as registerConversations,
@@ -58,6 +60,7 @@ async function fixture(t) {
     await rm(dir, { recursive: true, force: true });
   });
   const registry = new Registry();
+  registerMembers(registry);
   registerProjects(registry);
   registerConversations(registry);
   const [workspace] = await db
@@ -301,6 +304,78 @@ test("only a human workspace owner discovers unjoined private and archived proje
   assert.equal(await db.$count(events), 0);
   assert.equal(await db.$count(repositoryGrants), 0);
   assert.equal(await db.$count(projectAccessJobs), 0);
+  checkRequests();
+});
+
+test("a directory-only count does not disclose the projects of a deactivated account", async (t) => {
+  const { db, creator, project, directory } = await fixture(t);
+  const hidden = await project("HIDDEN", "private");
+  const visible = await project("VISIBLE", "public");
+  await db
+    .update(members)
+    .set({ active: false })
+    .where(eq(members.id, creator.memberId));
+  const counts = new Map(
+    (await directory(false)).map((row) => [row.id, row.memberCount]),
+  );
+  assert.equal(counts.get(hidden.row.id), 1);
+  assert.equal(counts.get(visible.row.id), 0);
+});
+
+test("a verified public join repairs only a legacy project with no active participants", async (t) => {
+  const {
+    db,
+    creator,
+    owner,
+    person,
+    project,
+    run,
+    link,
+    upstream,
+    checkRequests,
+  } = await fixture(t);
+  const p = await project("LEGACY", "public");
+  const empty = await project("EMPTY", "public");
+  const other = await person("member");
+  await db.insert(projectMembers).values({
+    ...p.ref,
+    userId: other.memberId,
+    role: "member",
+  });
+  await link(owner, profile);
+  await db
+    .update(members)
+    .set({ active: false })
+    .where(eq(members.id, creator.memberId));
+  const path = upstream(p, { push: true });
+  const joined = await run(managementCommands.join, p.ref);
+  assert.equal(joined.role, "member");
+  assert.equal(joined.access, "granted");
+  assert.equal(
+    await db.$count(events, eq(events.type, "projects.ownerChanged")),
+    0,
+  );
+  checkRequests("/user", path);
+  const emptyPath = upstream(empty, { push: true });
+  assert.equal((await run(managementCommands.join, empty.ref)).role, "owner");
+  assert.equal(
+    await db.$count(events, eq(events.type, "projects.ownerChanged")),
+    1,
+  );
+  checkRequests("/user", emptyPath);
+  const target = { memberId: creator.memberId };
+  const result = await run(settingsCommands.deactivationPlan, target);
+  assert.deepEqual(
+    result.projects[0].candidates.map((m) => m.id).sort(),
+    [other.memberId, owner.memberId].sort(),
+  );
+  const repaired = await run(settingsCommands.deactivate, {
+    ...target,
+    expectedActive: false,
+    projectOwners: [{ ...p.ref, memberId: owner.memberId }],
+  });
+  assert.equal(repaired.active, false);
+  assert.equal((await run(projectCommands.get, p.ref)).role, "owner");
   checkRequests();
 });
 

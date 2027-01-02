@@ -54,6 +54,8 @@ import Foundation
     }
 
     static func main() async throws {
+        documentRecovery()
+        try await recordingRecovery()
         try await push()
         try replayAndBridge()
         let member = PadAccount(workspaceId:"workspace", memberId:"member", workspaceName:"W", memberName:"M", email:"")

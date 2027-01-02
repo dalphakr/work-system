@@ -8,6 +8,8 @@ export interface WorkspaceMember {
   role: WorkspaceRole;
   /** False after Deactivate (A-42). */
   active: boolean;
+  /** Only reported for deactivated members who still own projects. */
+  needsOwnerTransfer?: boolean;
   avatarUrl?: string;
 }
 
@@ -28,6 +30,7 @@ export type MemberAction =
   | "create-reset-link"
   | "transfer-ownership"
   | "deactivate"
+  | "reassign"
   | "reactivate";
 
 export interface MemberPermissions {
@@ -41,6 +44,7 @@ export interface MemberPermissions {
   transferOwnership: boolean;
   /** Deactivate or Reactivate, whichever fits the member's state (A-42, A-43). */
   changeStatus: boolean;
+  reassign: boolean;
 }
 
 /** Menu items the viewer gets for a member, following A-41 to A-44 and A-52. Items without permission are left out (S-92). */
@@ -61,5 +65,6 @@ export function memberPermissions(
     resetLink: manages,
     transferOwnership: changeRole && member.active,
     changeStatus: manages,
+    reassign: manages && !member.active && member.needsOwnerTransfer === true,
   };
 }

@@ -96,6 +96,17 @@ test("cloud agents in the mention menu, authors, members and the DM preview (P-2
         .filter({ hasText: name });
     const menu = (page: Page) =>
       page.getByRole("listbox", { name: "Mention someone" });
+    const expectBlocked = async (page: Page, reason: string) => {
+      const agent = menu(page).getByRole("option", { name: /Dot/ }).first();
+      await expect(agent).toHaveAttribute("aria-disabled", "true");
+      await expect(menu(page).getByText(reason)).toHaveCount(0);
+      await agent.hover();
+      const tooltip = page.getByRole("tooltip").filter({ hasText: reason });
+      await expect(tooltip).toBeVisible();
+      await expect(agent).toHaveAccessibleDescription(reason);
+      await page.mouse.move(2, 2);
+      await expect(tooltip).toBeHidden();
+    };
     // The self chat's composer is named after its placeholder, so this takes
     // the open frame's editor at the bottom.
     const composer = (page: Page) =>
@@ -210,9 +221,7 @@ test("cloud agents in the mention menu, authors, members and the DM preview (P-2
       .click();
     await composer(A).click();
     await A.keyboard.type("@");
-    await expect(
-      menu(A).getByText("Cloud agents can't read private posts."),
-    ).toBeVisible();
+    await expectBlocked(A, "Cloud agents can't read private posts.");
     await shot(A, "05-private-post-menu");
     await A.keyboard.press("Escape");
 
@@ -225,9 +234,7 @@ test("cloud agents in the mention menu, authors, members and the DM preview (P-2
     await dms.filter({ hasText: "Invited Member" }).click();
     await composer(A).click();
     await A.keyboard.type("@");
-    await expect(
-      menu(A).getByText("Cloud agents can't be called in direct messages."),
-    ).toBeVisible();
+    await expectBlocked(A, "Cloud agents can't be called in direct messages.");
     await shot(A, "06-dm-menu");
     await A.keyboard.press("Escape");
 
@@ -261,9 +268,10 @@ test("cloud agents in the mention menu, authors, members and the DM preview (P-2
       .click();
     await composer(B).click();
     await B.keyboard.type("@");
-    await expect(
-      menu(B).getByText("Only cloud agents you connected can be called here."),
-    ).toBeVisible();
+    await expectBlocked(
+      B,
+      "Only cloud agents you connected can be called here.",
+    );
     await shot(B, "08-self-others-menu");
   } finally {
     await owner.close();

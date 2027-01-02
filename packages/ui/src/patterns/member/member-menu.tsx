@@ -24,7 +24,6 @@ import {
   MailIcon,
   MessageCircleIcon,
   ShieldIcon,
-  UserCheckIcon,
   UserIcon,
   UserMinusIcon,
 } from "lucide-react";
@@ -150,19 +149,15 @@ function MemberMenuItems({
           Transfer ownership
         </Item>
       )}
-      {permissions.changeStatus && <Separator />}
-      {permissions.changeStatus &&
-        (member.active ? (
+      {permissions.changeStatus && member.active && (
+        <>
+          <Separator />
           <Item variant="destructive" onClick={() => onAction?.("deactivate")}>
             <UserMinusIcon aria-hidden />
             Deactivate
           </Item>
-        ) : (
-          <Item onClick={() => onAction?.("reactivate")}>
-            <UserCheckIcon aria-hidden />
-            Reactivate
-          </Item>
-        ))}
+        </>
+      )}
     </>
   );
 }

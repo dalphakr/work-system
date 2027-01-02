@@ -26,6 +26,7 @@ export const agentMentionReplies = internalSchema.table(
       .notNull()
       .references(() => members.id, { onDelete: "cascade" }),
     agentId: text("agent_id").notNull(),
+    followUp: boolean("follow_up").default(false).notNull(),
     completed: boolean().default(false).notNull(),
     replyId: text("reply_id").references(() => threads.id, {
       onDelete: "set null",
