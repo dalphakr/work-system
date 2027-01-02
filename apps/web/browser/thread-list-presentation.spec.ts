@@ -103,9 +103,17 @@ test("thread actions, reply dates, parent navigation and Sent day boundaries", a
     await expect(
       page.locator(`[data-conversation-thread="${root.id}"]`),
     ).toBeVisible();
-    await page.goto(`/#/thread/${reply.id}`);
-    await parentLink.press("Enter");
-    await expect(thread).toBeVisible();
+    // Opening a parent can keep the child in a split pane. Start the
+    // keyboard check from a fresh window so it exercises one preview.
+    const keyboard = await a.newPage();
+    await keyboard.goto(`/#/thread/${reply.id}`);
+    await keyboard
+      .getByRole("link", { name: "Open parent thread", exact: true })
+      .press("Enter");
+    await expect(
+      keyboard.locator(`[data-conversation-thread="${root.id}"]`),
+    ).toBeVisible();
+    await keyboard.close();
     await page.goto("/#/sent");
     const list = page.locator('[data-slot="feed-list"]');
     await expect(
