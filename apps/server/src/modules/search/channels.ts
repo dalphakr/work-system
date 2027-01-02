@@ -12,7 +12,11 @@ import {
   visibleChannel,
 } from "../conversations/access.ts";
 import { channelLocationLabel } from "../conversations/location.ts";
-import { participants, workspacePeople } from "../conversations/people.ts";
+import {
+  activeChannelMemberCount,
+  participants,
+  workspacePeople,
+} from "../conversations/people.ts";
 import { matchFields } from "./text.ts";
 
 export async function visibleSearchChannels(ctx: CommandContext, scope?: SQL) {
@@ -89,10 +93,7 @@ export async function findChannels(
       folderPath: channels.folderPath,
       isDefault: channels.isDefault,
       joined,
-      memberCount:
-        sql<number>`(select count(*) from ${channelMembers} cm where cm.channel_id = ${channels.id})`.mapWith(
-          Number,
-        ),
+      memberCount: activeChannelMemberCount(ctx, channels.id),
       projectId: projects.id,
       projectName: projects.name,
       projectJoined: sql<boolean>`(${projectMembers.userId} is not null)`,

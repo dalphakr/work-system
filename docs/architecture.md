@@ -59,6 +59,24 @@ Work System 앱의 구조와, 여러 세션이 같은 저장소에서 병렬로 
 
 When a workspace owner chooses Join on an active project, `projects.join` checks the identity and push permission of the linked GitHub account against the stored repository ID and name. It records existing access without requesting an invitation or changing collaborators. Connecting GitHub and reconciling a public repository skip automatic grants to a workspace owner who has not joined. The server checks membership, archive state, account, repository and workspace ownership again before committing. Other workspace roles keep the public join and private invitation flows.
 
+### Member status and project ownership
+
+The workspace member total and channel rosters count active people. Deactivation retains channel membership, read positions, authorship and direct conversation history. The workspace directory separates active and deactivated accounts. Reactivation restores participation without returning transferred ownership.
+
+For an eligible workspace manager, `member.deactivationPlan` lists the member's projects, including archived projects, and their active replacement candidates. A manager needs access to every affected project. The server rejects the entire request if a private roster would be exposed. Selecting a project member does not change GitHub permissions or invite anyone.
+
+`member.deactivate` checks the expected account status and validates one explicit successor per project inside the transaction. Ownership changes, session revocation and deactivation commit together. Reassigning projects for an already deactivated account leaves it inactive. Older clients and delegated actions can deactivate accounts with no owned projects.
+
+Directory-only project rows keep their status-independent membership totals so a workspace status change does not identify the person's private projects. Once the viewer has project access, the count reflects active members.
+
+## Project access for Cloud Agents
+
+Project settings lists connected Cloud Agents alongside people. An owner or admin can invite an agent as a member. Only an owner can grant or revoke the admin role or remove an admin. An invitation joins the agent to the default channel and leaves the connector's memberships and repository grants unchanged. Project counts include active invitees. Workspace and channel counts continue to describe people.
+
+The server checks the authenticated agent's own project role for private channels, mentions, context, replies and requested actions. Each invitation is independent of the connecting member's role. Repository operations still require repository access. Operations that require approval retain that requirement. An invitation never opens a direct message or a private post.
+
+Removal clears the agent's channel memberships and cancels its pending mentions and approval requests for the project. Rejoining cannot revive canceled requests. Older clients can continue to use the existing human membership commands.
+
 ## Recorded conversations
 
 [Channel transcription](transcription-engine.md) turns local microphone and meeting audio into ordinary channel posts. The recording device performs speech recognition and initial speaker separation. The server checks channel access and creates a processing post before the selected workspace or personal model groups the text into topics and proposes wording and speaker corrections. On Stop, the recorder can show the choice immediately and post a metadata-only thread with the status `selecting`. The same recording ID binds one confirmed model and advances the thread to `receiving`. A delayed stop request cannot clear that binding. Higher-cost and unpriced API models require confirmation for each recording. Sending private text to a workspace model also requires permission. For uncapped workspace APIs, the server commits a short-lived claim before calling the provider and checks the recording again before storing the result. It then commits one child post per topic and all speaker turns under their topics in a single transaction. Ordinary replies work at every level. Only generated posts have transcript metadata. Each recorded turn links to its topic and its own post. Authorized readers can use those links to move between the discussion and the chronological original, which excludes later replies. Paired control sessions exchange temporary text, timing and control signals. Audio and speaker features stay on the device that captured them.

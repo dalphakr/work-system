@@ -25,6 +25,7 @@ import { registerIssues } from "./issues.ts";
 import { registerMembership } from "./membership.ts";
 import { registerPrivatePullDrafts } from "./private-drafts.ts";
 import { registerPrivateReviews } from "./private-reviews.ts";
+import { registerProjectAgents } from "./project-agents.ts";
 import { registerPulls } from "./pulls.ts";
 import { registerReviewDetails } from "./review-detail.ts";
 import { registerSetup } from "./setup.ts";
@@ -40,6 +41,7 @@ export function register(
   registerPrivatePullDrafts(registry);
   registerPrivateReviews(registry);
   registerMembership(registry);
+  registerProjectAgents(registry);
   registerIssues(registry, activeRuntime, sqlAvailable, mixedMergeBlock);
   registerGithub(registry);
   registerGitCredential(registry);

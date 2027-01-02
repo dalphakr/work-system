@@ -6,10 +6,16 @@ import {
   channels,
   threads,
 } from "@work-system/db/schema/conversations";
-import { projects } from "@work-system/db/schema/projects";
-import { and, eq, inArray, isNull, ne, sql } from "drizzle-orm";
-import type { Actor, CommandContext } from "../../registry.ts";
+import {
+  projectCloudAgents,
+  projectMembers,
+  projects,
+} from "@work-system/db/schema/projects";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { CloudAgentActor, type CommandContext } from "../../registry.ts";
 import { queueMentionEvent } from "../cloud-agents/events.ts";
+import { cloudAgentRole } from "../cloud-agents/index.ts";
+import { readProject } from "../projects/access.ts";
 import {
   type Channel,
   denied,
@@ -67,39 +73,37 @@ export async function cloudAgentAuthors(
 
 // The cloud Agent writing with its own credential, as the authenticator proved
 // it. Its posts name it as the author (01 T-07); a delegated run never does.
-export async function authenticatedCloudAgent(ctx: CommandContext) {
+export async function actingCloudAgent(ctx: CommandContext) {
   const { agentId, runId, memberId, workspaceId } = ctx.actor;
   const verified = ctx.authenticatedMentionAgent;
   if (
     !agentId ||
-    runId ||
+    runId !== undefined ||
     verified?.agentId !== agentId ||
     verified.memberId !== memberId ||
+    verified.workspaceId !== workspaceId ||
     !isCloudAgentId(agentId)
   )
     return undefined;
-  const [agent] = await ctx.db
-    .select({ id: cloudAgents.id })
+  const [row] = await ctx.db
+    .select({ agent: cloudAgents })
     .from(cloudAgents)
+    .innerJoin(members, eq(members.id, cloudAgents.memberId))
     .where(
       and(
         eq(cloudAgents.id, agentId),
         eq(cloudAgents.workspaceId, workspaceId),
         eq(cloudAgents.memberId, memberId),
+        eq(cloudAgents.status, "connected"),
+        eq(members.workspaceId, workspaceId),
+        eq(members.active, true),
       ),
     );
-  return agent?.id;
+  return row?.agent;
 }
 
-// The same Agent as a full row, for the commands it runs itself (P-249 phase 2).
-export async function actingCloudAgent(ctx: CommandContext) {
-  const id = await authenticatedCloudAgent(ctx);
-  if (!id) return undefined;
-  const [agent] = await ctx.db
-    .select()
-    .from(cloudAgents)
-    .where(eq(cloudAgents.id, id));
-  return agent;
+export async function authenticatedCloudAgent(ctx: CommandContext) {
+  return (await actingCloudAgent(ctx))?.id;
 }
 
 // A cloud Agent reacts to or shares only a post it may read. Anything else
@@ -120,57 +124,58 @@ export async function requireCloudAgentChannel(
 ) {
   if (!(await cloudAgentChannelOpen(ctx, channel, agent)))
     denied(
-      "Cloud agents can post only in public channels, public project channels and the chat of the member who connected them.",
+      "Cloud agents can post only in accessible channels and their connector's own chat.",
     );
 }
 
-// The Agent reads as the member who connected it, never with more than that
-// member's role, and only Owner/Admin may grant it the admin permission (04 9-17).
+// Mentions and deliveries start with a member or a background worker. Resolve
+// the actual connection before checking access as the Agent, not the sender.
 export async function cloudAgentActor(
   ctx: CommandContext,
   agent: CloudAgent,
-): Promise<Actor | null> {
-  const [member] = await ctx.db
-    .select({ role: members.role })
-    .from(members)
+): Promise<CloudAgentActor | null> {
+  if (
+    agent.workspaceId !== ctx.actor.workspaceId ||
+    agent.status !== "connected"
+  )
+    return null;
+  const [row] = await ctx.db
+    .select({ role: members.role, permission: cloudAgents.permission })
+    .from(cloudAgents)
+    .innerJoin(members, eq(members.id, cloudAgents.memberId))
     .where(
       and(
-        eq(members.id, agent.memberId),
+        eq(cloudAgents.id, agent.id),
+        eq(cloudAgents.memberId, agent.memberId),
+        eq(cloudAgents.workspaceId, agent.workspaceId),
+        eq(cloudAgents.status, "connected"),
         eq(members.workspaceId, agent.workspaceId),
         eq(members.active, true),
       ),
     );
-  if (!member || agent.workspaceId !== ctx.actor.workspaceId) return null;
-  return {
-    workspaceId: agent.workspaceId,
-    memberId: agent.memberId,
-    agentId: agent.id,
-    role:
-      agent.permission === "admin" && member.role !== "member"
-        ? member.role
-        : "member",
-  };
+  return row
+    ? new CloudAgentActor(agent, cloudAgentRole(row.role, row.permission))
+    : null;
 }
 
-// Where a cloud Agent may be called: public channels, public project channels
-// and its connector's own chat. Never DMs, Private posts or private projects.
 export async function cloudAgentChannelOpen(
   ctx: CommandContext,
   channel: Channel,
-  agent: Pick<CloudAgent, "memberId">,
+  agent: CloudAgent,
 ) {
-  if (channel.archived) return false;
-  if (channel.type === "workspace") return true;
-  if (channel.type === "self") return channel.creatorId === agent.memberId;
+  if (channel.archived || channel.workspaceId !== ctx.actor.workspaceId)
+    return false;
+  const actor = await cloudAgentActor(ctx, agent);
+  if (!actor) return false;
+  if (channel.type === "workspace") return !channel.projectId;
+  if (channel.type === "self")
+    return !channel.projectId && channel.creatorId === agent.memberId;
   if (channel.type !== "project" || !channel.projectId) return false;
-  const [project] = await ctx.db
-    .select({ visibility: projects.visibility })
-    .from(projects)
-    .where(eq(projects.id, channel.projectId));
-  return project?.visibility === "public";
+  const project = await readProject(ctx.db, actor, channel.projectId);
+  return !!project && !project.archived;
 }
 
-// What the Agent may read for this post: the public channel, or in its
+// What the Agent may read for this post: the accessible channel, or in its
 // connector's own chat only the thread (root and replies) it was called to.
 export type CloudAgentReadScope =
   | { scope: "public" }
@@ -182,28 +187,46 @@ export async function cloudAgentCanRead(
   thread: Thread,
   mentioned = false,
 ): Promise<CloudAgentReadScope | null> {
-  if (thread.deletedAt || thread.isPrivate || thread.type === "activity")
+  if (
+    thread.deletedAt ||
+    thread.isPrivate ||
+    thread.dataReviewRdbId ||
+    thread.type === "activity"
+  )
     return null;
   const actor = await cloudAgentActor(ctx, agent);
   if (!actor) return null;
   const readable = await findThread({ ...ctx, actor }, thread.id);
   if (!readable) return null;
-  if (thread.path.length) {
-    const [hidden] = await ctx.db
-      .select({ id: threads.id })
-      .from(threads)
-      .where(and(inArray(threads.id, thread.path), eq(threads.isPrivate, true)))
-      .limit(1);
-    if (hidden) return null;
-  }
   const [channel] = await ctx.db
     .select()
     .from(channels)
-    .where(eq(channels.id, thread.channelId));
-  if (!channel || !(await cloudAgentChannelOpen(ctx, channel, agent)))
-    return null;
+    .where(eq(channels.id, readable.channelId));
+  if (!channel || channel.archived) return null;
+  if (mentioned && channel.projectId) {
+    const [authorized] = await ctx.db
+      .select({ id: projects.id })
+      .from(projects)
+      .leftJoin(
+        projectMembers,
+        and(
+          eq(projectMembers.projectId, projects.id),
+          eq(projectMembers.userId, readable.authorId ?? ""),
+        ),
+      )
+      .where(
+        and(
+          eq(projects.id, channel.projectId),
+          or(
+            eq(projects.visibility, "public"),
+            isNotNull(projectMembers.userId),
+          ),
+        ),
+      );
+    if (!authorized) return null;
+  }
   if (channel.type !== "self") return { scope: "public" };
-  const scope = { scope: "self", rootId: thread.rootId } as const;
+  const scope = { scope: "self", rootId: readable.rootId } as const;
   if (mentioned) return scope;
   // In the connector's own chat the Agent reads only the thread it was called to.
   const [request] = await ctx.db
@@ -214,11 +237,47 @@ export async function cloudAgentCanRead(
       and(
         eq(requests.agentId, agent.id),
         isNull(requests.cancelledAt),
-        eq(threads.rootId, thread.rootId),
+        eq(threads.rootId, readable.rootId),
       ),
     )
     .limit(1);
   return request ? scope : null;
+}
+
+// A completed mention still identifies a participant. An automatic follow-up
+// never enrolls anyone, even if the original mention is later deleted.
+async function discussionAgents(
+  ctx: CommandContext,
+  thread: Thread,
+  channel: Channel,
+) {
+  const seen = await ctx.db
+    .selectDistinct({ id: requests.agentId })
+    .from(requests)
+    .innerJoin(threads, eq(threads.id, requests.threadId))
+    .where(
+      and(
+        eq(requests.workspaceId, ctx.actor.workspaceId),
+        eq(requests.followUp, false),
+        isNull(requests.cancelledAt),
+        eq(threads.rootId, thread.rootId),
+        eq(threads.channelId, channel.id),
+        isNull(threads.deletedAt),
+        eq(threads.isPrivate, false),
+        isNull(threads.dataReviewRdbId),
+        // Removing an Agent ends its participation. A later invitation
+        // must not silently resume old discussions.
+        channel.type === "self"
+          ? undefined
+          : sql`exists (
+              select 1 from ${channelAgents} ca
+              where ca.channel_id = ${channel.id}
+                and ca.cloud_agent_id::text = ${requests.agentId}
+                and ca.joined_at <= ${requests.createdAt}
+            )`,
+      ),
+    );
+  return seen.map(({ id }) => id).filter(isCloudAgentId);
 }
 
 // One request per post and Agent; an edit adds only newly mentioned Agents
@@ -230,21 +289,41 @@ export async function requestCloudAgentMentions(
   thread: Thread,
   channel: Channel,
   agentIds: ReadonlySet<string>,
+  action: "created" | "edited" | "published",
 ) {
-  const ids = [...agentIds].filter(isCloudAgentId);
   if (
-    !ids.length ||
     thread.authorCloudAgentId ||
     thread.isPrivate ||
+    thread.dataReviewRdbId ||
     thread.type !== "thread"
   )
     return;
+  const direct = new Set(
+    [...agentIds].filter(isCloudAgentId).map((id) => id.toLowerCase()),
+  );
+  const ids = new Set(direct);
+  if (
+    action !== "edited" &&
+    thread.parentThreadId &&
+    thread.authorId === ctx.actor.memberId &&
+    !thread.authorAgent &&
+    !thread.agentPostKind &&
+    !ctx.actor.agentId &&
+    !ctx.actor.runId &&
+    !ctx.onBehalfOfCloudAgent &&
+    (channel.type === "workspace" ||
+      channel.type === "project" ||
+      channel.type === "self")
+  ) {
+    for (const id of await discussionAgents(ctx, thread, channel)) ids.add(id);
+  }
+  if (!ids.size) return;
   const mentioned = await ctx.db
     .select()
     .from(cloudAgents)
     .where(
       and(
-        inArray(cloudAgents.id, ids),
+        inArray(cloudAgents.id, [...ids]),
         eq(cloudAgents.workspaceId, ctx.actor.workspaceId),
         eq(cloudAgents.status, "connected"),
       ),
@@ -252,6 +331,7 @@ export async function requestCloudAgentMentions(
     .orderBy(cloudAgents.id);
   for (const agent of mentioned) {
     if (!(await cloudAgentCanRead(ctx, agent, thread, true))) continue;
+    const followUp = !direct.has(agent.id);
     const [created] = await ctx.db
       .insert(requests)
       .values({
@@ -260,12 +340,13 @@ export async function requestCloudAgentMentions(
         threadId: thread.id,
         memberId: agent.memberId,
         agentId: agent.id,
+        followUp,
       })
       .onConflictDoNothing({ target: [requests.threadId, requests.agentId] })
       .returning({ requestId: requests.requestId });
     // The Agent's service learns of it through MCP Events (P-271).
     if (created) await queueMentionEvent(ctx.db, agent.id, created.requestId);
-    if (channel.type === "self") continue;
+    if (followUp || channel.type === "self") continue;
     const [joined] = await ctx.db
       .insert(channelAgents)
       .values({ channelId: channel.id, cloudAgentId: agent.id })
@@ -343,21 +424,21 @@ async function cloudAgentMentionBlock(
   parent: Thread | null,
 ) {
   if (channel.type === "dm" || channel.type === "group_dm") return "dm";
-  if (parent?.isPrivate) return "private-post";
+  if (parent?.isPrivate || parent?.dataReviewRdbId) return "private-post";
   if (parent?.path.length) {
     const [hidden] = await ctx.db
       .select({ id: threads.id })
       .from(threads)
-      .where(and(inArray(threads.id, parent.path), eq(threads.isPrivate, true)))
+      .where(
+        and(
+          inArray(threads.id, parent.path),
+          or(eq(threads.isPrivate, true), isNotNull(threads.dataReviewRdbId)),
+        ),
+      )
       .limit(1);
     if (hidden) return "private-post";
   }
-  if (channel.type !== "project" || !channel.projectId) return null;
-  const [project] = await ctx.db
-    .select({ visibility: projects.visibility })
-    .from(projects)
-    .where(eq(projects.id, channel.projectId));
-  return project?.visibility === "private" ? "private-project" : null;
+  return null;
 }
 
 // The Agents a member can call where they are writing (01 I-08). Pending Agents
@@ -371,16 +452,52 @@ export async function mentionableCloudAgents(
   parent: Thread | null,
   withBlocked: boolean,
 ) {
-  if (parent?.deletedAt || channel.archived) return [];
+  if (
+    parent?.deletedAt ||
+    channel.archived ||
+    channel.workspaceId !== ctx.actor.workspaceId ||
+    (parent && parent.channelId !== channel.id)
+  )
+    return [];
   const blocked = await cloudAgentMentionBlock(ctx, channel, parent);
   if (blocked && !withBlocked) return [];
+  let privateProject = false;
+  if (channel.type === "project") {
+    if (!channel.projectId) return [];
+    const project = await readProject(ctx.db, ctx.actor, channel.projectId);
+    if (!project || project.archived) return [];
+    privateProject = project.visibility === "private";
+  } else if (
+    !blocked &&
+    channel.type !== "workspace" &&
+    channel.type !== "self"
+  )
+    return [];
   // An Agent whose connector left the workspace can no longer act for anyone.
   const rows = await ctx.db
-    .select({ agent: cloudAgents })
+    .select({
+      id: cloudAgents.id,
+      alias: cloudAgents.alias,
+      service: cloudAgents.service,
+      status: cloudAgents.status,
+      memberId: cloudAgents.memberId,
+      invited: projectCloudAgents.role,
+    })
     .from(cloudAgents)
     .innerJoin(
       members,
-      and(eq(members.id, cloudAgents.memberId), eq(members.active, true)),
+      and(
+        eq(members.id, cloudAgents.memberId),
+        eq(members.workspaceId, ctx.actor.workspaceId),
+        eq(members.active, true),
+      ),
+    )
+    .leftJoin(
+      projectCloudAgents,
+      and(
+        eq(projectCloudAgents.projectId, channel.projectId ?? ""),
+        eq(projectCloudAgents.cloudAgentId, cloudAgents.id),
+      ),
     )
     .where(
       and(
@@ -389,28 +506,25 @@ export async function mentionableCloudAgents(
       ),
     )
     .orderBy(sql`lower(${cloudAgents.alias})`, cloudAgents.id);
-  const agents = rows.map(({ agent }) => ({
-    id: agent.id,
-    alias: agent.alias,
-    service: agent.service,
-    status: agent.status,
-    memberId: agent.memberId,
-  }));
-  const listed = ({ memberId, ...agent }: (typeof agents)[number]) => agent;
-  const connected = agents.filter((agent) => agent.status === "connected");
+  const listed = ({ memberId, invited, ...agent }: (typeof rows)[number]) =>
+    agent;
+  const connected = rows.filter((agent) => agent.status === "connected");
   if (blocked) return connected.map((agent) => ({ ...listed(agent), blocked }));
   if (channel.type === "self") {
     // Another member's Agent could not read this member's own chat.
-    const own = agents.filter((agent) => agent.memberId === ctx.actor.memberId);
+    const own = rows.filter((agent) => agent.memberId === ctx.actor.memberId);
     if (own.length || !withBlocked) return own.map(listed);
     return connected.map((agent) => ({
       ...listed(agent),
       blocked: "self-others" as const,
     }));
   }
-  const open = [];
-  for (const agent of agents)
-    if (await cloudAgentChannelOpen(ctx, channel, agent))
-      open.push(listed(agent));
-  return open;
+  if (!privateProject) return rows.map(listed);
+  return connected
+    .filter((agent) => agent.invited || withBlocked)
+    .map((agent) =>
+      agent.invited
+        ? listed(agent)
+        : { ...listed(agent), blocked: "private-project" as const },
+    );
 }

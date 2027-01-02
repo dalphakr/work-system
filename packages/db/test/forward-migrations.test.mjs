@@ -56,6 +56,8 @@ const cloudAgentOAuthId = "20261207T1840_cloud_agent_oauth";
 const cloudAgentEventsId = "20261207T1845_cloud_agent_events";
 const publicationId = "20261212T1300_private_pull_publication";
 const transcriptPostsId = "20261231T0400_transcript_posts";
+const projectCloudAgentsId = "20270103T0100_project_cloud_agents";
+const agentFollowUpsId = "20270103T0110_cloud_agent_follow_ups";
 const transcriptConsentId = "20261231T1400_transcription_model_consent";
 const mobilePushId = "20261230T0120_mobile_push";
 const agentContextAccessId = "20261228T0640_agent_context_access";
@@ -156,7 +158,7 @@ test("empty database runs all migrations and places product tables in work_syste
   );
   const sha = (text) => createHash("sha256").update(text, "utf8").digest("hex");
 
-  assert.equal(rows.length, 79);
+  assert.equal(rows.length, 81);
   assert.equal(rows[61].id, threadPrecedingId);
   assert.equal(rows[62].id, channelRefreshId);
   assert.equal(rows[63].id, githubInstallationsId);
@@ -182,6 +184,17 @@ test("empty database runs all migrations and places product tables in work_syste
   assert.equal(rows[77].compat, "breaking");
   assert.equal(rows[78].id, transcriptConsentId);
   assert.equal(rows[78].compat, "breaking");
+  for (const [index, id] of [
+    [79, projectCloudAgentsId],
+    [80, agentFollowUpsId],
+  ]) {
+    assert.equal(rows[index].id, id);
+    assert.equal(rows[index].compat, "additive");
+    assert.equal(
+      rows[index].checksum,
+      sha(await readFile(join(repoMigrationsDir, `${id}.sql`), "utf8")),
+    );
+  }
   assert.equal(
     rows[78].checksum,
     sha(
@@ -1128,6 +1141,8 @@ test("legacy database without ws_migrations records 0000_baseline only when snap
         mobilePushId,
         transcriptPostsId,
         transcriptConsentId,
+        projectCloudAgentsId,
+        agentFollowUpsId,
       ].map(async (id) => ({
         id,
         checksum: sha(
@@ -1256,6 +1271,7 @@ test("1425 refuses an older server before it can sync or merge a mixed pull", as
     dataReviewDiscussionsId,
     manualLinksId,
     cloudAgentsId,
+    projectCloudAgentsId,
     cloudAgentConversationsId,
     cloudAgentAliasId,
     cloudAgentActionsId,
@@ -1325,6 +1341,7 @@ test("1400 prevents servers without Metric View channel visibility from opening 
   await rm(join(older, entitiesId + ".sql"));
   await rm(join(older, manualLinksId + ".sql"));
   await rm(join(older, cloudAgentsId + ".sql"));
+  await rm(join(older, `${projectCloudAgentsId}.sql`));
   await rm(join(older, cloudAgentConversationsId + ".sql"));
   await rm(join(older, cloudAgentAliasId + ".sql"));
   await rm(join(older, cloudAgentActionsId + ".sql"));
@@ -1455,6 +1472,7 @@ test("1300 seeds existing channel OIDs from the last snapshot and live names wit
   await rm(join(older, tableIdentityId + ".sql"));
   await rm(join(older, anchorPrivilegesId + ".sql"));
   await rm(join(older, mentionReplyId + ".sql"));
+  await rm(join(older, `${agentFollowUpsId}.sql`));
   await rm(join(older, `${transcriptConsentId}.sql`));
   await rm(join(older, `${transcriptPostsId}.sql`));
   await rm(join(older, `${mobilePushId}.sql`));
@@ -1468,6 +1486,7 @@ test("1300 seeds existing channel OIDs from the last snapshot and live names wit
   await rm(join(older, entitiesId + ".sql"));
   await rm(join(older, manualLinksId + ".sql"));
   await rm(join(older, cloudAgentsId + ".sql"));
+  await rm(join(older, `${projectCloudAgentsId}.sql`));
   await rm(join(older, cloudAgentConversationsId + ".sql"));
   await rm(join(older, cloudAgentAliasId + ".sql"));
   await rm(join(older, cloudAgentActionsId + ".sql"));
@@ -1813,6 +1832,8 @@ test("runs each migration in its own transaction, rejects checksum changes, allo
     { id: mobilePushId, compat: "additive" },
     { id: transcriptPostsId, compat: "breaking" },
     { id: transcriptConsentId, compat: "breaking" },
+    { id: projectCloudAgentsId, compat: "additive" },
+    { id: agentFollowUpsId, compat: "additive" },
     { id: "20990101T0000_add_demo_table", compat: "additive" },
   ]);
   const [partialExists] = await db.execute(
@@ -1948,6 +1969,7 @@ test("1645 upgrades deleted threads and serializes the last two descendant delet
   await cp(repoMigrationsDir, target, { recursive: true });
   await rm(join(target, `${manualLinksId}.sql`));
   await rm(join(target, `${cloudAgentsId}.sql`));
+  await rm(join(target, `${projectCloudAgentsId}.sql`));
   await rm(join(target, `${cloudAgentConversationsId}.sql`));
   await rm(join(target, `${cloudAgentAliasId}.sql`));
   await rm(join(target, `${cloudAgentActionsId}.sql`));
@@ -2027,6 +2049,7 @@ test("1715 preserves a 1700 Entity and requires its stopped backup for an older 
   await cp(repoMigrationsDir, older.migrationsDir, { recursive: true });
   await rm(join(older.migrationsDir, manualLinksId + ".sql"));
   await rm(join(older.migrationsDir, cloudAgentsId + ".sql"));
+  await rm(join(older.migrationsDir, `${projectCloudAgentsId}.sql`));
   await rm(join(older.migrationsDir, cloudAgentConversationsId + ".sql"));
   await rm(join(older.migrationsDir, cloudAgentAliasId + ".sql"));
   await rm(join(older.migrationsDir, cloudAgentActionsId + ".sql"));

@@ -11,6 +11,11 @@ import { defineCommand } from "./command.js";
 import { pluginRun } from "./plugins.ts";
 
 const target = z.object({ memberId: z.string().min(1) });
+const memberOnly = target.strict();
+const projectOwnerAssignment = target
+  .extend({ projectId: z.string().min(1) })
+  .strict();
+export type ProjectOwnerAssignment = z.output<typeof projectOwnerAssignment>;
 const empty = z.object({});
 const ok = z.object({ ok: z.literal(true) });
 const name = z.string().trim().min(1).max(50);
@@ -91,10 +96,36 @@ export const settingsCommands = {
     input: target.extend({ role: z.enum(["admin", "member"]) }),
     output: member,
   }),
+  deactivationPlan: defineCommand({
+    name: "member.deactivationPlan",
+    description: "List owned projects and eligible replacement owners",
+    input: target,
+    output: z.object({
+      projects: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          identifier: z.string(),
+          candidates: z.array(
+            member.pick({ id: true, name: true, email: true }),
+          ),
+        }),
+      ),
+    }),
+  }),
   deactivate: defineCommand({
     name: "member.deactivate",
     description: "Deactivate a member",
-    input: target,
+    // The legacy form must reject extra fields instead of discarding an
+    // assignment or the guard against a stale repair.
+    input: z.union([
+      memberOnly,
+      memberOnly.extend({
+        expectedActive: z.boolean(),
+        projectOwners: z.array(projectOwnerAssignment).optional(),
+      }),
+    ]),
+    agentInput: memberOnly,
     output: member,
   }),
   reactivate: defineCommand({

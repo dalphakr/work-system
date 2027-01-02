@@ -159,7 +159,11 @@ export const accountCommands = {
       includeDeactivated: z.boolean().optional(),
       status: z.enum(["active", "deactivated", "all"]).optional(),
     }),
-    output: z.object({ members: z.array(member) }),
+    output: z.object({
+      members: z.array(
+        member.extend({ needsOwnerTransfer: z.literal(true).optional() }),
+      ),
+    }),
     agentReadable: true,
   }),
   createInvite: defineCommand({

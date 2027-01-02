@@ -2,19 +2,26 @@ import { members } from "@work-system/db/schema/account";
 import { agentMentionReplies as requests } from "@work-system/db/schema/agent-mention-replies";
 import { cloudAgents } from "@work-system/db/schema/cloud-agents";
 import { and, eq } from "drizzle-orm";
-import { type CommandContext, CommandError } from "../../registry.ts";
+import {
+  CloudAgentActor,
+  type CommandContext,
+  CommandError,
+} from "../../registry.ts";
 import {
   checkMentionAccess,
   finishMention,
 } from "../agent-runs/context-mentions.ts";
 import { threadIsPublic } from "../agent-runs/public-actions.ts";
-import { cloudAgentRole } from "../cloud-agents/index.ts";
 import {
   lockInlineReviewPull,
   prepareInlineReviewReply,
 } from "../projects/inline-reply.ts";
 import { missing, requireThread } from "./access.ts";
-import { cloudAgentCanRead, isCloudAgentId } from "./cloud-agent-access.ts";
+import {
+  cloudAgentActor,
+  cloudAgentCanRead,
+  isCloudAgentId,
+} from "./cloud-agent-access.ts";
 import { postThread } from "./threads.ts";
 
 // 04 "다양한 채널에서 클라우드 AI Agent 호출": a top-level post is always
@@ -34,29 +41,6 @@ export function replyTargets(thread: {
     : [{ parentThreadId: thread.id, position: "below_mention" as const }];
 }
 
-// A Cloud Agent acts with the role its permission lends (P-249). Other agents
-// act with the member's own role.
-async function expectedRole(
-  ctx: CommandContext,
-  role: CommandContext["actor"]["role"],
-  agentId: string,
-) {
-  const [agent] = await ctx.db
-    .select({ permission: cloudAgents.permission, status: cloudAgents.status })
-    .from(cloudAgents)
-    .where(
-      and(
-        eq(cloudAgents.id, agentId),
-        eq(cloudAgents.workspaceId, ctx.actor.workspaceId),
-        eq(cloudAgents.memberId, ctx.actor.memberId),
-      ),
-    );
-  if (!agent) return role;
-  return agent.status === "connected"
-    ? cloudAgentRole(role, agent.permission)
-    : null;
-}
-
 // Only the server-side authenticator may supply this identity and its canonical
 // display name. The request ID identifies work; possession of it grants no access.
 export async function postAgentMentionReply(
@@ -70,7 +54,7 @@ export async function postAgentMentionReply(
   if (
     !verified ||
     !agentId ||
-    runId ||
+    runId !== undefined ||
     verified.workspaceId !== workspaceId ||
     verified.memberId !== memberId ||
     verified.agentId !== agentId ||
@@ -92,21 +76,30 @@ export async function postAgentMentionReply(
     .from(requests)
     .where(scope);
   if (!binding) missing();
-  const [member] = await ctx.db
-    .select({ role: members.role })
-    .from(members)
-    .where(
-      and(
-        eq(members.id, memberId),
-        eq(members.workspaceId, workspaceId),
-        eq(members.active, true),
-      ),
-    );
-  if (
-    !member ||
-    (await expectedRole(ctx, member.role, agentId)) !== ctx.actor.role
-  )
-    missing();
+  // Check the receipt as its authenticated recipient before reading even the
+  // first thread. A disconnected Agent cannot fall back to its connector.
+  const [agent] = isCloudAgentId(agentId)
+    ? await ctx.db.select().from(cloudAgents).where(eq(cloudAgents.id, agentId))
+    : [];
+  if (agent) {
+    const actor = await cloudAgentActor(ctx, agent);
+    if (!actor || actor.memberId !== memberId || actor.role !== ctx.actor.role)
+      missing();
+    ctx = { ...ctx, actor };
+  } else {
+    if (ctx.actor instanceof CloudAgentActor) missing();
+    const [member] = await ctx.db
+      .select({ role: members.role })
+      .from(members)
+      .where(
+        and(
+          eq(members.id, memberId),
+          eq(members.workspaceId, workspaceId),
+          eq(members.active, true),
+        ),
+      );
+    if (!member || member.role !== ctx.actor.role) missing();
+  }
   const mentioned = await requireThread(ctx, binding.threadId);
   const targets = replyTargets(mentioned).map((t) => t.parentThreadId);
   const parent = parentThreadId ?? binding.threadId;
@@ -130,30 +123,17 @@ export async function postAgentMentionReply(
   // A cloud Agent answers only while connected and still able to read the post
   // (04 9-17); a request it lost access to is cancelled, never answered.
   let recheck: (() => Promise<void>) | undefined;
-  if (isCloudAgentId(agentId)) {
-    const [agent] = await ctx.db
-      .select()
-      .from(cloudAgents)
-      .where(
-        and(
-          eq(cloudAgents.id, agentId),
-          eq(cloudAgents.workspaceId, workspaceId),
-        ),
-      );
-    if (agent) {
-      const thread = await requireThread(ctx, binding.threadId);
-      const read =
-        agent.status === "connected" &&
-        (await cloudAgentCanRead(ctx, agent, thread, true));
-      if (!read) missing();
-      recheck = await checkMentionAccess(
-        ctx,
-        requestId,
-        thread,
-        read.scope === "self",
-        receipt.replyId,
-      );
-    }
+  if (agent) {
+    const thread = await requireThread(ctx, binding.threadId);
+    const read = await cloudAgentCanRead(ctx, agent, thread, true);
+    if (!read) missing();
+    recheck = await checkMentionAccess(
+      ctx,
+      requestId,
+      thread,
+      read.scope === "self",
+      receipt.replyId,
+    );
   }
   if (receipt.completed) {
     if (!receipt.replyId) missing();
@@ -162,6 +142,7 @@ export async function postAgentMentionReply(
       reply.deletedAt ||
       reply.isPrivate ||
       reply.authorId !== memberId ||
+      (agent && reply.authorCloudAgentId !== agent.id) ||
       !reply.authorAgent ||
       !reply.parentThreadId ||
       !targets.includes(reply.parentThreadId)
@@ -192,7 +173,7 @@ export async function postAgentMentionReply(
         }
       : undefined,
     onCreated: publication ? undefined : recheck,
-    authorAgent: verified.name,
+    authorAgent: agent?.alias ?? verified.name,
   });
   await finishMention(ctx, requestId, reply.id);
   await ctx.db

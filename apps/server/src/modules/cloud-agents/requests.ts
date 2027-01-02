@@ -2,9 +2,14 @@ import { members, user } from "@work-system/db/schema/account";
 import { agentMentionReplies } from "@work-system/db/schema/agent-mention-replies";
 import { cloudAgentRequests } from "@work-system/db/schema/cloud-agent-requests";
 import { cloudAgents } from "@work-system/db/schema/cloud-agents";
-import { channelMembers, threads } from "@work-system/db/schema/conversations";
+import {
+  channelMembers,
+  channels,
+  threads,
+} from "@work-system/db/schema/conversations";
 import { dataOnlyPulls } from "@work-system/db/schema/data-pulls";
 import {
+  projectCloudAgents,
   projectIssues,
   projectMembers,
   projectPulls,
@@ -25,7 +30,7 @@ import {
   managementCommands,
   pullCommands,
 } from "@work-system/protocol/projects";
-import { and, count, eq } from "drizzle-orm";
+import { and, count, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import {
   type CommandContext,
@@ -45,12 +50,13 @@ import { markdownText } from "../conversations/activity.ts";
 import { replyTargets } from "../conversations/agent-mention-reply.ts";
 import { managesChannel } from "../conversations/channel-manager.ts";
 import {
+  cloudAgentActor,
   cloudAgentCanRead,
   cloudAgentChannelOpen,
   requireCloudAgentRead,
 } from "../conversations/cloud-agent-access.ts";
 import { postThread } from "../conversations/threads.ts";
-import { readProject } from "../projects/access.ts";
+import { readProject, requireProject } from "../projects/access.ts";
 import { lockInlineReviewPull } from "../projects/inline-reply.ts";
 import { deletionExcerpt } from "./deletion-excerpt.ts";
 import { currentAgent } from "./runtime.ts";
@@ -338,20 +344,177 @@ async function requestView(
   };
 }
 
-// What the Agent may ask for, read with its own reach: a post it may read, a
-// channel or public project it may be called in (04 9-17), or an active member
-// other than the workspace owner.
+// Keep the card's audience and the target bound to the original invitations.
+// A removed Agent must not fall back to public access on an old card. Cards
+// predating invitations could only have been made in public projects.
+const projectScope = z.array(
+  z.object({
+    id: z.string(),
+    visibility: z.enum(["public", "private"]),
+    joinedAt: z.string().nullable(),
+  }),
+);
+
+async function lockProjects(ctx: CommandContext, ids: string[]) {
+  if (!ids.length) return;
+  await ctx.db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.workspaceId, ctx.actor.workspaceId),
+        inArray(projects.id, ids),
+      ),
+    )
+    .orderBy(projects.id)
+    .for("no key update");
+}
+
+async function requestTarget(
+  ctx: CommandContext,
+  agent: Agent,
+  sourceChannelId: string,
+  action: CloudAgentRequestAction | Stored,
+) {
+  switch (action.kind) {
+    case "project.delete":
+    case "project.archive":
+      return action.projectId;
+    case "channel.archive": {
+      const [channel] = await ctx.db
+        .select()
+        .from(channels)
+        .where(
+          and(
+            eq(channels.id, action.channelId),
+            eq(channels.workspaceId, ctx.actor.workspaceId),
+            inArray(channels.type, ["workspace", "project"]),
+          ),
+        );
+      if (!channel) missing();
+      // The public workspace response predates project invitations. Do not
+      // disclose an inaccessible project channel's archive status.
+      if (channel.archived && channel.type === "workspace")
+        invalid("This channel is already archived.");
+      if (!(await cloudAgentChannelOpen(ctx, channel, agent))) missing();
+      return channel.projectId;
+    }
+    case "pull.merge":
+    case "thread.delete": {
+      const post = await requireThread(
+        ctx,
+        action.kind === "pull.merge" ? action.pullId : action.threadId,
+      );
+      await requireCloudAgentRead(ctx, agent, post);
+      if (action.kind === "thread.delete" && post.type !== "thread") missing();
+      const channel = await requireChannel(ctx, post.channelId);
+      if (channel.type === "self" && channel.id !== sourceChannelId) missing();
+      if (action.kind === "pull.merge" && "projectId" in action) {
+        if (
+          action.projectId !== channel.projectId ||
+          action.channelId !== channel.id
+        )
+          missing();
+        if (!action.data) await requireProject(ctx, action.projectId, true);
+      }
+      return channel.projectId;
+    }
+    case "member.setRole":
+    case "invitation.create":
+      return null;
+  }
+}
+
+async function requestScope(
+  ctx: CommandContext,
+  agent: Agent,
+  sourceChannelId: string,
+  action: CloudAgentRequestAction | Stored,
+  previous?: Row,
+) {
+  const source = await requireChannel(ctx, sourceChannelId);
+  const targetId = await requestTarget(ctx, agent, sourceChannelId, action);
+  const ids = [...new Set([source.projectId, targetId])].filter(
+    (id): id is string => id !== null,
+  );
+  const before = projectScope.optional().parse(previous?.input.projectScope);
+  if (
+    before &&
+    (before.length !== ids.length || before.some((p) => !ids.includes(p.id)))
+  )
+    missing();
+  if (!ids.length) return [];
+  if (!before) await lockProjects(ctx, ids);
+  const invitations = await ctx.db
+    .select({
+      projectId: projectCloudAgents.projectId,
+      joinedAt: projectCloudAgents.joinedAt,
+    })
+    .from(projectCloudAgents)
+    .where(
+      and(
+        eq(projectCloudAgents.cloudAgentId, agent.id),
+        inArray(projectCloudAgents.projectId, ids),
+      ),
+    )
+    .orderBy(projectCloudAgents.projectId)
+    .for("share");
+  const scope = [];
+  for (const id of ids) {
+    const joinedAt =
+      invitations.find((p) => p.projectId === id)?.joinedAt ?? null;
+    const prior = before?.find((p) => p.id === id);
+    if (prior?.joinedAt && prior.joinedAt !== joinedAt) missing();
+    const project = await readProject(ctx.db, ctx.actor, id);
+    if (
+      previous &&
+      prior?.visibility !== "private" &&
+      (!project || project.visibility === "private")
+    )
+      throw new CommandError(
+        "conflict",
+        "This project is no longer public.",
+        409,
+      );
+    if (!project) missing();
+    if (prior && project.visibility !== prior.visibility)
+      throw new CommandError(
+        "conflict",
+        "The project visibility changed.",
+        409,
+      );
+    if (
+      project.visibility === "private" &&
+      (!project.agentRole ||
+        source.projectId !== id ||
+        (targetId !== null && targetId !== id) ||
+        action.kind === "project.delete")
+    )
+      missing();
+    if (project.archived && action.kind !== "project.delete")
+      invalid("This project is already archived.");
+    if (
+      id === targetId &&
+      (action.kind === "project.archive" ||
+        action.kind === "channel.archive") &&
+      project.agentRole === "member"
+    )
+      throw new CommandError(
+        "forbidden",
+        "Only project admins can request this change.",
+        403,
+      );
+    scope.push({ id, visibility: project.visibility, joinedAt });
+  }
+  return scope;
+}
+
+// Plan the exact revision and changes a human will review.
 async function planMerge(
   registry: Registry,
   ctx: CommandContext,
-  agent: Agent,
   { pullId, method }: Extract<CloudAgentRequestAction, { kind: "pull.merge" }>,
 ): Promise<StoredMerge> {
-  await requireCloudAgentRead(
-    ctx,
-    agent,
-    (await findThread(ctx, pullId)) ?? missing(),
-  );
   const pullThread = await requireThread(ctx, pullId);
   const [pull] = await ctx.db
     .select({ pull: projectPulls, issueNumber: projectIssues.number })
@@ -424,11 +587,10 @@ async function plan(
 ): Promise<Stored> {
   switch (action.kind) {
     case "pull.merge":
-      return planMerge(registry, ctx, agent, action);
+      return planMerge(registry, ctx, action);
     case "thread.delete": {
       const post = (await findThread(ctx, action.threadId)) ?? missing();
       if (post.deletedAt || post.type !== "thread") missing();
-      await requireCloudAgentRead(ctx, agent, post);
       const channel = await requireChannel(ctx, post.channelId);
       return {
         kind: "thread.delete",
@@ -442,9 +604,6 @@ async function plan(
     }
     case "channel.archive": {
       const channel = await requireChannel(ctx, action.channelId);
-      if (channel.type !== "workspace" && channel.type !== "project") missing();
-      if (channel.archived) invalid("This channel is already archived.");
-      if (!(await cloudAgentChannelOpen(ctx, channel, agent))) missing();
       const [joined] = await ctx.db
         .select({ n: count() })
         .from(channelMembers)
@@ -458,8 +617,7 @@ async function plan(
     }
     case "project.archive": {
       const project = await readProject(ctx.db, ctx.actor, action.projectId);
-      if (!project || project.visibility !== "public") missing();
-      if (project.archived) invalid("This project is already archived.");
+      if (!project) missing();
       const [joined] = await ctx.db
         .select({ n: count() })
         .from(projectMembers)
@@ -672,7 +830,13 @@ export function registerCloudAgentRequests(registry: Registry) {
         "Ask below the mention or in the discussion it belongs to.",
         400,
       );
-    // Same order as a reply: the Issue and PR of an inline comment first.
+    const scope = await requestScope(
+      ctx,
+      agent,
+      mentioned.channelId,
+      input.action,
+    );
+    // Lock the projects before the Issue, PR and discussion rows.
     if (await lockInlineReviewPull(ctx, parentThreadId))
       throw new CommandError(
         "invalid_input",
@@ -709,7 +873,7 @@ export function registerCloudAgentRequests(registry: Registry) {
         threadId: card.id,
         requestedBy: mentioned.authorId,
         kind: planned.kind,
-        input: planned,
+        input: { ...planned, projectScope: scope },
         reason: input.reason,
       })
       .returning();
@@ -749,7 +913,7 @@ export function registerCloudAgentRequests(registry: Registry) {
         403,
       );
     const [visible] = await ctx.db
-      .select({ threadId: cloudAgentRequests.threadId })
+      .select()
       .from(cloudAgentRequests)
       .where(
         and(
@@ -757,14 +921,38 @@ export function registerCloudAgentRequests(registry: Registry) {
           eq(cloudAgentRequests.workspaceId, ctx.actor.workspaceId),
         ),
       );
-    const card = visible ? await findThread(ctx, visible.threadId) : null;
-    if (!card || card.deletedAt) missing();
+    if (!visible) missing();
+    const seen = await requireThread(ctx, visible.threadId);
+    if (seen.deletedAt) missing();
+    if (visible.status !== "pending") return requestView(ctx, visible);
+    // Disconnect and project membership changes take the Agent lock first.
+    // Lock the projects before the card, including when deletion can cascade
+    // to a pending card. Check the human's access again after waiting.
+    const [agent] = await ctx.db
+      .select()
+      .from(cloudAgents)
+      .where(
+        and(
+          eq(cloudAgents.id, visible.cloudAgentId),
+          eq(cloudAgents.workspaceId, ctx.actor.workspaceId),
+        ),
+      )
+      .for("share");
+    if (!agent) missing();
+    const scope = projectScope.optional().parse(visible.input.projectScope);
+    if (scope)
+      await lockProjects(
+        ctx,
+        scope.map((p) => p.id),
+      );
     const [row] = await ctx.db
       .select()
       .from(cloudAgentRequests)
       .where(eq(cloudAgentRequests.id, id))
       .for("update");
-    if (!row) missing();
+    if (!row || row.cloudAgentId !== agent.id) missing();
+    const card = await requireThread(ctx, row.threadId);
+    if (card.deletedAt) missing();
     if (row.status !== "pending") return requestView(ctx, row);
     const input = stored(row);
     const words = describe(input);
@@ -791,27 +979,39 @@ export function registerCloudAgentRequests(registry: Registry) {
         "Type " + input.projectName + " to confirm.",
         400,
       );
-    const [agent] = await ctx.db
-      .select({ alias: cloudAgents.alias })
-      .from(cloudAgents)
-      .where(eq(cloudAgents.id, row.cloudAgentId));
     const action = execution(input, row.id, confirmName);
     const command = registry.commands.get(action.name);
-    if (!agent || !command) throw new Error("Agent request is incomplete");
+    if (!command) throw new Error("Agent request is incomplete");
     let failure: string | null = null;
     try {
       await ctx.db.transaction(async (tx) => {
+        const actor =
+          (await cloudAgentActor({ ...ctx, db: tx }, agent)) ?? missing();
+        const requester = { ...ctx, db: tx, actor };
+        const [receipt] = await tx
+          .select()
+          .from(agentMentionReplies)
+          .where(
+            and(
+              eq(agentMentionReplies.requestId, row.mentionRequestId),
+              eq(agentMentionReplies.workspaceId, agent.workspaceId),
+              eq(agentMentionReplies.agentId, agent.id),
+              eq(agentMentionReplies.memberId, agent.memberId),
+            ),
+          );
+        if (!receipt || receipt.cancelledAt) missing();
+        const mention = await requireThread(requester, receipt.threadId);
+        if (
+          mention.channelId !== card.channelId ||
+          !replyTargets(mention).some(
+            (t) => t.parentThreadId === card.parentThreadId,
+          ) ||
+          !(await cloudAgentCanRead(requester, agent, mention, true))
+        )
+          missing();
+        await requireCloudAgentRead(requester, agent, card);
+        await requestScope(requester, agent, card.channelId, input, row);
         if (input.kind === "project.delete") {
-          await tx
-            .select({ id: projects.id })
-            .from(projects)
-            .where(
-              and(
-                eq(projects.workspaceId, ctx.actor.workspaceId),
-                eq(projects.id, input.projectId),
-              ),
-            )
-            .for("no key update");
           const current = await readProject(tx, ctx.actor, input.projectId);
           if (!current) missing();
           if (current.role !== "owner")

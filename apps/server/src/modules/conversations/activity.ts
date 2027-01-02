@@ -320,7 +320,8 @@ export async function onPost(
   if (thread.isPrivate) return;
   const channel =
     importedChannel ?? (await requireChannel(ctx, thread.channelId));
-  if (body) await requestCloudAgentMentions(ctx, thread, channel, body.agents);
+  if (body)
+    await requestCloudAgentMentions(ctx, thread, channel, body.agents, action);
   let people = await mentionable(ctx, channel);
   // 05 NT-05, 08 DR-21: members who cannot read a data review comment's RDB
   // never receive mentions, follows or notifications from it or its replies.

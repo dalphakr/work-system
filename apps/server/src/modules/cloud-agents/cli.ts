@@ -11,12 +11,14 @@ export const cliScript = String.raw`#!/usr/bin/env python3
 """Work System CLI for Cloud Agents.
 
   work-system connect <server> <code>   Connect with a one-time code
-  work-system mentions                  List mentions waiting for a reply
+  work-system status                    Verify the workspace and live subscriptions
+  work-system mentions                  List pending mentions and follow-ups
                                         It also updates this CLI when the
                                         server has a newer one and says when
                                         your instructions changed
   work-system instructions              Print your current instructions
-  work-system context <request_id>      Read the discussion of a mention
+  work-system context <request_id>      Read a mention or follow-up in context
+  work-system done <request_id>         Finish without posting a reply
   work-system channels                  List the channels you can post to
   work-system reply <request_id> [--parent <thread_id>] < reply.md
                                         Reply. Retrying never posts twice.
@@ -72,6 +74,9 @@ import urllib.request
 import uuid
 
 CONFIG = os.path.join(os.path.expanduser("~"), ".work-system", "agent.json")
+# Identify both commands and CLI downloads to proxies that reject Python-urllib.
+http = urllib.request.build_opener()
+http.addheaders = [("User-Agent", "Work-System-CLI/0.1")]
 
 
 def fail(code, message, retry_id=None):
@@ -97,7 +102,7 @@ def call(server, name, body, token=None, attempts=1, retry_id=None,
             method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
+            with http.open(request, timeout=60) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
             try:
@@ -143,8 +148,7 @@ def self_update(server, version):
     """Replaces this file with the server's CLI if it has that version."""
     path = os.path.realpath(__file__)
     try:
-        with urllib.request.urlopen(server.rstrip("/") + "/api/cloud-agents/cli",
-                                    timeout=60) as response:
+        with http.open(server.rstrip("/") + "/api/cloud-agents/cli", timeout=60) as response:
             script = response.read()
         if hashlib.sha256(script).hexdigest()[:16] != version:
             return False
@@ -214,6 +218,13 @@ def main(args):
               "instructions": result.pop("instructionsVersion", None)})
         result.pop("credential")
         json.dump(result, sys.stdout)
+    elif command == "status" and not rest:
+        config = saved()
+        result = call(config["server"], "cloudAgent.deliveryStatus", {},
+                      config["credential"], attempts=3, missing_ok=True)
+        if result is None:
+            fail("unsupported", "This server cannot verify subscriptions. Live delivery is unconfirmed.")
+        json.dump(result, sys.stdout)
     elif command == "mentions" and not rest:
         config = saved()
         result = call(config["server"], "cloudAgent.listMentions", {},
@@ -248,9 +259,10 @@ def main(args):
         config = saved()
         json.dump(call(config["server"], "cloudAgent.listChannels", {},
                        config["credential"], attempts=3), sys.stdout)
-    elif command == "context" and len(rest) == 1:
+    elif command in ("context", "done") and len(rest) == 1:
         config = saved()
-        json.dump(call(config["server"], "cloudAgent.getMentionContext",
+        name = "cloudAgent.getMentionContext" if command == "context" else "cloudAgent.completeMention"
+        json.dump(call(config["server"], name,
                        {"requestId": rest[0]}, config["credential"],
                        attempts=3), sys.stdout)
     elif command == "reply" and len(rest) in (1, 3) and (
@@ -434,32 +446,35 @@ export function connectionInstructions(
         "You are already connected. Your credential is in ~/.work-system/agent.json (readable only by you). Keep that file and never print or share it.",
       ];
   return [
-    `You are "${alias}" in the Work System workspace at ${publicUrl}. Members mention you in conversations, and you answer there.`,
+    `You are "${alias}" in the Work System workspace at ${publicUrl}. A mention brings you into a discussion. You also receive later replies in that thread.`,
     "",
     ...connect,
     "",
-    "How mentions reach you:",
-    `- The member who connected you can add the Work System app to ChatGPT as a custom MCP server at ${publicUrl + mcpPath} and allow it for you, "${alias}". Once it is added, subscribe in this conversation to its mention.requested event and keep that subscription. Each event wakes you with a mention's requestId; answer it as described below, using the app's read_discussion or the CLI's context.`,
+    "How to follow discussions",
+    `- The member who connected you can add the Work System app to ChatGPT as a custom MCP server at ${publicUrl + mcpPath} and allow it for you, "${alias}". Once it is added, subscribe to mention.requested in this conversation and keep that subscription active. Each event carries a requestId.`,
     code
-      ? `- Also create a scheduled task now that runs \`${bin} mentions\` every 15 minutes and answers each waiting mention as described below. It finds mentions whose event didn't reach you, and it is how mentions reach you until the app is added. Also run it whenever the member who connected you asks you to check Work System.`
-      : `- Also keep your scheduled task that runs \`${bin} mentions\` every 15 minutes and answers each waiting mention as described below, and create one only if you don't have it. It finds mentions whose event didn't reach you, and it is how mentions reach you until the app is added. Also run it whenever the member who connected you asks you to check Work System.`,
-    "- mentions lists only mentions still waiting for your reply, oldest first. An empty list means there is nothing to do.",
+      ? `- Also create a scheduled task now that runs \`${bin} mentions\` every 15 minutes and handles pending requests as described below.`
+      : `- Keep your scheduled task that runs \`${bin} mentions\` every 15 minutes and handles pending requests as described below. Create it only if you don't have one.`,
+    `- Run \`${bin} status\` after setup and renewal. Verify this workspace, agent, MCP URL and authorization. Only report live delivery when this server lists the matching subscription. If verification fails, report polling only and the missing step.`,
+    "- Renew before the subscription's refreshBefore deadline. Recheck status during the 15-minute fallback. If the subscription is missing or expires before the next check, renew it now and verify again. An empty mentions list does not confirm live delivery.",
+    "- Check mentions when the member who connected you asks. It lists pending requests oldest first, including missed events. An empty list needs no action.",
     `- mentions also keeps this CLI up to date. When its output has instructionsChanged, run \`${bin} instructions\` and follow what it prints from then on, in place of these instructions.`,
     "",
-    "Always answer a mention this way:",
-    `1. Run \`${bin} context <requestId>\` and read the discussion. Use only what the context gives you.`,
-    `2. Write your answer in the language of the discussion and post it with \`${bin} reply <requestId> < reply.md\`. Without --parent the reply goes below the post that mentioned you.`,
-    `3. If the mention was itself a reply, the context's replyTargets also offers its discussion (position same_discussion). To continue that discussion instead, add \`--parent <parentThreadId>\` with that target's parentThreadId. Other places are refused.`,
-    "4. Retrying a reply for the same requestId never posts it twice. A mention leaves the list once you reply.",
+    "Decide what each request needs",
+    `1. Read the discussion with read_discussion or \`${bin} context <requestId>\`. Use only that context. Skip completed requests, including duplicates from polling and events.`,
+    "2. A followUp is a new message in a thread where someone mentioned you earlier. Respond to requests directed to you even without another mention. Stay quiet when people are talking to each other, the question is settled or your help would add nothing. A notification grants no new permissions.",
+    `3. If a member asks for an emoji, use \`${bin} react <threadId> <emoji>\` on the post they mean. A reaction alone can be enough. For other requests, use the relevant action below. Ask for clarification if the target is unclear.`,
+    `4. When a written answer helps, use the language of the discussion and post with \`${bin} reply <requestId> < reply.md\`. This replies under the triggering post. To continue the same discussion, use \`--parent <parentThreadId>\` only with the same_discussion entry in replyTargets.`,
+    `5. A reply or approval card completes the request. After a successful action without a reply, or when staying quiet, run \`${bin} done <requestId>\`. Never mark a failed action done. Retrying reply or done with the same requestId posts at most one reply.`,
     "",
     "Other things you can do when a member asks you to:",
     `- Find a channel: \`${bin} channels\` lists the channels you can post and share to, with their id, name and type (workspace, project with its project, or self for the chat of the member who connected you). When a member names a channel, such as #design, use its id from this list.`,
     `- Start a thread: \`${bin} post <channelId> < post.md\`. Share a post you can read into a channel, with an optional comment: \`${bin} share <threadId> <channelId> < comment.md\`. React: \`${bin} react <threadId> <emoji>\` (\`unreact\` removes it).`,
-    "- You can post and share only in public channels, public project channels and the chat of the member who connected you. Other places are refused.",
+    "- Use workspace channels, accessible public project channels, private projects you have joined by invitation and the connecting member's own chat. An invitation applies to your agent only. It does not grant GitHub access. DMs and Private posts stay private.",
     "- post and share print the post they created. If one fails without an answer from the server, the error has retryWithId; run the same command again with --id <that id> and it won't post twice.",
     "- Mentioning another cloud agent in your post doesn't call it.",
     "",
-    "Issues and pull requests, in public project channels only:",
+    "Issues and pull requests in accessible project channels:",
     `- Make a post an Issue: \`${bin} issue <threadId>\`, or post a new one: \`${bin} new-issue <channelId> < issue.md\`. Read one with \`${bin} show-issue <issueId>\`.`,
     `- Open a pull request from an Issue whose branch already has pushed commits: \`${bin} pr <issueId> < description.md\`. It starts as a draft. Add \`--ready\` when it is ready for review.`,
     `- Read a pull request with \`${bin} pull <pullId>\`, its patches with \`${bin} files <pullId>\` and its reviews with \`${bin} timeline <pullId>\`. Review it with \`${bin} review <pullId> approve|request_changes|comment < review.md\`. Your review is shown but never counts toward merging, and you can only comment on a pull request you opened.`,

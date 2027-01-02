@@ -2,6 +2,8 @@ import type { Database, Transaction } from "@work-system/db";
 import { lockTarget } from "@work-system/db";
 import { members, user, workspaces } from "@work-system/db/schema/account";
 import { agentMentionReplies } from "@work-system/db/schema/agent-mention-replies";
+import { cloudAgentEventSubscriptions as subscriptions } from "@work-system/db/schema/cloud-agent-events";
+import { cloudAgentOAuthGrants as grants } from "@work-system/db/schema/cloud-agent-oauth";
 import { cloudAgents } from "@work-system/db/schema/cloud-agents";
 import {
   channelAgents,
@@ -9,6 +11,7 @@ import {
   channels,
 } from "@work-system/db/schema/conversations";
 import {
+  projectCloudAgents,
   projectMembers,
   projects,
   repositoryGrants,
@@ -24,6 +27,7 @@ import {
   asc,
   eq,
   exists,
+  gt,
   isNotNull,
   isNull,
   or,
@@ -32,6 +36,7 @@ import {
 import { hidePrivateConversationLinks } from "../../agent-private-links.ts";
 import { commandContext, context } from "../../context.ts";
 import {
+  CloudAgentActor,
   type CommandContext,
   CommandError,
   type Registry,
@@ -46,10 +51,11 @@ import { assemble } from "../context/assemble.ts";
 import { findThread, requireChannel } from "../conversations/access.ts";
 import { replyTargets } from "../conversations/agent-mention-reply.ts";
 import {
+  actingCloudAgent,
   cloudAgentCanRead,
   settleAgentMentions,
 } from "../conversations/cloud-agent-access.ts";
-import { agentInstructions, cliUpdateNotice, cliVersion } from "./cli.ts";
+import { agentInstructions, cliUpdateNotice, cliVersion, mcpPath } from "./cli.ts";
 import {
   cloudAgentOrigin,
   cloudAgentRole,
@@ -67,9 +73,11 @@ type Row = typeof cloudAgents.$inferSelect;
 // The only commands an Agent credential reaches (P-249). Each one checks
 // where the Agent may read and write itself.
 const allowed = new Set<string>([
+  r.deliveryStatus.name,
   r.listMentions.name,
   r.getInstructions.name,
   r.getMentionContext.name,
+  r.completeMention.name,
   r.listChannels.name,
   r.requestAction.name,
   conversationCommands.replyToAgentMention.name,
@@ -219,12 +227,10 @@ export async function runCloudAgentCommand(
 ) {
   const command = registry.commands.get(name);
   if (!command) throw new CommandError("not_found", "Command not found.", 404);
-  const actor = {
-    workspaceId: agent.workspaceId,
-    memberId: agent.memberId,
-    agentId: agent.id,
-    role: cloudAgentRole(member.role, agent.permission),
-  };
+  const actor = new CloudAgentActor(
+    agent,
+    cloudAgentRole(member.role, agent.permission),
+  );
   const ctx: CommandContext = {
     ...commandContext(root, db, actor, rollbacks),
     authenticatedMentionAgent: {
@@ -243,21 +249,8 @@ export async function runCloudAgentCommand(
 }
 
 export async function currentAgent(ctx: CommandContext): Promise<Row> {
-  const verified = ctx.authenticatedMentionAgent;
-  const [row] = verified
-    ? await ctx.db
-        .select()
-        .from(cloudAgents)
-        .where(
-          and(
-            eq(cloudAgents.id, verified.agentId),
-            eq(cloudAgents.workspaceId, ctx.actor.workspaceId),
-            eq(cloudAgents.memberId, ctx.actor.memberId),
-            eq(cloudAgents.status, "connected"),
-          ),
-        )
-    : [];
-  if (!row || ctx.actor.agentId !== row.id)
+  const row = await actingCloudAgent(ctx);
+  if (!(ctx.actor instanceof CloudAgentActor) || !row)
     throw new CommandError("not_found", "Command not found.", 404);
   return row;
 }
@@ -282,6 +275,7 @@ export async function mentionView(
 ) {
   return {
     requestId: request.requestId,
+    ...(request.followUp && { followUp: true as const }),
     threadId: thread.id,
     channel: { id: channel.id, name: channel.name },
     mentionedBy: {
@@ -293,7 +287,72 @@ export async function mentionView(
   };
 }
 
+async function readableMention(ctx: CommandContext, requestId: string) {
+  const agent = await currentAgent(ctx);
+  const [request] = await ctx.db
+    .select()
+    .from(agentMentionReplies)
+    .where(
+      and(
+        eq(agentMentionReplies.requestId, requestId),
+        eq(agentMentionReplies.workspaceId, agent.workspaceId),
+        eq(agentMentionReplies.memberId, agent.memberId),
+        eq(agentMentionReplies.agentId, agent.id),
+        isNull(agentMentionReplies.cancelledAt),
+      ),
+    );
+  const thread = request ? await findThread(ctx, request.threadId) : null;
+  const scope =
+    thread && !thread.deletedAt
+      ? await cloudAgentCanRead(ctx, agent, thread, true)
+      : null;
+  if (!request || !thread || !scope)
+    throw new CommandError("not_found", "Mention not found.", 404);
+  return { request, thread, scope };
+}
+
 export function registerCloudAgentRuntime(registry: Registry) {
+  // A connected CLI can poll even if ChatGPT is authorized on another server.
+  // Report only this Agent's active leases, never the webhook or its secret.
+  registry.register(r.deliveryStatus, async (_, ctx) => {
+    const agent = await currentAgent(ctx);
+    const origin = cloudAgentOrigin();
+    const mcpUrl = origin && origin + mcpPath;
+    const now = new Date().toISOString();
+    const [workspace] = await ctx.db
+      .select({ id: workspaces.id, name: workspaces.name })
+      .from(workspaces)
+      .where(eq(workspaces.id, agent.workspaceId));
+    if (!workspace) throw unauthorized();
+    const authorized = mcpUrl
+      ? await ctx.db.$count(grants, and(
+          eq(grants.cloudAgentId, agent.id),
+          eq(grants.resource, mcpUrl),
+          or(gt(grants.accessExpiresAt, now), gt(grants.refreshExpiresAt, now)),
+        )) > 0
+      : false;
+    const live = await ctx.db
+      .select({ id: subscriptions.id, expiresAt: subscriptions.expiresAt })
+      .from(subscriptions)
+      .where(and(
+        eq(subscriptions.workspaceId, agent.workspaceId),
+        eq(subscriptions.cloudAgentId, agent.id),
+        eq(subscriptions.event, "mention.requested"),
+        gt(subscriptions.expiresAt, now),
+      ))
+      .orderBy(subscriptions.expiresAt);
+    return {
+      workspace,
+      agent: { id: agent.id, alias: agent.alias },
+      mcpUrl,
+      authorized,
+      subscriptions: live.map(({id, expiresAt}) => ({
+        id,
+        refreshBefore: new Date(expiresAt).toISOString(),
+      })),
+    };
+  });
+
   registry.register(r.listMentions, async (_, ctx) => {
     const agent = await currentAgent(ctx);
     const waiting = await settleAgentMentions(ctx, agent);
@@ -328,35 +387,34 @@ export function registerCloudAgentRuntime(registry: Registry) {
     return agentInstructions(origin, agent.alias);
   });
 
+  // A reaction or a decision to stay quiet needs no public reply. Keep the
+  // receipt so retries cannot reopen it or replace a concurrent reply.
+  registry.register(r.completeMention, async ({ requestId }, ctx) => {
+    const { request } = await readableMention(ctx, requestId);
+    if (!request.completed)
+      await ctx.db
+        .update(agentMentionReplies)
+        .set({ completed: true })
+        .where(
+          and(
+            eq(agentMentionReplies.requestId, requestId),
+            eq(agentMentionReplies.completed, false),
+            isNull(agentMentionReplies.cancelledAt),
+          ),
+        );
+    return { completed: true as const };
+  });
+
   registry.register(r.getMentionContext, async ({ requestId }, ctx) => {
-    const agent = await currentAgent(ctx);
-    const [request] = await ctx.db
-      .select()
-      .from(agentMentionReplies)
-      .where(
-        and(
-          eq(agentMentionReplies.requestId, requestId),
-          eq(agentMentionReplies.workspaceId, agent.workspaceId),
-          eq(agentMentionReplies.memberId, agent.memberId),
-          eq(agentMentionReplies.agentId, agent.id),
-          isNull(agentMentionReplies.cancelledAt),
-        ),
-      );
-    const thread = request ? await findThread(ctx, request.threadId) : null;
-    const scope =
-      thread && !thread.deletedAt
-        ? await cloudAgentCanRead(ctx, agent, thread, true)
-        : null;
-    if (!request || !thread || !scope)
-      throw new CommandError("not_found", "Mention not found.", 404);
+    const { request, thread, scope } = await readableMention(ctx, requestId);
     const source = mentionPolicy(ctx, thread, scope.scope === "self");
+    const withChannel = !request.followUp && scope.scope === "public";
     const assembled = await assemble(
       ctx,
       { threadId: thread.id, excludeThreadIds: [] },
       {
-        channelContext: scope.scope === "public",
-        post: (p) =>
-          p.public && (scope.scope === "public" || p.rootId === scope.rootId),
+        channelContext: withChannel,
+        post: (p) => p.public && (withChannel || p.rootId === thread.rootId),
         source,
       },
     );
@@ -370,6 +428,8 @@ export function registerCloudAgentRuntime(registry: Registry) {
     return {
       requestId,
       threadId: thread.id,
+      ...(request.followUp && { followUp: true as const }),
+      ...(request.completed && { completed: true as const }),
       context: assembled.context,
       replyTargets: replyTargets(thread),
     };
@@ -377,10 +437,8 @@ export function registerCloudAgentRuntime(registry: Registry) {
 
   // Where a post or share by this Agent is accepted now, read in one query so
   // a member can name a channel ("post a summary in #design") and the Agent
-  // finds its ID (P-265). These are the places cloudAgentChannelOpen allows,
-  // narrowed to what requireChannel and requireProject accept for a write:
-  // the connector or the Agent has joined the channel, and in a project the
-  // connector is a member with repository access.
+  // finds its ID (P-265). An explicit project invitation uses only the
+  // Agent's own channels. Uninvited public projects keep the original rules.
   registry.register(r.listChannels, async (_, ctx) => {
     const agent = await currentAgent(ctx);
     const rows = await ctx.db
@@ -393,6 +451,13 @@ export function registerCloudAgentRuntime(registry: Registry) {
       })
       .from(channels)
       .leftJoin(projects, eq(projects.id, channels.projectId))
+      .leftJoin(
+        projectCloudAgents,
+        and(
+          eq(projectCloudAgents.projectId, projects.id),
+          eq(projectCloudAgents.cloudAgentId, agent.id),
+        ),
+      )
       .leftJoin(
         projectMembers,
         and(
@@ -412,16 +477,19 @@ export function registerCloudAgentRuntime(registry: Registry) {
           eq(channels.workspaceId, agent.workspaceId),
           eq(channels.archived, false),
           or(
-            exists(
-              ctx.db
-                .select({ id: channelMembers.channelId })
-                .from(channelMembers)
-                .where(
-                  and(
-                    eq(channelMembers.channelId, channels.id),
-                    eq(channelMembers.userId, agent.memberId),
+            and(
+              isNull(projectCloudAgents.cloudAgentId),
+              exists(
+                ctx.db
+                  .select({ id: channelMembers.channelId })
+                  .from(channelMembers)
+                  .where(
+                    and(
+                      eq(channelMembers.channelId, channels.id),
+                      eq(channelMembers.userId, agent.memberId),
+                    ),
                   ),
-                ),
+              ),
             ),
             exists(
               ctx.db
@@ -436,18 +504,24 @@ export function registerCloudAgentRuntime(registry: Registry) {
             ),
           ),
           or(
-            eq(channels.type, "workspace"),
+            and(eq(channels.type, "workspace"), isNull(channels.projectId)),
             and(
               eq(channels.type, "self"),
+              isNull(channels.projectId),
               eq(channels.creatorId, agent.memberId),
             ),
             and(
               eq(channels.type, "project"),
               eq(projects.workspaceId, agent.workspaceId),
-              eq(projects.visibility, "public"),
               eq(projects.archived, false),
-              isNotNull(projectMembers.userId),
-              eq(repositoryGrants.state, "granted"),
+              or(
+                isNotNull(projectCloudAgents.cloudAgentId),
+                and(
+                  eq(projects.visibility, "public"),
+                  isNotNull(projectMembers.userId),
+                  eq(repositoryGrants.state, "granted"),
+                ),
+              ),
             ),
           ),
         ),

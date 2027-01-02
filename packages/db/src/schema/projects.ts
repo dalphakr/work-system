@@ -1,5 +1,7 @@
+import { sql } from "drizzle-orm";
 import {
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -9,6 +11,7 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
+import { cloudAgents } from "./cloud-agents.ts";
 import { threads } from "./conversations.ts";
 import { internalSchema } from "./namespace.ts";
 
@@ -69,6 +72,28 @@ export const projectMembers = internalSchema.table(
   (table) => [
     primaryKey({ columns: [table.projectId, table.userId] }),
     index().on(table.userId),
+  ],
+);
+
+// Invitations belong to the Agent ID, independent of its connector and GitHub.
+export const projectCloudAgents = internalSchema.table(
+  "project_cloud_agents",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    cloudAgentId: uuid("cloud_agent_id")
+      .notNull()
+      .references(() => cloudAgents.id, { onDelete: "cascade" }),
+    role: text("role", { enum: ["admin", "member"] }).notNull(),
+    joinedAt: timestamp("joined_at", { withTimezone: true, mode: "string" })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.cloudAgentId] }),
+    index().on(t.cloudAgentId),
+    check("project_cloud_agents_role", sql`${t.role} IN ('admin', 'member')`),
   ],
 );
 

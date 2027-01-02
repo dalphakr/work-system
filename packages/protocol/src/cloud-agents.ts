@@ -107,7 +107,8 @@ export const cloudAgentCommands = {
 
 export const cloudAgentMention = z.object({
   requestId: z.uuid(),
-  // The post that mentions the Agent.
+  // The triggering post. A follow-up continues an existing discussion.
+  followUp: z.literal(true).optional(),
   threadId: z.string(),
   channel: z.object({ id: z.string(), name: z.string() }),
   mentionedBy: z.object({ id: z.string(), name: z.string() }),
@@ -296,9 +297,21 @@ export const cloudAgentRuntimeCommands = {
       instructionsVersion: z.string().optional(),
     }),
   }),
+  deliveryStatus: defineCommand({
+    name: "cloudAgent.deliveryStatus",
+    description: "Check this CLI's workspace, app authorization and live mention subscriptions",
+    input: z.strictObject({}),
+    output: z.object({
+      workspace: z.object({ id: z.uuid(), name: z.string() }),
+      agent: z.object({ id: z.uuid(), alias: z.string() }),
+      mcpUrl: z.string().nullable(),
+      authorized: z.boolean(),
+      subscriptions: z.array(z.object({ id: z.string(), refreshBefore: z.string() })),
+    }),
+  }),
   listMentions: defineCommand({
     name: "cloudAgent.listMentions",
-    description: "Read mentions waiting for this Agent's reply",
+    description: "Read pending mentions and follow-ups for this Agent",
     input: z.strictObject({}),
     output: z.object({
       mentions: z.array(cloudAgentMention),
@@ -326,14 +339,22 @@ export const cloudAgentRuntimeCommands = {
     output: z.object({
       requestId: z.uuid(),
       threadId: z.string(),
+      followUp: z.literal(true).optional(),
+      completed: z.literal(true).optional(),
       context: z.string(),
       replyTargets: z.array(cloudAgentReplyTarget).min(1),
     }),
   }),
+  completeMention: defineCommand({
+    name: "cloudAgent.completeMention",
+    description: "Finish a mention or follow-up without posting a reply",
+    input: z.strictObject({ requestId: z.uuid() }),
+    output: z.object({ completed: z.literal(true) }),
+  }),
   listChannels: defineCommand({
     name: "cloudAgent.listChannels",
     description:
-      "List the channels this Agent may post and share to: public channels, public project channels and its connector's own chat",
+      "List channels where this agent can post, including invited project channels and the connecting member's own chat",
     input: z.strictObject({}),
     output: z.object({ channels: z.array(cloudAgentChannel) }),
   }),
