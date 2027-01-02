@@ -55,7 +55,12 @@ import {
   cloudAgentCanRead,
   settleAgentMentions,
 } from "../conversations/cloud-agent-access.ts";
-import { agentInstructions, cliUpdateNotice, cliVersion, mcpPath } from "./cli.ts";
+import {
+  agentInstructions,
+  cliUpdateNotice,
+  cliVersion,
+  mcpPath,
+} from "./cli.ts";
 import {
   cloudAgentOrigin,
   cloudAgentRole,
@@ -325,28 +330,36 @@ export function registerCloudAgentRuntime(registry: Registry) {
       .where(eq(workspaces.id, agent.workspaceId));
     if (!workspace) throw unauthorized();
     const authorized = mcpUrl
-      ? await ctx.db.$count(grants, and(
-          eq(grants.cloudAgentId, agent.id),
-          eq(grants.resource, mcpUrl),
-          or(gt(grants.accessExpiresAt, now), gt(grants.refreshExpiresAt, now)),
+      ? (await ctx.db.$count(
+          grants,
+          and(
+            eq(grants.cloudAgentId, agent.id),
+            eq(grants.resource, mcpUrl),
+            or(
+              gt(grants.accessExpiresAt, now),
+              gt(grants.refreshExpiresAt, now),
+            ),
+          ),
         )) > 0
       : false;
     const live = await ctx.db
       .select({ id: subscriptions.id, expiresAt: subscriptions.expiresAt })
       .from(subscriptions)
-      .where(and(
-        eq(subscriptions.workspaceId, agent.workspaceId),
-        eq(subscriptions.cloudAgentId, agent.id),
-        eq(subscriptions.event, "mention.requested"),
-        gt(subscriptions.expiresAt, now),
-      ))
+      .where(
+        and(
+          eq(subscriptions.workspaceId, agent.workspaceId),
+          eq(subscriptions.cloudAgentId, agent.id),
+          eq(subscriptions.event, "mention.requested"),
+          gt(subscriptions.expiresAt, now),
+        ),
+      )
       .orderBy(subscriptions.expiresAt);
     return {
       workspace,
       agent: { id: agent.id, alias: agent.alias },
       mcpUrl,
       authorized,
-      subscriptions: live.map(({id, expiresAt}) => ({
+      subscriptions: live.map(({ id, expiresAt }) => ({
         id,
         refreshBefore: new Date(expiresAt).toISOString(),
       })),

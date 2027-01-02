@@ -162,6 +162,13 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
   const fresh = computer("fresh");
   await writeFile(fresh.cli, cliScript, { mode: 0o755 });
   await fresh.agent(["connect", origin, second.connection.code]);
+  assert.deepEqual(await fresh.agent(["status"]), {
+    workspace: { id: workspaceId, name: "Cloud" },
+    agent: { id: second.agent.id, alias: "Nova" },
+    mcpUrl: "https://work.example.test/api/cloud-agents/mcp",
+    authorized: false,
+    subscriptions: [],
+  });
   const quiet = await fresh.agent(["mentions"]);
   assert.deepEqual(Object.keys(quiet), ["mentions"]);
 
@@ -188,6 +195,7 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
     }),
   });
   older.commands.delete("cloudAgent.getInstructions");
+  older.commands.delete("cloudAgent.deliveryStatus");
   const previous = await listenToCommands(t, db, older, secret);
   const config = JSON.parse(
     await readFile(join(fresh.home, ".work-system", "agent.json"), "utf8"),
@@ -198,5 +206,6 @@ test("04 9-17: a connected Cloud Agent updates its CLI and instructions from the
   );
   assert.deepEqual(await fresh.agent(["mentions"]), { mentions: [] });
   await assert.rejects(fresh.agent(["instructions"]), { code: "unsupported" });
+  await assert.rejects(fresh.agent(["status"]), { code: "unsupported" });
   assert.equal(await readFile(fresh.cli, "utf8"), cliScript);
 });

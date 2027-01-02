@@ -299,14 +299,17 @@ export const cloudAgentRuntimeCommands = {
   }),
   deliveryStatus: defineCommand({
     name: "cloudAgent.deliveryStatus",
-    description: "Check this CLI's workspace, app authorization and live mention subscriptions",
+    description:
+      "Check this CLI's workspace, app authorization and live mention subscriptions",
     input: z.strictObject({}),
     output: z.object({
       workspace: z.object({ id: z.uuid(), name: z.string() }),
       agent: z.object({ id: z.uuid(), alias: z.string() }),
       mcpUrl: z.string().nullable(),
       authorized: z.boolean(),
-      subscriptions: z.array(z.object({ id: z.string(), refreshBefore: z.string() })),
+      subscriptions: z.array(
+        z.object({ id: z.string(), refreshBefore: z.string() }),
+      ),
     }),
   }),
   listMentions: defineCommand({
