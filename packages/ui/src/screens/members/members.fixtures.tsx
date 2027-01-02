@@ -58,9 +58,18 @@ export const chris: WorkspaceMember = {
   email: "chris@example.com",
   role: "member",
   active: false,
+  needsOwnerTransfer: true,
 };
 
-export const exampleMembers = [jinsu, anna, james, mina, chris];
+export const daniel: WorkspaceMember = {
+  id: "daniel",
+  name: "Daniel",
+  email: "daniel@example.com",
+  role: "member",
+  active: false,
+};
+
+export const exampleMembers = [jinsu, anna, james, mina, chris, daniel];
 
 export const exampleInvitations: WorkspaceInvitation[] = [
   {

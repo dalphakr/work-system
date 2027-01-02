@@ -435,6 +435,148 @@ test("account and registration states", async (t) => {
   );
 
   await t.test(
+    "A-42/43: a project plan belongs to one authorized member action",
+    async (t) => {
+      const { MembersScreen } = await vite.ssrLoadModule(
+        "/src/features/account/members.tsx",
+      );
+      let socket;
+      t.mock.method(globalThis, "WebSocket", function MemberSocket() {
+        socket = { close() {} };
+        return socket;
+      });
+      const owner = {
+        id: "owner",
+        role: "owner",
+        name: "Owner",
+        email: "owner@example.com",
+        active: true,
+      };
+      const peer = {
+        id: "peer",
+        role: "member",
+        name: "Mina",
+        email: "mina@example.com",
+        active: false,
+        needsOwnerTransfer: true,
+      };
+      const session = { workspace: { id: "members" }, member: owner };
+      let viewer = owner;
+      let listed = { ...peer, needsOwnerTransfer: undefined };
+      const initial = Promise.withResolvers();
+      let initialSignal;
+      const reads = [];
+      const writes = [];
+      const command = async (def, input, signal) => {
+        if (def.name === "member.list") {
+          if (!initialSignal) {
+            initialSignal = signal;
+            return initial.promise;
+          }
+          return { members: [viewer, listed] };
+        }
+        if (def.name === "invitation.list") return { invites: [] };
+        if (def.name === "member.deactivationPlan") {
+          const read = Promise.withResolvers();
+          reads.push({ ...read, input, signal });
+          return read.promise;
+        }
+        writes.push(def.name);
+      };
+      const props = { location: { kind: "members" }, command, session };
+      const repair = () =>
+        host.querySelector('[aria-label="Reassign projects for Mina"]');
+      const dialog = () =>
+        document.querySelector('[data-slot="dialog-content"]');
+      const inactive = () =>
+        all('[role="tab"]').find((tab) =>
+          tab.textContent.startsWith("Deactivated"),
+        );
+      let sequence = 0;
+      const notify = (type) =>
+        act(async () =>
+          socket.onmessage({
+            data: JSON.stringify({ sequence: ++sequence, type }),
+          }),
+        );
+      await render(MembersScreen, props);
+      await waitFor(() => initialSignal);
+      await notify("member.updated");
+      await waitFor(() => host.textContent.includes(owner.email));
+      assert.equal(initialSignal.aborted, true);
+      await act(async () => initial.resolve({ members: [owner, peer] }));
+      await act(async () => inactive().click());
+      await waitFor(() => host.querySelector('[aria-label="Reactivate Mina"]'));
+      assert.equal(repair(), null);
+      listed = peer;
+      await notify("projects.ownerChanged");
+      await waitFor(repair);
+      assert.equal(reads.length, 0);
+      await act(async () => repair().click());
+      await waitFor(
+        () =>
+          reads.length === 1 &&
+          dialog()?.textContent.includes("Checking project ownership"),
+      );
+      assert.deepEqual(reads[0].input, { memberId: peer.id });
+      await notify("projects.membershipChanged");
+      await waitFor(() => reads.length === 2);
+      assert.equal(reads[0].signal.aborted, true);
+      await act(async () => {
+        reads[0].resolve({ projects: [] });
+        reads[1].reject(Error("Unavailable"));
+      });
+      await waitFor(() => dialog()?.textContent.includes("Try again"));
+      await notify("projects.ownerChanged");
+      await waitFor(() => dialog()?.textContent.includes("Try again"));
+      assert.equal(reads.length, 2);
+      assert.doesNotMatch(dialog().textContent, /owns no projects/);
+      await act(async () =>
+        dialog().querySelector('[data-slot="dialog-body"] button').click(),
+      );
+      await waitFor(() => reads.length === 3);
+      viewer = { ...owner, role: "member" };
+      await notify("member.updated");
+      await waitFor(() => !dialog() && !repair());
+      assert.equal(reads[2].signal.aborted, true);
+      viewer = owner;
+      await notify("member.updated");
+      await waitFor(repair);
+      assert.equal(dialog(), null);
+      listed = { ...peer, needsOwnerTransfer: undefined };
+      await notify("projects.ownerChanged");
+      await waitFor(() => !repair());
+      assert.ok(host.querySelector('[aria-label="Reactivate Mina"]'));
+      listed = peer;
+      await notify("projects.ownerChanged");
+      await waitFor(repair);
+      await act(async () => repair().click());
+      await waitFor(() => dialog() && !reads.at(-1).signal.aborted);
+      const pending = reads.at(-1);
+      listed = { ...peer, active: true, needsOwnerTransfer: undefined };
+      await notify("member.updated");
+      await waitFor(() => !dialog() && !repair());
+      assert.ok(pending.signal.aborted);
+      listed = peer;
+      await notify("member.updated");
+      await waitFor(repair);
+      assert.equal(dialog(), null);
+      await act(async () => repair().click());
+      await waitFor(() => dialog() && !reads.at(-1).signal.aborted);
+      const last = reads.at(-1);
+      await render(MembersScreen, {
+        ...props,
+        session: { ...session, workspace: { id: "other" } },
+      });
+      await act(async () => last.resolve({ projects: [] }));
+      assert.equal(last.signal.aborted, true);
+      assert.equal(dialog(), null);
+      assert.deepEqual(writes, []);
+      await render("div", {});
+    },
+  );
+
+  await t.test(
     "A-35: label the pending count without hiding invitation history",
     async () => {
       const { MembersScreen } = await vite.ssrLoadModule(

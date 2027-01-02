@@ -254,7 +254,7 @@ export const CloudAgentsInSelfChatOthersOnly: Story = {
   render: (args) => <AtThreeWidths {...args} />,
 };
 
-/** A DM can't call cloud agents in v0.1, which the line under Agents says. */
+/** A disabled agent explains its availability on hover. */
 export const CloudAgentsInDirectMessage: Story = {
   args: {
     people: people.slice(0, 2),
@@ -274,7 +274,25 @@ export const CloudAgentsInDirectMessage: Story = {
   },
 };
 
-/** A private post or a private project can't call cloud agents either. */
+export const ProjectAgents: Story = {
+  args: {
+    people: people.slice(0, 1),
+    agents: [
+      {
+        id: "dispatch",
+        alias: "Dispatch",
+        service: "ChatGPT Dot",
+        status: "connected",
+        blocked: "private-project",
+      },
+      { id: "dot", alias: "Dot", service: "ChatGPT Dot", status: "connected" },
+    ],
+    activeId: "agent:dot",
+  },
+  render: (args) => <AtThreeWidths {...args} />,
+};
+
+/** A private post still cannot call a project member. */
 export const CloudAgentsInPrivatePost: Story = {
   args: { agents: agents.slice(0, 1), agentsBlockedBy: "private-post" },
   render: (args) => <AtThreeWidths {...args} />,

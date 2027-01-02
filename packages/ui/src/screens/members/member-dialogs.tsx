@@ -27,6 +27,7 @@ import { useId } from "react";
 
 export interface DeactivateMemberDialogContentProps {
   name: string;
+  finalFocus?: () => HTMLElement | null;
   onDeactivate?: () => void;
   pending?: boolean;
   error?: string;
@@ -35,14 +36,15 @@ export interface DeactivateMemberDialogContentProps {
 /** Confirms Deactivate (A-42). */
 export function DeactivateMemberDialogContent({
   name,
+  finalFocus,
   onDeactivate,
   pending = false,
   error,
 }: DeactivateMemberDialogContentProps) {
   return (
-    <AlertDialogContent>
+    <AlertDialogContent finalFocus={finalFocus}>
       <AlertDialogHeader>
-        <AlertDialogTitle>{`Deactivate ${name}?`}</AlertDialogTitle>
+        <AlertDialogTitle className="wrap-anywhere">{`Deactivate ${name}?`}</AlertDialogTitle>
         <AlertDialogDescription>
           They'll be signed out and lose access to all projects. Their threads
           and issues stay.
@@ -51,7 +53,12 @@ export function DeactivateMemberDialogContent({
       {error && <FieldError>{error}</FieldError>}
       <AlertDialogFooter>
         <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-        <Button variant="destructive" disabled={pending} onClick={onDeactivate}>
+        <Button
+          variant="destructive"
+          aria-busy={pending}
+          disabled={pending}
+          onClick={onDeactivate}
+        >
           {pending && <Spinner />}
           Deactivate
         </Button>

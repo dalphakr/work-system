@@ -1,6 +1,11 @@
 import { Avatar, AvatarFallback } from "@work-system/ui/components/ui/avatar";
 import { Button } from "@work-system/ui/components/ui/button";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@work-system/ui/components/ui/tooltip";
 import { cn } from "@work-system/ui/lib/utils";
 import { PersonAvatar } from "@work-system/ui/patterns/pr/person-avatar";
 import { CloudIcon, UsersIcon } from "lucide-react";
@@ -48,6 +53,8 @@ export interface ComposerMentionAgent {
   service: string;
   /** Only a connected agent can be chosen. Leave disconnected agents out of the list. */
   status: "connected" | "pending";
+  /** Access may differ between agents in the same project. */
+  blocked?: ComposerMentionAgentsBlock;
 }
 
 /**
@@ -63,7 +70,7 @@ export type ComposerMentionAgentsBlock =
 const agentsBlockNotes: Record<ComposerMentionAgentsBlock, string> = {
   dm: "Cloud agents can't be called in direct messages.",
   "private-post": "Cloud agents can't read private posts.",
-  "private-project": "Cloud agents can't be called in private projects.",
+  "private-project": "This agent hasn't joined this project.",
   "self-others": "Only cloud agents you connected can be called here.",
 };
 
@@ -84,7 +91,7 @@ export interface ComposerMentionMenuProps {
    * teams. The editor skips the ones that can't be chosen.
    */
   agents?: readonly ComposerMentionAgent[];
-  /** No agent can be chosen here. A line under Agents tells why. */
+  /** A conversation-wide restriction takes precedence over per-agent access. */
   agentsBlockedBy?: ComposerMentionAgentsBlock;
   /**
    * A member ID, composerMentionAgentId, or composerMentionTeamId. The editor
@@ -121,8 +128,6 @@ export function ComposerMentionMenu({
 }: ComposerMentionMenuProps) {
   const teamNote = teamNotes[place];
   const teamNoteId = `${id}:teams-note`;
-  const agentsNote = agentsBlockedBy && agentsBlockNotes[agentsBlockedBy];
-  const agentsNoteId = `${id}:agents-note`;
   const empty =
     people.length === 0 && agents.length === 0 && teams.length === 0;
   return (
@@ -179,20 +184,13 @@ export function ComposerMentionMenu({
             <legend className="px-2 pt-1.5 pb-0.5 text-xs font-medium text-muted-foreground">
               Agents
             </legend>
-            {agentsNote && (
-              <p
-                id={agentsNoteId}
-                className="px-2 pb-1 text-xs text-muted-foreground"
-              >
-                {agentsNote}
-              </p>
-            )}
             {agents.map((agent) => {
               const optionId = composerMentionAgentId(agent);
-              const disabled =
-                agentsBlockedBy !== undefined || agent.status !== "connected";
+              const block = agentsBlockedBy ?? agent.blocked;
+              const reason = block && agentsBlockNotes[block];
+              const disabled = !!reason || agent.status !== "connected";
               const active = optionId === activeId && !disabled;
-              return (
+              const option = (
                 <Button
                   key={optionId}
                   id={composerSlashOptionDomId(id, optionId)}
@@ -201,7 +199,6 @@ export function ComposerMentionMenu({
                   tabIndex={-1}
                   aria-selected={active}
                   aria-disabled={disabled || undefined}
-                  aria-describedby={agentsNote ? agentsNoteId : undefined}
                   data-slot="mention-agent"
                   variant={active ? "secondary" : "ghost"}
                   className={cn(
@@ -234,6 +231,13 @@ export function ComposerMentionMenu({
                       : "Not connected yet"}
                   </span>
                 </Button>
+              );
+              if (!reason) return option;
+              return (
+                <Tooltip key={optionId}>
+                  <TooltipTrigger render={option} />
+                  <TooltipContent side="top">{reason}</TooltipContent>
+                </Tooltip>
               );
             })}
           </fieldset>

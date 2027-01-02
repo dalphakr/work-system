@@ -166,14 +166,10 @@ test("channel details save the name and description and members add people (01 C
       .getByRole("textbox", { name: "Description" })
       .fill("Notes for each release");
     await details.getByRole("button", { name: "Save" }).click();
-    await expect(
-      details.getByText("Couldn't save changes."),
-    ).toBeVisible();
+    await expect(details.getByText("Couldn't save changes.")).toBeVisible();
     await capture(ownerPage, "03-details-save-failed");
     await details.getByRole("button", { name: "Save" }).click();
-    await expect(
-      details.getByText("Couldn't save changes."),
-    ).toHaveCount(0);
+    await expect(details.getByText("Couldn't save changes.")).toHaveCount(0);
     await expect
       .poll(
         async () =>
@@ -248,6 +244,9 @@ test("channel details save the name and description and members add people (01 C
     await expect(
       ownerPage.getByRole("option", { name: /Kim Park/ }),
     ).toContainText("Can't join this channel");
+    await expect(
+      ownerPage.getByRole("option", { name: /Kim Park/ }),
+    ).toBeDisabled();
     await capture(ownerPage, "07-members-refused");
     await ownerPage.keyboard.press("Escape");
     await ownerPage.keyboard.press("Escape");

@@ -31,7 +31,12 @@ async function timelineFixture(t) {
       configurable: true,
       value: dom.window[key],
     });
+  let conversation;
   globalThis.WebSocket = class {
+    constructor(url) {
+      if (new URL(url, location.href).pathname === "/api/events")
+        conversation = this;
+    }
     close() {}
   };
   globalThis.ResizeObserver = globalThis.IntersectionObserver = class {
@@ -103,8 +108,96 @@ async function timelineFixture(t) {
       await delay(15);
     }
   };
-  return { render, client, until, vite };
+  const receive = (type, payload) =>
+    conversation.onmessage({ data: JSON.stringify({ type, payload }) });
+  return { render, client, until, vite, receive };
 }
+
+test("an open Members dialog follows member.updated even during the first roster read", async (t) => {
+  const { render, until, receive } = await timelineFixture(t);
+  const me = { id: "me", name: "Me", active: true, email: "me@example.test" };
+  const peer = { id: "peer", name: "Robin", email: "robin@example.test" };
+  let active = true;
+  const people = () => [me, { ...peer, active }];
+  const first = Promise.withResolvers();
+  const requests = [];
+  const command = async (c, _, signal) => {
+    switch (c.name) {
+      case "channel.get":
+        return {
+          id: "parent",
+          type: "project",
+          projectId: "project",
+          name: "Parent",
+          joined: true,
+          canPost: false,
+          folderPath: "",
+          notificationLevel: "mentions",
+          lastReadAt: null,
+          unreadCount: 0,
+          // An older server reports both accounts even after deactivation.
+          participants: people(),
+          memberCount: 2,
+        };
+      case "channel.listMembers":
+        requests.push(signal);
+        return requests.length === 1 ? first.promise : people();
+      case "member.list":
+        return { members: people() };
+      case "channel.listAgents":
+        return [
+          {
+            id: "helper",
+            alias: "Helper",
+            service: "chatgpt_dot",
+            status: "connected",
+          },
+        ];
+      case "channel.list":
+        return [];
+      case "thread.listInChannel":
+        return { threads: [], nextBefore: null };
+      case "fileChannel.listActivity":
+        return { items: [], nextBefore: null };
+      case "agentRun.list":
+        return { runs: [] };
+      case "projects.get":
+        return { id: "project", name: "Project", members: [] };
+      default:
+        return {};
+    }
+  };
+  render({ kind: "channel", id: "parent" }, command, () => {});
+  const header = (label) =>
+    document.querySelector(`button[aria-label="${label}"]`);
+  const list = () => document.querySelector('[data-slot="members-list"]');
+  const title = () =>
+    document.querySelector('[data-slot="dialog-title"]')?.textContent;
+  await until(() => header("2 members"));
+  header("2 members").click();
+  await until(() => requests.length && list()?.textContent.includes("Robin"));
+  const previous = people();
+  active = false;
+  receive("member.updated", { ...peer, active });
+  await until(() => requests.length > 1 && header("1 member"));
+  assert.equal(requests[0].aborted, true);
+  first.resolve(previous);
+  await until(
+    () =>
+      title() === "Members 1" &&
+      list()?.textContent.includes("Me") &&
+      list()?.textContent.includes("ChatGPT Dot"),
+  );
+  assert.doesNotMatch(list().textContent, /Robin|deactivated/);
+  active = true;
+  receive("member.updated", { ...peer, active });
+  await until(
+    () =>
+      header("2 members") &&
+      title() === "Members 2" &&
+      list()?.textContent.includes("Robin"),
+  );
+});
 
 test("project channel renders posted and active events from a mixed page", async (t) => {
   const { render, client, until } = await timelineFixture(t);
@@ -205,12 +298,17 @@ test("project channel renders posted and active events from a mixed page", async
   assert.ok(
     links()[1].querySelector('svg.lucide-messages-square[aria-hidden="true"]'),
   );
-  assert.ok(links()[0].classList.contains("pt-1"));
+  assert.ok(links()[0].classList.contains("pt-4"));
   assert.ok(links()[1].classList.contains("pt-4"));
-  assert.equal(
-    document.querySelectorAll('[data-slot="date-divider"] button').length,
-    1,
-  );
+  const days = document.querySelectorAll('[data-slot="conversation-day"]');
+  assert.equal(days.length, 2);
+  for (const day of days) {
+    assert.ok(
+      day.querySelector('[data-slot="date-divider"] [data-slot="separator"]'),
+    );
+    assert.equal(day.querySelectorAll("button").length, 1);
+  }
+  assert.notEqual(days[0].textContent, days[1].textContent);
   links()[1].click();
   assert.deepEqual(visits, ["child-root"]);
   for (const value of ["hidden", "threads", "events"]) {

@@ -40,6 +40,21 @@ export function useAccountEvents({
         queryKey: [...prefix, ...scope],
       });
     }
+    function cancelOwnershipReads() {
+      // Invalidation reuses a pending first read. Neither the directory hint
+      // nor a candidate list from before the event may win that race.
+      for (const scope of ["members", "deactivation-plan"]) {
+        void client.cancelQueries({
+          queryKey: [...prefix, scope],
+          fetchStatus: "fetching",
+        });
+      }
+    }
+    function refreshOwnership() {
+      cancelOwnershipReads();
+      invalidate("deactivation-plan");
+      invalidate("members");
+    }
     function connect() {
       const url = new URL("/ws", window.location.href);
       url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
@@ -48,6 +63,7 @@ export function useAccountEvents({
       socket = workspaceSocket(url);
       socket.onopen = () => {
         delay = 500;
+        cancelOwnershipReads();
         invalidate();
       };
       socket.onmessage = ({ data }) => {
@@ -64,7 +80,7 @@ export function useAccountEvents({
         switch (event.data.type) {
           case "member.joined":
           case "member.updated":
-            invalidate("members");
+            refreshOwnership();
             invalidate("usage");
             invalidate("usage-target");
             invalidate("me");
@@ -78,12 +94,23 @@ export function useAccountEvents({
               invalidate("usage-target", "thread", thread.data.threadId);
             break;
           }
-          case "channel.memberLeft":
-          case "channel.updated":
+          case "projects.ownerChanged":
+          case "projects.memberAdded":
+          case "projects.memberUpdated":
+          case "projects.created":
+          case "projects.updated":
+            refreshOwnership();
+            break;
           case "projects.membershipChanged":
           case "projects.visibilityChanged":
-          case "projects.repositoryAccessChanged":
           case "projects.deleted":
+            refreshOwnership();
+            invalidate("usage-target");
+            invalidate("usage");
+            break;
+          case "channel.memberLeft":
+          case "channel.updated":
+          case "projects.repositoryAccessChanged":
             invalidate("usage-target");
             invalidate("usage");
             break;

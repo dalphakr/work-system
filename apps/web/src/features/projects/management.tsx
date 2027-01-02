@@ -9,6 +9,7 @@ import {
   grantCommands,
   managementCommands as manage,
   type Project,
+  projectAgentCommands,
   projectCommands as projects,
 } from "@work-system/protocol/projects";
 import { AlertDialog } from "@work-system/ui/components/ui/alert-dialog";
@@ -23,6 +24,7 @@ import {
   canOpenBrowseProject,
   projectJoinWarning,
 } from "@work-system/ui/patterns/project/browse-projects-dialog";
+import type { ProjectMemberOption } from "@work-system/ui/patterns/project/members-combobox";
 import {
   ArchiveProjectDialogContent,
   ChangeVisibilityDialogContent,
@@ -33,9 +35,11 @@ import {
 import {
   type ProjectLocalFolder,
   type ProjectRemainingAccess,
+  type ProjectSettingsAgent,
   type ProjectSettingsContent,
   ProjectSettingsScreen,
 } from "@work-system/ui/screens/project-settings/project-settings-screen";
+import { RemoveAgentDialogContent } from "@work-system/ui/screens/project-settings/remove-agent-dialog";
 import { TabHeader } from "@work-system/ui/shell/tab-header";
 import { SettingsIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -252,11 +256,168 @@ type Confirmation =
   | "leave"
   | "delete"
   | { visibility: Project["visibility"] }
+  | { removeAgent: string }
   | { remove: string };
 const permission = z.enum(["read", "triage", "write", "maintain", "admin"]);
 function projectReadDenied(error: unknown) {
   return (
     error instanceof CommandError && [401, 403, 404].includes(error.status)
+  );
+}
+
+type AgentChange = {
+  cloudAgentId: string;
+  role: "member" | "admin" | null;
+};
+
+function useProjectAgents(
+  p: ScreenProps,
+  projectId: string,
+  project?: Project,
+) {
+  const client = useQueryClient();
+  const queries = projectKey(p);
+  const list = useQuery<z.output<
+    typeof projectAgentCommands.list.output
+  > | null>({
+    queryKey: [
+      ...queries,
+      projectAgentCommands.list.name,
+      { projectId },
+      project?.role,
+      project?.archived,
+    ],
+    enabled: (query) => !!project?.role && query.state.data !== null,
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      try {
+        return await p.command(
+          projectAgentCommands.list,
+          { projectId },
+          signal,
+        );
+      } catch (error) {
+        // Servers without project agent support still manage people normally.
+        if (
+          error instanceof CommandError &&
+          (error.status === 404 ||
+            error.code === "unknown_command" ||
+            error.code === "command_not_found")
+        )
+          return null;
+        throw error;
+      }
+    },
+  });
+  const change = useMutation({
+    mutationFn: ({ cloudAgentId, role }: AgentChange) =>
+      role === null
+        ? p.command(projectAgentCommands.remove, { projectId, cloudAgentId })
+        : p.command(projectAgentCommands.setRole, {
+            projectId,
+            cloudAgentId,
+            role,
+          }),
+    onSettled: () => client.invalidateQueries({ queryKey: queries }),
+  });
+  const members: ProjectSettingsAgent[] = [];
+  const candidates: ProjectMemberOption[] = [];
+  if (project?.role && list.isSuccess && !isRereading(list)) {
+    for (const { id, alias, role } of list.data?.agents ?? []) {
+      if (role) members.push({ kind: "agent", id, alias, role });
+      else if (project.role !== "member" && !project.archived)
+        candidates.push({ kind: "agent", id, alias });
+    }
+  }
+  return {
+    candidates,
+    change,
+    settings: {
+      members,
+      canInvite: candidates.length > 0,
+      pendingId: change.isPending ? change.variables.cloudAgentId : undefined,
+      roleError:
+        change.isError && change.variables.role
+          ? { id: change.variables.cloudAgentId, message: change.error.message }
+          : undefined,
+      loadError: list.isError
+        ? {
+            retrying: list.isFetching,
+            onRetry: () => void list.refetch({ cancelRefetch: false }),
+          }
+        : undefined,
+    },
+  };
+}
+
+function ProjectInvitations({
+  connection,
+  projectId,
+  projectName,
+  options,
+  onClose,
+}: {
+  connection: ScreenProps;
+  projectId: string;
+  projectName: string;
+  options: ProjectMemberOption[];
+  onClose: () => void;
+}) {
+  const client = useQueryClient();
+  const [selected, setSelected] = useState<string[]>([]);
+  // The picker keys are local to this dialog. Never infer a user ID from an
+  // agent ID or fall back to a person if an agent is no longer available.
+  const choices = new Map(
+    options.map((option) => [
+      `${option.kind ?? "person"}:${option.id}`,
+      option,
+    ]),
+  );
+  const value = selected.filter((key) => {
+    const option = choices.get(key);
+    return option && option.unavailable === undefined;
+  });
+  const invite = useMutation({
+    mutationFn: async () => {
+      const memberIds: string[] = [];
+      const agentIds: string[] = [];
+      for (const key of value) {
+        const option = choices.get(key);
+        if (option?.kind === "agent") agentIds.push(option.id);
+        else if (option) memberIds.push(option.id);
+      }
+      if (memberIds.length)
+        await connection.command(manage.addMembers, { projectId, memberIds });
+      for (const cloudAgentId of agentIds)
+        await connection.command(projectAgentCommands.invite, {
+          projectId,
+          cloudAgentId,
+        });
+    },
+    // Separate commands can partially succeed. Refresh before enabling retry
+    // so only the remaining candidates can be submitted again.
+    onSettled: () =>
+      client.invalidateQueries({ queryKey: projectKey(connection) }),
+  });
+  return (
+    <AddMembersDialog
+      open
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      projectName={projectName}
+      options={Array.from(choices, ([id, option]) => ({ ...option, id }))}
+      value={value}
+      onValueChange={(keys) => {
+        invite.reset();
+        setSelected(keys);
+      }}
+      adding={invite.isPending}
+      error={invite.error?.message}
+      onCancel={onClose}
+      onAdd={() => invite.mutate(undefined, { onSuccess: onClose })}
+    />
   );
 }
 
@@ -283,6 +444,7 @@ export function ProjectDetail(p: ScreenProps) {
   const grants = useData(p, grantCommands.list, { projectId }, admin),
     repo = useData(p, grantCommands.repository, { projectId }, !!pr);
   const noAccess = projectReadDenied(q.error) || projectReadDenied(repo.error);
+  const agents = useProjectAgents(p, projectId, noAccess ? undefined : pr);
   const githubUnavailable =
     repo.error instanceof CommandError &&
     repo.error.code === "github_unreachable";
@@ -336,8 +498,7 @@ export function ProjectDetail(p: ScreenProps) {
     } | null>(null),
     [confirmation, setConfirmation] = useState<Confirmation | null>(null),
     [confirmName, setConfirmName] = useState(""),
-    [adding, setAdding] = useState(false),
-    [invitees, setInvitees] = useState<string[]>([]);
+    [adding, setAdding] = useState(false);
   const folderPicker = useRef<AbortController>(null);
   useLayoutEffect(
     () => () => folderPicker.current?.abort(),
@@ -375,6 +536,9 @@ export function ProjectDetail(p: ScreenProps) {
     onSuccess: () => client.invalidateQueries({ queryKey: projectQueries }),
   });
   const connected = useGitHubConnected();
+  const deactivated = new Set(
+    roster.data?.members.filter((m) => !m.active).map((m) => m.id),
+  );
   const person = (id: string) => {
     const m = roster.data?.members.find((m) => m.id === id);
     return { name: m?.name ?? id, avatarSrc: m?.avatar ?? undefined };
@@ -428,9 +592,11 @@ export function ProjectDetail(p: ScreenProps) {
                   Checking repository access…
                 </span>
               ) : undefined,
+            agents: agents.settings,
             members: pr.members.map((m) => ({
               id: m.userId,
               person: person(m.userId),
+              deactivated: deactivated.has(m.userId),
               githubLogin: m.githubLogin ?? null,
               role: m.role,
               access: m.access,
@@ -458,8 +624,18 @@ export function ProjectDetail(p: ScreenProps) {
     if (tabTitle && p.location.title !== tabTitle) setTitle(tabTitle);
   }, [p.location.title, setTitle, tabTitle]);
   const ready = content.state === "ready";
-  const canManageMembers =
-    ready && repositoryAccessible === true && !!pr && admin && !pr.archived;
+  const canManageMembers = ready && !!pr && admin && !pr.archived;
+  const canAdd =
+    canManageMembers &&
+    (repositoryAccessible === true || agents.settings.canInvite);
+  const removingAgent =
+    confirmation &&
+    typeof confirmation === "object" &&
+    "removeAgent" in confirmation
+      ? agents.settings.members.find(
+          (agent) => agent.id === confirmation.removeAgent,
+        )
+      : undefined;
   const canConfirm =
     ready &&
     !!pr?.role &&
@@ -469,12 +645,15 @@ export function ProjectDetail(p: ScreenProps) {
         ? pr.role === "owner" && pr.archived && repositoryAccessible === true
         : admin &&
           !pr.archived &&
-          (confirmation === "archive" || repositoryAccessible === true));
+          (confirmation === "archive" ||
+            (confirmation &&
+            typeof confirmation === "object" &&
+            "removeAgent" in confirmation
+              ? !!removingAgent &&
+                (pr.role === "owner" || removingAgent.role === "member")
+              : repositoryAccessible === true)));
   useEffect(() => {
-    if (!canManageMembers) {
-      setAdding(false);
-      setInvitees([]);
-    }
+    if (!canManageMembers) setAdding(false);
   }, [canManageMembers, projectId]);
   useEffect(() => {
     if (!canConfirm) {
@@ -581,12 +760,18 @@ export function ProjectDetail(p: ScreenProps) {
         onJoin={() => join.run(projectId)}
         joining={join.isPending(projectId)}
         onVisibilityChange={(visibility) => setConfirmation({ visibility })}
-        onAddMembers={() => {
-          setInvitees([]);
-          setAdding(true);
+        onAddMembers={() => setAdding(true)}
+        onRoleChange={(member, role) => {
+          if (member.kind === "agent")
+            agents.change.mutate({ cloudAgentId: member.id, role });
+          else action.mutate(() => changeRole(member.id, role));
         }}
-        onRoleChange={(id, role) => action.mutate(() => changeRole(id, role))}
-        onRemoveMember={(id) => setConfirmation({ remove: id })}
+        onRemoveMember={(member) => {
+          if (member.kind === "agent") {
+            agents.change.reset();
+            setConfirmation({ removeAgent: member.id });
+          } else setConfirmation({ remove: member.id });
+        }}
         onRetryAccess={(userId) => {
           const waiting = client.isMutating({
             mutationKey: accessKey,
@@ -633,44 +818,50 @@ export function ProjectDetail(p: ScreenProps) {
       {membershipError && ready && (
         <p role="alert">{membershipError.message}</p>
       )}
-      {pr && canManageMembers && (
-        <AddMembersDialog
-          open={adding}
-          onOpenChange={setAdding}
+      {pr && adding && canAdd && (
+        <ProjectInvitations
+          key={projectId}
+          connection={p}
+          projectId={projectId}
           projectName={pr.name}
-          options={eligible.map((m) => ({
-            id: m.id,
-            person: person(m.id),
-            // Members stay unselectable without a label until GitHub links are read (P-301).
-            unavailable:
-              linked.isPending || isRereading(linked)
-                ? ""
-                : linked.data?.memberIds.includes(m.id)
-                  ? undefined
-                  : "GitHub not connected",
-          }))}
-          value={invitees}
-          onValueChange={setInvitees}
-          adding={action.isPending}
-          onCancel={() => setAdding(false)}
-          onAdd={() =>
-            action.mutate(async () => {
-              await p.command(manage.addMembers, {
-                projectId,
-                memberIds: invitees,
-              });
-              setAdding(false);
-            })
-          }
+          onClose={() => setAdding(false)}
+          options={[
+            ...(repositoryAccessible === true ? eligible : []).map((m) => ({
+              id: m.id,
+              person: person(m.id),
+              // Members stay unselectable without a label until GitHub links are read (P-301).
+              unavailable:
+                linked.isPending || isRereading(linked)
+                  ? ""
+                  : linked.isSuccess && linked.data.memberIds.includes(m.id)
+                    ? undefined
+                    : "GitHub not connected",
+            })),
+            ...agents.candidates,
+          ]}
         />
       )}
       {pr && confirmation && canConfirm && (
         <AlertDialog
           open
           onOpenChange={(open) => {
-            if (!open) close();
+            if (!open && !(removingAgent && agents.change.isPending)) close();
           }}
         >
+          {removingAgent && (
+            <RemoveAgentDialogContent
+              alias={removingAgent.alias}
+              projectName={pr.name}
+              removing={agents.change.isPending}
+              error={agents.change.error?.message}
+              onConfirm={() =>
+                agents.change.mutate(
+                  { cloudAgentId: removingAgent.id, role: null },
+                  { onSuccess: close },
+                )
+              }
+            />
+          )}
           {typeof confirmation === "object" && "visibility" in confirmation && (
             <ChangeVisibilityDialogContent
               projectName={pr.name}

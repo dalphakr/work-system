@@ -29,14 +29,6 @@ import {
   ItemTitle,
 } from "@work-system/ui/components/ui/item";
 import { Popover, PopoverTrigger } from "@work-system/ui/components/ui/popover";
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@work-system/ui/components/ui/select";
 import { Separator } from "@work-system/ui/components/ui/separator";
 import { Skeleton } from "@work-system/ui/components/ui/skeleton";
 import { Spinner } from "@work-system/ui/components/ui/spinner";
@@ -76,7 +68,7 @@ import {
   UserRoundSearchIcon,
   UsersRoundIcon,
 } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, type RefObject, useId, useRef, useState } from "react";
 
 export type MembersSection = "members" | "invitations";
 export type MemberStatusFilter = "active" | "deactivated";
@@ -123,7 +115,11 @@ export interface MembersScreenProps {
   status: MemberStatusFilter;
   onStatusChange?: (status: MemberStatusFilter) => void;
   content: MembersContent;
-  onMemberAction?: (member: WorkspaceMember, action: MemberAction) => void;
+  onMemberAction?: (
+    member: WorkspaceMember,
+    action: MemberAction,
+    focusTarget: () => HTMLElement | null,
+  ) => void;
   memberProgress?: (id: string) => string | undefined;
   isRevokingInvitation?: (id: string) => boolean;
   onInvitationAction?: (
@@ -136,11 +132,6 @@ export interface MembersScreenProps {
   now?: Date;
   className?: string;
 }
-
-const statusOptions: { value: MemberStatusFilter; label: string }[] = [
-  { value: "active", label: "Active" },
-  { value: "deactivated", label: "Deactivated" },
-];
 
 /** Tab Header of the Members tab with Invite people for Owner and Admin. */
 export function MembersTabHeader({ onInvite }: { onInvite?: () => void }) {
@@ -199,6 +190,7 @@ export function MembersScreen({
     });
   }
   const shown = canInvite ? section : "members";
+  const statusRef = useRef<HTMLButtonElement>(null);
 
   return (
     <div
@@ -252,6 +244,10 @@ export function MembersScreen({
           <div className="flex w-full max-w-310.5 flex-1 flex-col gap-4">
             {shown === "members" && (
               <MembersToolbar
+                statusRef={statusRef}
+                inactiveCount={
+                  ready?.members.filter((member) => !member.active).length
+                }
                 search={search}
                 onSearchChange={onSearchChange}
                 status={status}
@@ -273,6 +269,7 @@ export function MembersScreen({
             )}
             {ready && shown === "members" && (
               <MemberList
+                statusRef={statusRef}
                 members={ready.members}
                 viewer={viewer}
                 search={search}
@@ -299,6 +296,8 @@ export function MembersScreen({
 }
 
 function MembersToolbar({
+  statusRef,
+  inactiveCount,
   search,
   onSearchChange,
   status,
@@ -306,10 +305,13 @@ function MembersToolbar({
 }: Pick<
   MembersScreenProps,
   "search" | "onSearchChange" | "status" | "onStatusChange"
->) {
+> & {
+  statusRef: RefObject<HTMLButtonElement | null>;
+  inactiveCount?: number;
+}) {
   return (
-    <div className="flex items-center gap-2">
-      <InputGroup className="max-w-72 flex-1">
+    <div className="flex flex-wrap items-center gap-2">
+      <InputGroup className="min-w-44 max-w-72 flex-1">
         <InputGroupAddon>
           <SearchIcon />
         </InputGroupAddon>
@@ -320,32 +322,37 @@ function MembersToolbar({
           onChange={(event) => onSearchChange?.(event.target.value)}
         />
       </InputGroup>
-      <Select
-        items={statusOptions}
+      <Tabs
         value={status}
         onValueChange={(value) => {
-          const next = statusOptions.find((option) => option.value === value);
-          if (next) onStatusChange?.(next.value);
+          if (value === "active" || value === "deactivated")
+            onStatusChange?.(value);
         }}
       >
-        <SelectTrigger aria-label="Status" className="w-36">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectGroup>
-            {statusOptions.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
+        <TabsList aria-label="Member status">
+          <TabsTrigger
+            ref={status === "active" ? statusRef : undefined}
+            value="active"
+          >
+            Active
+          </TabsTrigger>
+          <TabsTrigger
+            ref={status === "deactivated" ? statusRef : undefined}
+            value="deactivated"
+          >
+            Deactivated
+            {inactiveCount !== undefined && (
+              <TabsCounter>{inactiveCount}</TabsCounter>
+            )}
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
     </div>
   );
 }
 
 function MemberList({
+  statusRef,
   members,
   viewer,
   search,
@@ -353,6 +360,7 @@ function MemberList({
   onMemberAction,
   memberProgress,
 }: {
+  statusRef: RefObject<HTMLButtonElement | null>;
   members: DirectoryMember[];
   viewer: MembersScreenProps["viewer"];
   search: string;
@@ -374,7 +382,9 @@ function MemberList({
         title={
           query
             ? `No members match "${search.trim()}"`
-            : "No deactivated members"
+            : status === "active"
+              ? "No active members"
+              : "No deactivated members"
         }
       />
     );
@@ -387,7 +397,13 @@ function MemberList({
           member={member}
           viewer={viewer}
           progress={memberProgress?.(member.id)}
-          onAction={(action) => onMemberAction?.(member, action)}
+          onAction={(action, trigger) =>
+            onMemberAction?.(member, action, () =>
+              trigger?.isConnected && !trigger.matches(":disabled")
+                ? trigger
+                : statusRef.current,
+            )
+          }
         />
       ))}
     </ul>
@@ -402,13 +418,19 @@ function MemberRow({
 }: {
   member: DirectoryMember;
   viewer: MembersScreenProps["viewer"];
-  onAction: (action: MemberAction) => void;
+  onAction: (action: MemberAction, trigger?: HTMLElement | null) => void;
   progress?: string;
 }) {
   const isSelf = member.id === viewer.id;
   const permissions = memberPermissions(viewer, member);
+  const canReactivate = !member.active && permissions.changeStatus;
+  const roleBadge = (
+    <Badge variant="secondary">{roleLabels[member.role]}</Badge>
+  );
+  const reactivating = progress === "Reactivating…";
   const roleChange = member.roleChange;
   const feedbackId = useId();
+  const menuTrigger = useRef<HTMLButtonElement>(null);
   // View profile in the row menu and the right-click menu opens the same Popover as the name.
   const [profileOpen, setProfileOpen] = useState(false);
   const menuProps = {
@@ -417,11 +439,14 @@ function MemberRow({
     onAction: (action: MemberAction) => {
       if (action === "view-profile") setProfileOpen(true);
       else if (progress && action !== "copy-email") return;
-      onAction(action);
+      onAction(action, menuTrigger.current);
     },
   };
   return (
-    <li aria-describedby={roleChange ? feedbackId : undefined}>
+    <li
+      className="@container"
+      aria-describedby={roleChange ? feedbackId : undefined}
+    >
       <ContextMenu>
         <ContextMenuTrigger
           render={<Item size="sm" className="hover:bg-muted/50" />}
@@ -434,15 +459,18 @@ function MemberRow({
                 />
               </ItemMedia>
               <ItemContent className="min-w-0">
-                <ItemTitle className="max-w-full">
-                  <span className="truncate">{member.name}</span>
+                <ItemTitle className="max-w-full min-w-0">
+                  <span className="min-w-0 truncate" title={member.name}>
+                    {member.name}
+                  </span>
+                  {!member.active && roleBadge}
                   {isSelf && (
                     <span className="font-normal text-muted-foreground">
                       You
                     </span>
                   )}
                 </ItemTitle>
-                <ItemDescription className="truncate">
+                <ItemDescription className="line-clamp-none wrap-anywhere">
                   {member.email}
                 </ItemDescription>
               </ItemContent>
@@ -454,21 +482,62 @@ function MemberRow({
               onAction={onAction}
             />
           </Popover>
-          <ItemActions>
-            <Badge variant="secondary">{roleLabels[member.role]}</Badge>
+          <ItemActions
+            className={cn("shrink-0", canReactivate && "contents @lg:flex")}
+          >
+            {member.active && roleBadge}
+            {canReactivate && (
+              <div className="order-last flex w-full flex-wrap items-center justify-end gap-2 @lg:order-none @lg:w-auto">
+                {permissions.reassign && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Reassign projects for ${member.name}`}
+                    disabled={!!progress}
+                    onClick={(event) =>
+                      onAction("reassign", event.currentTarget)
+                    }
+                  >
+                    Reassign projects
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Reactivate ${member.name}`}
+                  aria-busy={reactivating}
+                  disabled={!!progress}
+                  onClick={(event) =>
+                    onAction("reactivate", event.currentTarget)
+                  }
+                >
+                  {reactivating && <Spinner />}
+                  Reactivate
+                </Button>
+              </div>
+            )}
             <DropdownMenu>
               <DropdownMenuTrigger
+                ref={menuTrigger}
                 render={
                   <Button
                     variant="ghost"
                     size="icon-sm"
-                    aria-busy={!!progress}
+                    aria-busy={!!progress && !reactivating}
                     disabled={!!progress}
-                    aria-label={progress ?? `More actions for ${member.name}`}
+                    aria-label={
+                      progress && !reactivating
+                        ? progress
+                        : `More actions for ${member.name}`
+                    }
                   />
                 }
               >
-                {progress ? <Spinner aria-hidden /> : <MoreHorizontalIcon />}
+                {progress && !reactivating ? (
+                  <Spinner aria-hidden />
+                ) : (
+                  <MoreHorizontalIcon />
+                )}
               </DropdownMenuTrigger>
               <MemberDropdownMenuContent {...menuProps} />
             </DropdownMenu>
@@ -618,7 +687,7 @@ function ListMessage({
     <Empty className="p-8">
       <EmptyHeader>
         <EmptyMedia variant="icon">{icon}</EmptyMedia>
-        <EmptyTitle>{title}</EmptyTitle>
+        <EmptyTitle className="wrap-anywhere">{title}</EmptyTitle>
       </EmptyHeader>
       {action && <EmptyContent>{action}</EmptyContent>}
     </Empty>

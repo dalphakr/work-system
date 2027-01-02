@@ -67,7 +67,7 @@ export interface MembersDialogProps {
    * People who can view the channel and haven't joined (01 C-08). Leave it
    * out to hide `Add people`.
    */
-  candidates?: ChannelMember[];
+  candidates?: ChannelCandidate[];
   onAddPerson?: (memberId: string) => void;
   /**
    * A group DM's `Add people`, which opens AddPeopleDialog of patterns/dm
@@ -189,12 +189,14 @@ export function MembersDialog({
   );
 }
 
+type ChannelCandidate = ChannelMember & { disabled?: boolean };
+
 /** `Add people` opens a Combobox of the people who can join (01 참여자 Dialog). */
 function AddPeople({
   candidates,
   onAddPerson,
 }: {
-  candidates: ChannelMember[];
+  candidates: ChannelCandidate[];
   onAddPerson?: (memberId: string) => void;
 }) {
   return (
@@ -202,8 +204,8 @@ function AddPeople({
       items={candidates}
       itemToStringLabel={(person: ChannelMember) => person.name}
       value={null}
-      onValueChange={(person: ChannelMember | null) => {
-        if (person !== null) {
+      onValueChange={(person: ChannelCandidate | null) => {
+        if (person && !person.disabled) {
           onAddPerson?.(person.id);
         }
       }}
@@ -216,8 +218,12 @@ function AddPeople({
         <ComboboxInput showTrigger={false} placeholder="Search people" />
         <ComboboxEmpty>No people found</ComboboxEmpty>
         <ComboboxList>
-          {(person: ChannelMember) => (
-            <ComboboxItem key={person.id} value={person}>
+          {(person: ChannelCandidate) => (
+            <ComboboxItem
+              key={person.id}
+              value={person}
+              disabled={person.disabled}
+            >
               <ThreadAvatar
                 person={{ name: person.name, avatarSrc: person.avatarSrc }}
                 size="floating"
