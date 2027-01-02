@@ -62,6 +62,7 @@ import { CommandError } from "../../api";
 import type { ScreenProps } from "../../feature";
 import { historyAccessChanged } from "../../history-access";
 import { useTabletMention, useTabletReplyScroll } from "../../ipad/chat";
+import { anchorMentionMenu } from "../../ipad/mention-menu";
 import { isIPad } from "../../ipad/platform.ts";
 import { FrameNavigation } from "../../location-link";
 import { modelListKey } from "../../model-recovery";
@@ -785,20 +786,23 @@ export function PostComposer(p: Props) {
       }),
     enabled: mention,
   });
-  // Cloud Agents can't be called in DMs, private projects or Private posts.
-  // There the server lists the connected Agents with the reason, and the menu
-  // shows them unselectable with that reason (P-249).
+  // The server checks each agent's membership separately. A local Private
+  // draft still blocks every agent independently of the project.
   const allowAgentMentions =
     !tablet ||
     (!isPrivate && p.channel.type !== "dm" && p.channel.type !== "group_dm");
   const agents = useQuery({
     queryKey: [...key(p), "mention-agents", p.channel.id, mentionThreadId],
-    queryFn: () =>
-      p.command(conversationCommands.mentionableAgents, {
-        channelId: p.channel.id,
-        threadId: mentionThreadId,
-        withBlocked: true,
-      }),
+    queryFn: ({ signal }) =>
+      p.command(
+        conversationCommands.mentionableAgents,
+        {
+          channelId: p.channel.id,
+          threadId: mentionThreadId,
+          withBlocked: true,
+        },
+        signal,
+      ),
     enabled: mention && allowAgentMentions,
   });
   const mentionMenuId = useId();
@@ -847,13 +851,10 @@ export function PostComposer(p: Props) {
       (!tablet || !agent.blocked),
   );
   // A Private post blocks every Agent; only connected ones are shown then.
-  const agentsBlockedBy =
-    isPrivate && listedAgents.some((agent) => agent.status === "connected")
-      ? ("private-post" as const)
-      : listedAgents[0]?.blocked;
+  const agentsBlockedBy = isPrivate ? "private-post" : undefined;
   const agentCandidates = listedAgents.flatMap(({ status, ...agent }) =>
     status !== "disconnected" &&
-    (status === "connected" || (!agentsBlockedBy && !isPrivate)) &&
+    (status === "connected" || !isPrivate) &&
     agent.alias.toLocaleLowerCase().includes(mentionQuery)
       ? [
           {
@@ -877,7 +878,10 @@ export function PostComposer(p: Props) {
   // Arrow keys and Enter skip Agents that aren't connected or can't be called here.
   const unavailableAgentIds = new Set(
     agentCandidates
-      .filter((agent) => agentsBlockedBy || agent.status !== "connected")
+      .filter(
+        (agent) =>
+          agentsBlockedBy || agent.blocked || agent.status !== "connected",
+      )
       .map(composerMentionAgentId),
   );
   const selectable = optionIds.filter((id) => !unavailableAgentIds.has(id));
@@ -896,7 +900,8 @@ export function PostComposer(p: Props) {
       return;
     }
     if (agent) {
-      if (agentsBlockedBy || agent.status !== "connected") return;
+      if (agentsBlockedBy || agent.blocked || agent.status !== "connected")
+        return;
       if (
         editor.current?.insertMemberMention(
           { id: agent.id, name: agent.alias, href: `agent://${agent.id}` },
@@ -1832,7 +1837,12 @@ export function PostComposer(p: Props) {
     >
       {dropOverlay}
       {tablet ? (
-        mention && contextOpen && <div data-ipad-mentions="">{mentionList}</div>
+        mention &&
+        contextOpen && (
+          <div ref={anchorMentionMenu} data-ipad-mentions="">
+            {mentionList}
+          </div>
+        )
       ) : (
         <Popover.Root
           open={mention}
@@ -2023,7 +2033,11 @@ export function PostComposer(p: Props) {
         }
         placeholder={placeholder}
         rowAnchor={!sendsAgentPrompt ? p.rowAnchor?.display : undefined}
-        state={contextOpen && !capture.panel ? "focus" : "default"}
+        state={
+          (contextOpen || (tablet && kind === "issue")) && !capture.panel
+            ? "focus"
+            : "default"
+        }
         contextBar={{
           tablet,
           currentIssue: issueContext.currentIssue,

@@ -30,7 +30,9 @@ async function fixture(t) {
     clearTimeout,
     setTimeout,
   });
-  globalThis.document = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), {
+    getElementById: () => null,
+  });
   globalThis.localStorage = { removeItem: () => calls.push("purge") };
   events.addEventListener("work-system:save-layout", () =>
     calls.push("layout"),

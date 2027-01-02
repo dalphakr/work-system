@@ -1622,7 +1622,6 @@ function WritingArea({
               }}
             >
               <AudioLinesIcon size={20} strokeWidth={1.8} aria-hidden />
-              {!expanded && <span>Transcribe</span>}
             </button>
           )}
           {!expanded && locked && (

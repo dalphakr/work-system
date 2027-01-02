@@ -9,6 +9,7 @@
   font-size: var(--caption);
 }
 .m-stream {
+  --m-day-height: max(var(--m-hit), 2rem + 12px);
   padding-bottom: 12px;
 }
 .m-stream-tail > .m-compose-outbox {
@@ -81,23 +82,75 @@
   align-items: center;
   justify-content: center;
 }
-.m-day {
+.m-day-group {
+  display: flow-root;
+  min-width: 0;
+}
+/* The rule scrolls between the pill and its backing. Keep controls passing
+   under the date out of the hit area, including at a stationary scroll offset. */
+.m-day-group::before {
+  content: "";
+  display: block;
+  position: sticky;
+  top: var(--m-day-top, 0px);
+  height: var(--m-day-height);
+  margin-bottom: calc(-1 * var(--m-day-height));
+  z-index: 1;
+  background: var(--m-canvas);
+}
+.m-day-start {
   position: relative;
+  z-index: 2;
   margin-inline: var(--page-padding);
-  min-height: var(--m-hit);
   pointer-events: none;
 }
-.m-day > [data-slot="date-divider"] {
+.m-day-start [data-slot="separator"] {
+  position: absolute;
+  top: calc(var(--m-day-height) / 2);
+  background: var(--input);
+}
+.m-day {
+  position: relative;
+  padding-inline: var(--page-padding);
+  min-height: var(--m-day-height);
+  pointer-events: none;
+}
+.m-day-group > .m-day {
+  position: sticky;
+  top: var(--m-day-top, 0px);
+  z-index: 2;
+}
+/* A same-day jump or unread boundary belongs below the pinned control. */
+.m-day-offset {
+  position: relative;
+  top: calc(-1 * var(--m-day-height));
+}
+.m-stream[data-query-origin] .m-day,
+.m-stream[data-query-origin] .m-day-group::before {
+  visibility: hidden;
+}
+.m-day > [data-slot="date-pill"] {
   width: 100%;
 }
-.m-day [data-slot="separator"] {
-  background: var(--input);
+.m-day [data-slot="date-pill"] > :is(button, span) {
+  inset-inline: 0;
+  margin-inline: auto;
+  width: max-content;
+  /* Leave both ends of the in-flow rule visible at large text sizes. */
+  max-width: calc(100% - var(--m-gutter));
+  height: auto;
+  min-height: 1.75rem;
+  padding-inline: min(0.625rem, 10px);
+  white-space: normal;
+  text-align: center;
+  overflow-wrap: anywhere;
+  background: var(--m-canvas);
+  color: var(--foreground);
+  font: var(--t-caption);
+  font-size: min(0.75rem, 21px);
 }
 .m-day button {
   pointer-events: auto;
-  background: var(--m-canvas);
-  color: var(--foreground);
-  font: 500 0.75rem / 1rem var(--m-font);
 }
 .m-day button::after {
   content: "";
@@ -107,15 +160,6 @@
   transform: translateY(-50%);
   height: var(--m-hit);
 }
-.m-day > .m-date-label {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  font: 500 0.75rem / 1rem var(--m-font);
-}
-.m-day > .m-date-label::before,
-.m-day > .m-date-label::after,
 .m-new::before,
 .m-new::after {
   content: "";
@@ -405,27 +449,40 @@
   background: var(--m-press);
 }
 .m-thread-stream {
+  --m-tabs-top: 0px;
+  --m-day-top: calc(var(--m-tabs-top) + var(--target) + 1px);
   padding-bottom: 8px;
 }
 :root[data-apple] .m-thread-stream {
-  padding-top: 8px;
+  --m-tabs-top: 8px;
+  padding-top: var(--m-tabs-top);
 }
 /* Fade the scrollable labels over an opaque surface. The New divider
    and message text pass behind this strip while it is pinned. */
 .m-thread-tabs {
   position: sticky;
-  top: 0;
+  top: var(--m-tabs-top);
   z-index: 4;
   background: var(--m-canvas);
+}
+/* Cover the iPhone inset above the pinned tabs without moving the panel. */
+.m-thread-tabs::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  height: var(--m-tabs-top);
+  background: inherit;
 }
 .m-thread-tabs .m-line-tabs {
   position: relative;
   gap: clamp(16px, 24px - 0.25rem, 20px);
 }
-:root[data-apple] .m-thread-tabs {
-  top: 8px;
+:root[data-keyboard] .m-scroll:not([data-tabs-at-edge]) .m-thread-stream {
+  --m-day-top: 0px;
 }
 :root[data-keyboard] .m-scroll:not([data-tabs-at-edge]) .m-thread-tabs {
+  --m-tabs-top: 0px;
   position: relative;
   top: auto;
 }
@@ -485,7 +542,10 @@
 .m-thread-panel :is(button, a) {
   scroll-margin-top: var(--m-hit);
 }
-.m-thread-panel > [data-target="true"] {
+.m-day-group [data-post] :is(button, a) {
+  scroll-margin-top: calc(var(--m-day-top, 0px) + var(--m-day-height));
+}
+.m-day-group > [data-target="true"] {
   animation: m-reply-target 2.6s ease-out;
 }
 @keyframes m-reply-target {
@@ -499,7 +559,7 @@
 }
 /* The author's avatar would otherwise blend into the target background. */
 :root[data-apple]
-  .m-thread-panel
+  .m-day-group
   > [data-target="true"]
   .m-author
   > :where(.f-avatar) {
@@ -515,12 +575,8 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .m-thread-panel > [data-target="true"],
-  :root[data-apple]
-    .m-thread-panel
-    > [data-target="true"]
-    .m-author
-    > .f-avatar {
+  .m-day-group > [data-target="true"],
+  :root[data-apple] .m-day-group > [data-target="true"] .m-author > .f-avatar {
     animation-timing-function: step-end;
   }
 }
@@ -530,17 +586,6 @@
   font: var(--t-secondary);
   color: var(--m-ink-nav);
 }
-.m-floating-day {
-  position: sticky;
-  top: 0;
-  height: 0;
-  z-index: 2;
-  pointer-events: none;
-}
-.m-floating-day [data-slot="separator"] {
-  visibility: hidden;
-}
-
 .m-file-event,
 .m-share-post {
   display: grid;

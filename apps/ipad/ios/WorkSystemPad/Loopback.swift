@@ -87,7 +87,11 @@ final class PadLoopback: Sendable {
                     state.ready?.resume(returning: bound)
                     state.ready = nil
                 }
-            case .waiting(let error), .failed(let error): self.close(error)
+            case .waiting(let error):
+                // Fail a blocked initial bind, but let a bound listener recover
+                // when iPadOS restores the interface after suspension.
+                if self.state.withLock({ $0.ready != nil }) { self.close(error) }
+            case .failed(let error): self.close(error)
             case .cancelled: self.stop()
             default: break
             }
@@ -127,6 +131,15 @@ final class PadLoopback: Sendable {
                 }
             }
         } onCancel: { stop() }
+    }
+
+    var stopped: Bool { state.withLock { $0.stopped } }
+
+    // A failed NWListener is terminal. Only replace a dead listener and
+    // never choose a different origin for an existing document.
+    func replacement(on bound: UInt16) throws -> PadLoopback {
+        guard stopped, bound >= 1024, port == 0 || port == bound else { throw URLError(.badURL) }
+        return try PadLoopback(port: bound, nonce: nonce, handler: handler)
     }
 
     deinit { stop() }

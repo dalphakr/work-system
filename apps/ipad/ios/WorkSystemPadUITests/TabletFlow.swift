@@ -17,32 +17,44 @@ import XCTest
     }
 
     // In portrait the channel and thread occupy opposite halves of the screen.
-    // Confirm the backgrounds of both in the same frame we keep as evidence.
+    // AX can retain labels over a blank WebKit surface. Check the actual
+    // frame, excluding the system bar, sidebar and pane edges. Each pane
+    // must contain foreground detail as well as the expected background.
     private func captureAppearance(_ name: String, dark: Bool) throws {
         let end = Date(timeIntervalSinceNow:24)
-        var brightness = [Int]()
+        var samples = [(mean: Int, ink: Int)]()
         repeat {
             let shot = XCUIScreen.main.screenshot()
             let image = try XCTUnwrap(shot.image.cgImage)
-            let sample = try XCTUnwrap(CGContext(data:nil, width:24, height:32, bitsPerComponent:8,
-                                                  bytesPerRow:24, space:CGColorSpaceCreateDeviceGray(),
+            let width = 256, height = 360
+            let sample = try XCTUnwrap(CGContext(data:nil, width:width, height:height, bitsPerComponent:8,
+                                                  bytesPerRow:width, space:CGColorSpaceCreateDeviceGray(),
                                                   bitmapInfo:CGImageAlphaInfo.none.rawValue))
             sample.interpolationQuality = .high
-            sample.draw(image, in:CGRect(x:0, y:0, width:24, height:32))
-            let pixels = try withExtendedLifetime(sample) {
-                Data(bytes:try XCTUnwrap(sample.data), count:24 * 32)
+            sample.draw(image, in:CGRect(x:0, y:0, width:width, height:height))
+            samples = try withExtendedLifetime(sample) {
+                let pixels = try XCTUnwrap(sample.data).assumingMemoryBound(to: UInt8.self)
+                return [0, height / 2].map { offset in
+                    var sum = 0, ink = 0, count = 0
+                    for y in (offset + 30)..<(offset + height / 2 - 22) {
+                        for x in 40..<(width - 12) {
+                            let p = Int(pixels[y * width + x])
+                            sum += p
+                            if dark ? p > 85 : p < 180 { ink += 1 }
+                            count += 1
+                        }
+                    }
+                    return (sum / count, ink)
+                }
             }
-            brightness = [pixels.prefix(384), pixels.suffix(384)].map { half in
-                half.reduce(0) { $0 + Int($1) } / half.count
-            }
-            if brightness.allSatisfy({ dark ? $0 < 100 : $0 > 175 }) {
+            if samples.allSatisfy({ $0.ink >= 64 && (dark ? $0.mean < 100 : $0.mean > 175) }) {
                 capture(name, screenshot:shot)
                 return
             }
             RunLoop.current.run(until:Date(timeIntervalSinceNow:0.25))
         } while Date() < end
         capture("Unavailable " + name)
-        XCTFail("Unexpected pane brightness in " + name + ": " + String(describing:brightness))
+        XCTFail("Blank pane or wrong appearance in " + name + ": " + String(describing:samples))
         throw Failure.unavailable
     }
 
@@ -291,7 +303,7 @@ import XCTest
         if verifyAlert { try await verifyNotificationPermission(at: address) }
         #endif
         try wait(channel,"Restored account",45)
-        try reading("08 Return", source:source, reply:reply)
+        try reading("08 Return", source:source, reply:reply, dark:false)
 
         // Choose the reply composer in the lower pane, not the channel one.
         let toggles = web.switches.matching(NSPredicate(format:"label == %@", "Private"))
@@ -301,9 +313,9 @@ import XCTest
             .filter { bounds.contains($0.frame) && $0.frame.midY > bounds.midY }
             .max { $0.frame.midY < $1.frame.midY })
         XCTAssertTrue(privacy.wait(for: \.isHittable, toEqual: true, timeout: 10))
+        privacy.tap()
         let input = privacy.coordinate(withNormalizedOffset:CGVector(dx:0.5,dy:0.5))
             .withOffset(CGVector(dx:0, dy:-44))
-        privacy.tap()
         input.tap()
         try wait(app.keyboards.firstMatch, "Explicit reply keyboard")
         app.typeText("Keep the figures private")

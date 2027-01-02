@@ -17,11 +17,11 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
-        TabletNotices.shared.push.received(nil)
+        TabletNotices.shared.push.registrationFailed(error)
     }
 
     @objc private nonisolated func timeZoneChanged(_ notification: Notification) {
-        Task { @MainActor in TabletNotices.shared.sync() }
+        Task { @MainActor in await TabletNotices.shared.sync() }
     }
 
     func applicationProtectedDataDidBecomeAvailable(_ application: UIApplication) {
@@ -56,7 +56,10 @@ final class WorkspaceScene: UIResponder, UIWindowSceneDelegate {
         if let url = contexts.first?.url { controller?.receive(url) }
     }
 
-    func sceneWillResignActive(_ scene: UIScene) { TabletNotices.shared.prepareForBackground() }
+    func sceneWillResignActive(_ scene: UIScene) {
+        controller?.resignActive()
+        TabletNotices.shared.prepareForBackground()
+    }
     func sceneDidEnterBackground(_ scene: UIScene) {
         controller?.pause()
         BackgroundNotices.shared.enterBackground()
@@ -67,7 +70,7 @@ final class WorkspaceScene: UIResponder, UIWindowSceneDelegate {
     }
     func sceneDidBecomeActive(_ scene: UIScene) {
         BackgroundNotices.shared.cancel()
-        controller?.signalAddress()
+        controller?.becameActive()
         TabletNotices.shared.resumeNotices()
     }
     func sceneDidDisconnect(_ scene: UIScene) { controller?.disconnect() }

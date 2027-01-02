@@ -17,6 +17,9 @@ import type { Frame, Layout } from "./layout.ts";
 
 export const historyIssueChanged = "work-system:history-issue-changed";
 export const historyAccessChanged = "work-system:history-access-changed";
+// These updates can change the visibility of a history item, but do not
+// revoke membership in an ordinary conversation.
+export class HistoryContentEvent extends Event {}
 export type HistoryTarget = Pick<
   ScreenLocation,
   "kind" | "replyId" | "selectedFileMention"
@@ -27,7 +30,12 @@ export type HistoryAccess = {
   epoch: number;
   locations: Record<string, HistoryAccessStatus>;
   deleted?: Record<string, true>;
+  visibleChannelVisit?: string;
 };
+// Keep the verdict pending for every consumer except the open entry itself.
+// Symbols don't survive a saved layout or a structured clone.
+const visibleEpoch = Symbol("visible channel check");
+type HistoryEntry = ScreenLocation & { [visibleEpoch]?: number };
 const protectedKinds = new Set([
   "database",
   "database-settings",
@@ -77,7 +85,8 @@ const keyOf = ({
   );
 
 export function ordinaryLocation<T extends ScreenLocation>(location: T) {
-  const plain = { ...location };
+  const plain: T & HistoryEntry = { ...location };
+  delete plain[visibleEpoch];
   delete plain.selectedFileMention;
   return plain;
 }
@@ -188,11 +197,59 @@ export function beginHistoryCheck(
   };
   if (denied.size) forgetTitles(state, denied);
 }
+export function channelVisit(state: Layout, account: string) {
+  const frame = state.frames[state.focus];
+  const location = frame?.entries[frame.index];
+  if (
+    !frame ||
+    location?.kind !== "channel" ||
+    !location.id ||
+    location.replyId ||
+    location.selectedFileMention ||
+    location.attachmentPostId ||
+    location.activityId
+  )
+    return;
+  return JSON.stringify([
+    account,
+    frame.id,
+    frame.index,
+    state.visitMarks?.[frame.id]?.mark,
+    location.id,
+  ]);
+}
+
+export function recheckChannelVisit(
+  state: Layout,
+  account: string,
+  visit: string,
+) {
+  const frame = state.frames[state.focus];
+  const entry: HistoryEntry | undefined = frame?.entries[frame.index];
+  const keep =
+    entry &&
+    channelVisit(state, account) === visit &&
+    !historyAccessOf(state.historyAccess, entry) &&
+    !historyResourceDeleted(state.historyAccess, entry);
+  beginHistoryCheck(state);
+  if (keep && entry && state.historyAccess) {
+    state.historyAccess.visibleChannelVisit = visit;
+    entry[visibleEpoch] = state.historyAccess.epoch;
+  }
+}
+
 export function historyAccessOf(
   access: HistoryAccess | undefined,
-  location: ScreenLocation,
+  location: HistoryEntry,
 ) {
-  return access?.locations[keyOf(location)];
+  const status = access?.locations[keyOf(location)];
+  if (
+    status === "checking" &&
+    access?.visibleChannelVisit &&
+    location[visibleEpoch] === access.epoch
+  )
+    return;
+  return status;
 }
 export function historyResourceDeleted(
   access: HistoryAccess | undefined,
@@ -265,6 +322,7 @@ export function failUnresolvedHistoryChecks(
 ) {
   const access = state.historyAccess;
   if (!access || access.epoch !== epoch) return;
+  delete access.visibleChannelVisit;
   for (const loc of targets) {
     const key = keyOf(loc);
     if (access.locations[key] === "checking") access.locations[key] = "failed";

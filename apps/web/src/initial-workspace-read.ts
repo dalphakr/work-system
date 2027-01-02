@@ -33,7 +33,10 @@ export function unchangedInitialRead(
   );
 }
 
-export class UnchangedInitialReadEvent extends Event {}
+// Both notifications from a single events.ready carry the same origin. A plain
+// history-access-changed event can mean lost access and must still block.
+export class WorkspaceReadyEvent extends Event {}
+export class UnchangedInitialReadEvent extends WorkspaceReadyEvent {}
 
 export const InitialReadStamp = createContext<string | undefined>(undefined);
 

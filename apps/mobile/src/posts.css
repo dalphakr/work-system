@@ -159,6 +159,13 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+:where(.m-channel-stream) .m-byline > .m-when {
+  flex-shrink: 0;
+  max-width: 100%;
+}
+.m-channel-stream .m-byline:where(:has(> .m-when small)) {
+  flex-wrap: wrap;
+}
 .m-when small {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -728,7 +735,7 @@
 .m-thread-stream .m-post[data-root] {
   padding-block: 10px 12px;
 }
-.m-thread-panel > div:has(> .m-post) + div:has(> .m-post) {
+.m-thread-panel .m-day-group > div:has(> .m-post) + div:has(> .m-post) {
   margin-top: 2px;
 }
 .m-stream .m-related {
@@ -1196,12 +1203,6 @@
 .m-channel-stream:has(
     [data-large-files] :is([data-post-file], .m-attachment-state)
   )
-  > .m-day {
-  min-height: calc(1rem + 24px);
-}
-.m-channel-stream:has(
-    [data-large-files] :is([data-post-file], .m-attachment-state)
-  )
   .m-day
   svg {
   width: min(0.875rem, 21px);
@@ -1217,10 +1218,10 @@
   .m-writing[data-placeholder^="Message "]::before {
   content: "Message";
 }
-.m-thread-stream[data-attachment-visit] .m-thread-panel > [data-target="true"],
+.m-thread-stream[data-attachment-visit] .m-day-group > [data-target="true"],
 :root[data-apple]
   .m-thread-stream[data-attachment-visit]
-  .m-thread-panel
+  .m-day-group
   > [data-target="true"]
   .m-author
   > .f-avatar {

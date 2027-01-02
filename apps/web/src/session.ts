@@ -23,10 +23,15 @@ import { observeMerge } from "./features/projects/merged-branch";
 import { searchAccessChanged } from "./features/search/access";
 import { applyStructureEvent } from "./features/structured-data/structure-events";
 import { tableDataChannelEventAction } from "./features/structured-data/table-comments-draft";
-import { historyAccessChanged, historyIssueChanged } from "./history-access";
+import {
+  HistoryContentEvent,
+  historyAccessChanged,
+  historyIssueChanged,
+} from "./history-access";
 import {
   UnchangedInitialReadEvent,
   unchangedInitialRead,
+  WorkspaceReadyEvent,
 } from "./initial-workspace-read";
 import { workspaceSocket } from "./ipad/native.ts";
 import { modelListKey, modelRecoveryQuery } from "./model-recovery";
@@ -207,14 +212,34 @@ export function useWorkspaceSession(
               event.payload,
             )
               ? UnchangedInitialReadEvent
-              : Event;
+              : WorkspaceReadyEvent;
             window.dispatchEvent(new ReadyEvent(historyAccessChanged));
             window.dispatchEvent(new ReadyEvent("work-system:reconnected"));
           }
+          // An agent joining or leaving a project changes the roster and
+          // mention choices. It cannot change this member's access. Reopening
+          // the current screen here would also drop focus from an active draft.
+          const agentRosterChange =
+            [
+              "projects.membershipChanged",
+              "channel.memberJoined",
+              "channel.memberLeft",
+            ].includes(event.type) &&
+            z.object({ cloudAgentId: z.uuid() }).safeParse(event.payload)
+              .success;
           if (
             [
               "entity.updated",
               "metricView.updated",
+              "thread.published",
+              "projects.pull.updated",
+              "plugin.removed",
+            ].includes(event.type)
+          )
+            window.dispatchEvent(new HistoryContentEvent(historyAccessChanged));
+          else if (
+            !agentRosterChange &&
+            [
               "projects.membershipChanged",
               "projects.visibilityChanged",
               "projects.repositoryAccessChanged",
@@ -222,12 +247,9 @@ export function useWorkspaceSession(
               "channel.memberLeft",
               "channel.memberJoined",
               "thread.deleted",
-              "thread.published",
               "member.updated",
               "fileChannel.pathChanged",
               "dataChannel.pathChanged",
-              "projects.pull.updated",
-              "plugin.removed",
             ].includes(event.type)
           )
             window.dispatchEvent(new Event(historyAccessChanged));
@@ -238,6 +260,9 @@ export function useWorkspaceSession(
               "projects.deleted",
               "rdb.accessRevoked",
               "rdb.memberChanged",
+              "member.joined",
+              "member.updated",
+              "channel.memberJoined",
               "channel.memberLeft",
               "plugin.removed",
             ].includes(event.type)

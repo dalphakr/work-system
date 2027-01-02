@@ -1,3 +1,125 @@
+// Navigation completion, the first React mount, and scene activation arrive
+// independently. A check belongs to exactly one visible document.
+struct PadDocument {
+    enum Phase: Equatable { case loading, mounted, failed(Int), terminated }
+    enum Action: Equatable { case none, watchLoad, probe, restore, offerRetry(Int) }
+    private(set) var revision = 0
+    private(set) var active = false
+    private var phase = Phase.loading
+    private var hasDocument = false
+    private(set) var startupFailure: String?
+    private var reconnect = false
+    private var restored = false
+    private var dismissed: Int?
+
+    mutating func visit(_ next: Phase) {
+        revision += 1
+        phase = next
+        if next == .mounted { hasDocument = true }
+        if next == .loading || next == .terminated { reconnect = false }
+    }
+
+    mutating func resign(background: Bool) {
+        revision += 1
+        active = false
+        if background { reconnect = true }
+    }
+
+    mutating func activate() { active = true }
+
+    // Until commit a failed visit can still leave an editable document
+    // underneath. After commit, only a new mount can make it live.
+    mutating func commit() {
+        if phase == .loading { hasDocument = false }
+    }
+
+    var action: Action {
+        guard active else { return .none }
+        switch phase {
+        case .loading: return .watchLoad
+        case .mounted: return .probe
+        case .failed(let code): return .offerRetry(code)
+        case .terminated: return .restore
+        }
+    }
+
+    mutating func reset() {
+        hasDocument = false
+        restored = false
+        startupFailure = nil
+        visit(.loading)
+    }
+
+    mutating func terminated(error: Int) {
+        hasDocument = false
+        visit(restored ? .failed(error) : .terminated)
+    }
+
+    mutating func failedToStart(_ message: String) {
+        startupFailure = message
+        visit(.failed(0))
+    }
+
+    enum Failure { case startup, visit, unresponsive }
+
+    var failure: Failure {
+        guard case .failed = phase else { return .unresponsive }
+        return hasDocument ? .visit : .startup
+    }
+
+    mutating func failed(code: Int, cancelled: Bool) {
+        if !cancelled { visit(.failed(code)) }
+    }
+
+    mutating func claimRestore(_ request: Int) -> Bool {
+        guard request == revision, action == .restore else { return false }
+        restored = true
+        visit(.loading)
+        return true
+    }
+
+    mutating func check() -> Int {
+        revision += 1
+        return revision
+    }
+
+    func canReopen(_ request: Int, recording: Bool) -> Bool {
+        active && revision == request && dismissed != request && !recording && action != .restore
+    }
+
+    mutating func keepWaiting(_ request: Int) {
+        guard request == revision else { return }
+        dismissed = request
+        if failure == .visit { phase = .mounted }
+    }
+
+    mutating func takeResume() -> Bool {
+        guard active, reconnect else { return false }
+        reconnect = false
+        return true
+    }
+
+    // Only sockets suspended during an actual background visit need to
+    // resubscribe. Avoid another focus notification if WebKit supplied it.
+    static let resume = """
+        if (!document.hasFocus()) window.dispatchEvent(new Event("focus"));
+        window.dispatchEvent(new Event("work-system:ipad-resumed"));
+        """
+
+    // The previous document may be visible after a failed navigation even
+    // though the local session has already switched to another account.
+    static let surface = """
+        (() => {
+          const root = document.getElementById("root");
+          if (root?.hasAttribute("data-ipad-retired")) return "retired";
+          const entry = root?.querySelector(":scope > .ipad-access:not([hidden]), :scope > .ipad-workspace:not([hidden])");
+          if (!entry?.firstElementChild) return "empty";
+          return entry.querySelector("[data-ipad-opening]") ? "opening" : "ready";
+        })()
+        """
+}
+
+#if os(iOS)
 import UIKit
 import SafariServices
 import WebKit
@@ -28,18 +150,118 @@ import WebKit
     private(set) var browser: WKWebView?
     private(set) var port: UInt16 = 0
     private var listener: PadLoopback?
+    private var connectionRepair: Task<Void, Never>?
+    private var launchCookie: HTTPCookie?
     private var opening: Task<Void, Never>?
     private var openingStatus: UIView?
     private var active = true
     private var launchRequest: URLRequest?
-    private var recoveryNeeded = false
+    private var document = PadDocument()
+    private var checkTask: Task<Void, Never>?
+    private var recordingDrain: Task<Void, Never>?
+    private weak var recoveryAlert: UIAlertController?
+    private var navigation: WKNavigation?
     private var addresses = WorkspaceAddress()
     let actions = TabletActions()
     private weak var approvalBrowser: SFSafariViewController?
     private var approvalID: String?
 
+    // Only the focused sign-in or workspace field can request traversal.
+    // The per-focus token drops delayed commands after WebKit moved focus.
+    private var accessTurn: String?
+    private var accessShortcuts: [UIKeyCommand] = []
+
+    private func releaseAccessKeys() {
+        for command in accessShortcuts { removeKeyCommand(command) }
+        accessShortcuts.removeAll()
+        accessTurn = nil
+    }
+
+    private func accessKeys(_ values: PadObject) throws {
+        if let ended = values["ended"] as? String {
+            if ended == accessTurn { releaseAccessKeys() }
+            return
+        }
+        guard let turn = values["turn"] as? String, UUID(uuidString: turn) != nil else {
+            throw PadFailure.badRequest
+        }
+        releaseAccessKeys()
+        guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return }
+        accessTurn = turn
+        for direction in ["forward", "backward"] where values[direction] as? Bool == true {
+            let key = UIKeyCommand(title: "", action: #selector(moveAccessFocus(_:)), input: "\t",
+                                   modifierFlags: direction == "backward" ? [.shift] : [], propertyList: turn)
+            key.wantsPriorityOverSystemBehavior = true
+            addKeyCommand(key)
+            accessShortcuts.append(key)
+        }
+    }
+
+    @objc private func moveAccessFocus(_ command: UIKeyCommand) {
+        guard let turn = accessTurn, command.propertyList as? String == turn,
+              let browser, allows(browser.url), presentedViewController == nil else { return }
+        browser.callAsyncJavaScript("""
+            window.dispatchEvent(new CustomEvent("work-system:ipad-access-tab", {detail:{turn, backward}}))
+            """, arguments: ["turn": turn, "backward": command.modifierFlags.contains(.shift)],
+            in: nil, in: .page, completionHandler: nil)
+    }
+
+    private var appRail: UIVisualEffectView?
+    private var railBounds = CGRect.zero
+
+    private func removeRail() {
+        appRail?.removeFromSuperview()
+        appRail = nil
+    }
+
+    @objc private func materialChanged() {
+        if UIAccessibility.isReduceTransparencyEnabled { removeRail() }
+        guard let browser, allows(browser.url) else { return }
+        browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-material')); void 0")
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if let browser, let appRail { layoutRail(appRail, in: browser) }
+    }
+
+    private func layoutRail(_ plate: UIVisualEffectView, in browser: WKWebView) {
+        // UIKit can briefly lay out an empty viewport during multitasking.
+        // Never hand a null/infinite intersection to CALayer.
+        let visible = railBounds.intersection(browser.bounds)
+        plate.isHidden = visible.isEmpty
+        guard !plate.isHidden else { return }
+        plate.frame = browser.convert(visible, to: view)
+    }
+
+    private func setRail(_ values: PadObject) -> String {
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), !UIAccessibility.isReduceTransparencyEnabled, let browser,
+           let x = values["x"] as? Double, let y = values["y"] as? Double,
+           let width = values["width"] as? Double, let height = values["height"] as? Double,
+           (0...60).contains(x), (0...128).contains(y), (40...64).contains(width),
+           height.isFinite, height > 0, height <= browser.bounds.height + 1 {
+            railBounds = CGRect(x: x, y: y, width: width, height: height)
+            let plate = appRail ?? UIVisualEffectView(effect: UIGlassEffect())
+            if appRail == nil {
+                plate.isUserInteractionEnabled = false
+                plate.accessibilityElementsHidden = true
+                plate.cornerConfiguration = .fixed(26)
+                view.insertSubview(plate, belowSubview: browser)
+                appRail = plate
+            }
+            layoutRail(plate, in: browser)
+            return "glass"
+        }
+        #endif
+        removeRail()
+        return "opaque"
+    }
+
     override func viewDidLoad() {
         super.viewDidLoad()
+        NotificationCenter.default.addObserver(self, selector: #selector(materialChanged),
+            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         updateAppearance()
         showOpening()
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) {
@@ -60,9 +282,7 @@ import WebKit
         let surface = UIView(frame:view.bounds)
         surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         surface.isUserInteractionEnabled = false
-        surface.backgroundColor = UIColor { traits in
-            UIColor(white:(traits.userInterfaceStyle == .dark ? 10 : 250) / 255.0, alpha:1)
-        }
+        surface.backgroundColor = Self.chrome
         let muted = UIColor { traits in
             UIColor(white:(traits.userInterfaceStyle == .dark ? 163 : 115) / 255.0, alpha:1)
         }
@@ -106,6 +326,7 @@ import WebKit
 
     private func begin() {
         opening?.cancel()
+        document.reset()
         showOpening()
         opening = Task { [weak self] in
             do { try await self?.prepare() }
@@ -114,13 +335,12 @@ import WebKit
                 self.endOpening()
                 self.listener?.stop()
                 self.listener = nil
-                let alert = UIAlertController(title:"Couldn't open Work System",
-                    message:(error as? PadFailure)?.description ?? "Check your iPad storage and try again.",
-                    preferredStyle:.alert)
-                alert.addAction(UIAlertAction(title:"Try again", style:.default) { [weak self] _ in self?.begin() })
-                self.present(alert, animated:true)
+                self.document.failedToStart((error as? PadFailure)?.description ??
+                    "Check your iPad storage and try again.")
+                self.checkSurface()
             }
         }
+        checkSurface()
     }
 
     private func prepare() async throws {
@@ -129,7 +349,10 @@ import WebKit
         guard let assets = Bundle.main.resourceURL?.appendingPathComponent("dist", isDirectory:true),
               FileManager.default.fileExists(atPath:assets.appendingPathComponent("index.html").path)
         else { throw PadFailure.invalidReply }
-        let current = try PadSession(root:storage, state:PadVault.load(), persist:{ try $0.store() })
+        let vault = try await PadVault.read()
+        try Task.checkCancellation()
+        checkSurface()
+        let current = PadSession(root:storage, state:vault, persist:{ try $0.store() })
         let nonce = try deviceSecret()
         // Keep the origin stable. IndexedDB holds device drafts, panel state and
         // the local data journal. Never silently switch stores after a bind error.
@@ -140,8 +363,10 @@ import WebKit
         listener = server
         let bound = try await server.start()
         try Task.checkCancellation()
+        checkSurface()
         port = bound
         await current.start(bound)
+        try Task.checkCancellation()
         session = current
         UserDefaults.standard.set(Int(bound), forKey:"workspacePort")
         guard let url = URL(string:"http://127.0.0.1:\(bound)/"),
@@ -173,9 +398,11 @@ import WebKit
         """#
         let compiled = try await WKContentRuleListStore.default().compileContentRuleList(
             forIdentifier:"workspace-\(bound)", encodedContentRuleList:rules)
+        try Task.checkCancellation()
         guard let compiled else { throw PadFailure.invalidReply }
         scripts.add(compiled)
         let store = config.websiteDataStore.httpCookieStore
+        launchCookie = cookie
         await store.setCookie(cookie)
         try Task.checkCancellation()
         let web = WKWebView(frame:.zero, configuration:config)
@@ -209,15 +436,14 @@ import WebKit
         var launch = URLRequest(url:url)
         launch.setValue(nonce,forHTTPHeaderField:"X-Work-System-Launch")
         launchRequest = launch
-        recoveryNeeded = false
         loadWorkspace(web, request:launch)
     }
 
     private func loadWorkspace(_ web: WKWebView, request: URLRequest) {
         showOpening()
-        if web.load(request) == nil {
-            interrupted(web, code:NSURLErrorCannotLoadFromNetwork)
-        }
+        navigation = web.load(request)
+        document.visit(navigation == nil ? .failed(NSURLErrorCannotLoadFromNetwork) : .loading)
+        checkSurface()
     }
 
     func allows(_ url: URL?) -> Bool {
@@ -234,7 +460,19 @@ import WebKit
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        if browser === webView { room.reset() }
+        guard browser === webView else { return }
+        self.navigation = navigation
+        document.visit(.loading)
+        checkSurface()
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        guard browser === webView, self.navigation === navigation else { return }
+        document.commit()
+        removeRail()
+        releaseAccessKeys()
+        room.reset()
+        checkSurface()
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -264,67 +502,85 @@ import WebKit
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if browser === webView {
-            signalAddress()
-            TabletNotices.shared.documentReady(self)
-        }
+        guard browser === webView, self.navigation === navigation else { return }
+        // This callback can precede the lazy entry module. It is not proof of a mount.
+        signalAddress()
+        TabletNotices.shared.documentReady(self)
     }
 
-    private func interrupted(_ web: WKWebView, code: Int) {
-        guard browser === web else { return }
-        endOpening()
-        guard active else { recoveryNeeded = true; return }
-        guard presentedViewController == nil else { return }
-        let alert = UIAlertController(title:"Couldn’t open Work System",
-            message:"The workspace couldn’t start. Your files are still on this iPad. (\(code))",preferredStyle:.alert)
-        alert.addAction(UIAlertAction(title:"Try again",style:.default) { [weak self] _ in
-            self?.disconnect()
-            self?.begin()
-        })
-        present(alert,animated:true)
+    private func failed(_ web: WKWebView, navigation: WKNavigation?, error: Error) {
+        guard browser === web, self.navigation === navigation else { return }
+        // Cancellation can leave the previous document fully interactive.
+        // Keep its surface check and let a replacement navigation supersede it.
+        let cancelled = (error as? URLError)?.code == .cancelled
+        document.failed(code: (error as NSError).code, cancelled: cancelled)
+        if cancelled { return }
+        checkSurface()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        if (error as? URLError)?.code != .cancelled { interrupted(webView, code:(error as NSError).code) }
+        failed(webView, navigation:navigation, error:error)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        if (error as? URLError)?.code != .cancelled { interrupted(webView, code:(error as NSError).code) }
+        failed(webView, navigation:navigation, error:error)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
                  decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
         if response.isForMainFrame, let reply = response.response as? HTTPURLResponse, reply.statusCode != 200 {
             decisionHandler(.cancel)
-            interrupted(webView, code:reply.statusCode)
+            guard webView === browser else { return }
+            document.visit(.failed(reply.statusCode))
+            checkSurface()
         } else { decisionHandler(.allow) }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         guard webView === browser else { return }
-        room.reset()
+        navigation = nil
+        removeRail()
+        releaseAccessKeys()
+        document.terminated(error: WKError.Code.webContentProcessTerminated.rawValue)
+        cancelCheck()
+        if let writes = room.retireDocument() {
+            recordingDrain = Task { [weak self] in
+                await writes.value
+                self?.recordingDrain = nil
+            }
+        }
         TabletNotices.shared.detach(self)
         showOpening()
-        recoveryNeeded = true
-        restoreDocument()
+        checkSurface()
     }
 
     // A terminated web process can retain its last URL. Start only our original
     // authenticated document. Never attach the launch credential to a page URL.
-    private func restoreDocument() {
-        guard recoveryNeeded, active, let browser, let launchRequest,
-              allows(launchRequest.url), launchRequest.url?.path == "/" else { return }
-        recoveryNeeded = false
+    private func restoreDocument(_ browser: WKWebView, revision: Int) {
+        guard let launchRequest, allows(launchRequest.url), launchRequest.url?.path == "/" else {
+            document.failedToStart("The local workspace connection is unavailable.")
+            checkSurface()
+            return
+        }
         Task { [weak self, weak browser] in
-            guard let self, let browser, self.browser === browser else { return }
+            guard let self, let browser, self.browser === browser, self.document.revision == revision else { return }
+            self.repairTransport()
+            await self.connectionRepair?.value
+            await self.recordingDrain?.value
+            guard self.browser === browser, self.document.revision == revision else { return }
             await self.session?.pauseEvents(notify:false)
-            guard self.browser === browser else { return }
-            guard self.active else { self.recoveryNeeded = true; return }
+            guard self.browser === browser, self.document.claimRestore(revision) else { return }
             self.loadWorkspace(browser, request:launchRequest)
         }
     }
 
     private var darkAppearance: Bool { traitCollection.userInterfaceStyle == .dark }
+
+    // Match the web shell's --sidebar in both appearances. UIKit paints
+    // the status bar and home indicator insets outside the web viewport.
+    private static let chrome = UIColor { traits in
+        UIColor(white: (traits.userInterfaceStyle == .dark ? 10 : 250) / 255.0, alpha: 1)
+    }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
         darkAppearance ? .lightContent : .darkContent
@@ -333,13 +589,15 @@ import WebKit
     // UIKit owns the scene's appearance, including after a cold launch. Keep
     // the safe area and web content in sync even if WebKit misses a change.
     private func updateAppearance() {
-        view.backgroundColor = darkAppearance ? UIColor(white:0.09, alpha:1) : .white
+        view.backgroundColor = Self.chrome
         setNeedsStatusBarAppearanceUpdate()
         guard let browser, allows(browser.url) else { return }
         browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-appearance')); void 0")
     }
 
     func pause() {
+        document.resign(background: true)
+        cancelCheck()
         room.background()
         active = false
         Task { await session?.pauseEvents(notify:true) }
@@ -347,34 +605,212 @@ import WebKit
 
     func resume() {
         active = true
-        guard let browser else { return }
-        if recoveryNeeded || (browser.url == nil && !browser.isLoading) {
-            recoveryNeeded = true
-            restoreDocument()
-            return
-        }
-        guard !browser.isLoading, allows(browser.url) else { return }
-        browser.evaluateJavaScript("""
-            (() => {
-                if (!document.getElementById("root")) return false;
-                window.dispatchEvent(new Event("focus"));
-                window.dispatchEvent(new Event("work-system:ipad-resumed"));
-                return true;
-            })()
-            """) { [weak self, weak browser] result, error in
-            guard let self, let browser, self.browser === browser, !browser.isLoading,
-                  error != nil || result as? Bool != true else { return }
-            self.recoveryNeeded = true
-            self.restoreDocument()
+        repairTransport()
+    }
+
+    // Keep the WebKit document, session actor, pending edits and event cursor.
+    // WK's network process and our listener may have been retired independently.
+    private func repairTransport() {
+        guard active, connectionRepair == nil, let previous = listener,
+              let browser, port != 0, let cookie = launchCookie else { return }
+        let origin = port
+        connectionRepair = Task { [weak self, weak browser] in
+            guard let self, let browser, self.browser === browser else { return }
+            defer { if self.browser === browser { self.connectionRepair = nil } }
+            if previous.stopped {
+                do {
+                    let replacement = try previous.replacement(on: origin)
+                    let bound = try await replacement.start()
+                    guard !Task.isCancelled, self.listener === previous, self.browser === browser,
+                          bound == origin else { replacement.stop(); return }
+                    self.listener = replacement
+                } catch { return }
+            }
+            guard !Task.isCancelled, self.browser === browser else { return }
+            await browser.configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
         }
     }
 
+    func resignActive() {
+        document.resign(background: false)
+        cancelCheck()
+    }
+
+    func becameActive() {
+        document.activate()
+        checkSurface()
+        signalAddress()
+    }
+
+    private func cancelCheck() {
+        checkTask?.cancel()
+        checkTask = nil
+        recoveryAlert?.dismiss(animated: false)
+        recoveryAlert = nil
+    }
+
+    func checkSurface() {
+        cancelCheck()
+        let revision = document.check()
+        switch document.action {
+        case .none: return
+        case .offerRetry:
+            if document.failure == .visit, let browser {
+                probe(browser, revision: revision)
+            } else { offerRecovery(revision) }
+        case .restore:
+            guard let browser else {
+                document.failedToStart("The local workspace connection is unavailable.")
+                checkSurface()
+                return
+            }
+            restoreDocument(browser, revision: revision)
+        case .probe:
+            guard let browser else { offerRecovery(revision); return }
+            probe(browser, revision: revision)
+        case .watchLoad:
+            // Arm at launch, even if WebKit never commits or reports a URL.
+            // Progress, entryReady and a new navigation supersede this check.
+            let progress = browser?.estimatedProgress ?? 0
+            checkTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(12)) } catch { return }
+                guard let self, self.document.revision == revision else { return }
+                guard let browser = self.browser else { self.offerRecovery(revision); return }
+                if browser.isLoading && browser.estimatedProgress > progress { self.checkSurface() }
+                else { self.probe(browser, revision: revision) }
+            }
+        }
+    }
+
+    private func probe(_ web: WKWebView, revision: Int, allowOpening: Bool = true) {
+        guard allows(web.url) else { offerRecovery(revision); return }
+        // Use a separate native task: WebKit may never invoke the callback.
+        // A late success still dismisses the warning. Time alone never
+        // authorizes navigation, socket teardown or a recording reset.
+        checkTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(8)) } catch { return }
+            self?.offerRecovery(revision)
+        }
+        let resume = document.takeResume() ? PadDocument.resume : ""
+        web.callAsyncJavaScript("""
+            \(resume)
+            const mounted = () => \(PadDocument.surface);
+            if (mounted() === "empty") {
+                await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            }
+            return mounted();
+            """, arguments: [:], in: nil, in: .page) { [weak self, weak web] result in
+            guard let self, let web, self.browser === web,
+                  self.document.revision == revision else { return }
+            guard case .success(let value) = result else {
+                self.offerRecovery(revision)
+                return
+            }
+            switch value as? String {
+            case "retired":
+                self.document.failedToStart("Try opening the workspace again.")
+                self.showOpening()
+                self.checkSurface()
+                return
+            case "opening" where allowOpening:
+                // Allow the local list and the session read to time out and
+                // present their own retry. entryReady ends this watch early.
+                self.checkTask?.cancel()
+                self.checkTask = Task { [weak self, weak web] in
+                    do { try await Task.sleep(for: .seconds(36)) } catch { return }
+                    guard let self, let web, self.document.revision == revision else { return }
+                    self.probe(web, revision: revision, allowOpening: false)
+                }
+                return
+            case "ready" where self.document.failure != .visit: break
+            default:
+                self.offerRecovery(revision)
+                return
+            }
+            self.cancelCheck()
+            self.document.visit(.mounted)
+            self.endOpening()
+        }
+    }
+
+    private var protectingRecording: Bool {
+        recordingDrain != nil || room.preventsDocumentReplacement
+    }
+
+    private func offerRecovery(_ revision: Int) {
+        guard document.canReopen(revision, recording: false), recoveryAlert == nil else { return }
+        checkTask?.cancel()
+        guard presentedViewController == nil, !protectingRecording else {
+            // No deadline authorizes a discard. If a sheet or recording was
+            // in progress, check the actual surface again once it is safe.
+            checkTask = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                guard let self, self.document.revision == revision else { return }
+                if self.presentedViewController != nil || self.protectingRecording {
+                    self.offerRecovery(revision)
+                } else { self.checkSurface() }
+            }
+            return
+        }
+        let startup = document.failure == .startup
+        let title: String
+        switch document.failure {
+        case .startup: title = "Couldn’t open Work System"
+        case .visit: title = "Couldn’t open workspace"
+        case .unresponsive: title = "Workspace isn’t responding"
+        }
+        let message = startup ? document.startupFailure ?? "Try opening the workspace again." :
+            "Reopening the workspace may discard unsaved changes."
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
+        if !startup {
+            let label = document.failure == .visit ? "Cancel" : "Keep waiting"
+            let wait = UIAlertAction(title: label, style: .cancel) { [weak self] _ in
+                guard let self, self.document.revision == revision else { return }
+                self.document.keepWaiting(revision)
+                self.recoveryAlert = nil
+                self.checkTask = Task { [weak self] in
+                    do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                    guard let self, self.document.revision == revision else { return }
+                    self.checkSurface()
+                }
+            }
+            alert.addAction(wait)
+            alert.preferredAction = wait
+        }
+        alert.addAction(UIAlertAction(title: startup ? "Try again" : "Reopen",
+                                      style: startup ? .default : .destructive) { [weak self, weak alert] _ in
+            guard let self, let alert, self.recoveryAlert === alert,
+                  self.document.revision == revision else { return }
+            self.recoveryAlert = nil
+            Task { [weak self] in
+                guard let self else { return }
+                // A write can start between showing the alert and the tap.
+                // Do not destroy its transport or replay an ambiguous command.
+                let busy = await self.session?.hasPendingRequests ?? false
+                guard self.document.revision == revision else { return }
+                guard !busy, self.document.canReopen(revision, recording: self.protectingRecording)
+                else { self.checkSurface(); return }
+                self.disconnect()
+                self.begin()
+            }
+        })
+        recoveryAlert = alert
+        present(alert, animated: true)
+    }
+
     func disconnect() {
+        removeRail()
+        releaseAccessKeys()
+        connectionRepair?.cancel()
+        connectionRepair = nil
+        launchCookie = nil
         room.reset()
         TabletNotices.shared.detach(self)
         endOpening()
         launchRequest = nil
-        recoveryNeeded = false
+        document.visit(.loading)
+        cancelCheck()
+        navigation = nil
         port = 0
         opening?.cancel()
         listener?.stop()
@@ -394,6 +830,14 @@ import WebKit
             return try await TabletNotices.shared.perform(name,values:values,session:current,owner:self)
         }
         switch name {
+        case "appRail": return setRail(values)
+        case "restoreTransport":
+            repairTransport()
+            await connectionRepair?.value
+            return listener?.stopped == false
+        case "accessKeys":
+            try accessKeys(values)
+            return true
         case "takeAddress":
             if let address = addresses.take() { return address }
             return NSNull()
@@ -434,6 +878,9 @@ import WebKit
             _ = try await actions.folder(from:self,start:url)
             return true
         case "entryReady":
+            guard navigation != nil else { throw PadFailure.expired }
+            document.visit(.mounted)
+            checkSurface()
             endOpening()
             return true
         case "appearance":
@@ -474,3 +921,4 @@ private extension PadSession {
                          workspaceId: account.workspaceId, memberId: account.memberId)
     }
 }
+#endif

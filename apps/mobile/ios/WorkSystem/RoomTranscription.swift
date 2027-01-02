@@ -56,6 +56,13 @@ final class RoomTranscription: NSObject, WKScriptMessageHandler {
     private var timer: Timer?
     private var lastInput = ContinuousClock.now
 
+    // A paused or interrupted session still owns its recording. A final
+    // delivery or save can also outlive the microphone.
+    var preventsDocumentReplacement: Bool {
+        id != nil || starting != nil || timer != nil || delivery > received ||
+            !transactions.isEmpty || !speech.isEmpty
+    }
+
     init(device: RoomDevice, vault: RoomVault = .shared) {
         self.device = device
         self.vault = vault
@@ -117,6 +124,16 @@ final class RoomTranscription: NSObject, WKScriptMessageHandler {
         closeSession()
         delivery = 0
         received = 0
+    }
+
+    // WebKit has died, but the workspace and recording vault are still alive.
+    // Stop capture immediately and finish already accepted operations in order.
+    // The replacement document cannot receive replies from the old page.
+    func retireDocument() -> Task<Void, Never>? {
+        let drain = transactions.isEmpty ? nil : lastTransaction
+        transactions.removeAll()
+        reset()
+        return drain
     }
 
     func closeSession() {

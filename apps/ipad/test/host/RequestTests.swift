@@ -18,6 +18,8 @@ private extension PadSession {
         defer { arrival.continuation.finish() }
         var cursor = arrival.stream.makeAsyncIterator()
         for _ in 0..<16 { try await session.beginRequest() }
+        let busy = await session.hasPendingRequests
+        precondition(busy)
         let first = Task { try await session.arrive(arrival.continuation) }
         _ = await cursor.next()
         let cancelled = Task { try await session.arrive(arrival.continuation) }
@@ -41,6 +43,8 @@ private extension PadSession {
         for _ in 0..<16 { await session.endRequest() }
         for _ in 0..<16 { try await session.beginRequest() }
         for _ in 0..<16 { await session.endRequest() }
+        let idle = await session.hasPendingRequests
+        precondition(!idle)
         print("The iPad drains requests in order and never starts cancelled or stale work.")
     }
 }

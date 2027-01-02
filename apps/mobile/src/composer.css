@@ -795,10 +795,13 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   position: relative;
   width: var(--m-hit);
   height: var(--m-hit);
+  color: var(--m-ink-2);
+}
+.m-compose-tools .m-icon,
+.m-compose-main .m-transcribe {
   padding: calc((var(--m-hit) - 40px) / 2);
   background-clip: content-box;
   border-radius: 50%;
-  color: var(--m-ink-2);
 }
 .m-compose-tools .m-icon svg {
   width: min(1.25rem, 30px);
@@ -842,7 +845,8 @@ html:not([data-input="keyboard"]) .m-compose button:focus {
   transform: translateY(-50%);
 }
 .m-compose-tools
-  :is(.m-icon:not(.m-send), .m-type):is(:active, [aria-pressed="true"]) {
+  :is(.m-icon:not(.m-send), .m-type):is(:active, [aria-pressed="true"]),
+.m-transcribe:active {
   background-color: color-mix(in srgb, var(--m-ink) 8%, transparent);
   color: var(--m-ink);
 }
@@ -1456,16 +1460,9 @@ html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus {
   flex: none;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   min-width: var(--m-hit);
   min-height: var(--m-hit);
-  padding-right: 15px;
   color: var(--m-ink-nav);
-  font: var(--t-label);
-  border-radius: 22px;
-}
-.m-transcribe:active {
-  color: var(--m-ink);
 }
 .m-compose[data-transcribe][data-expanded] .m-compose-card > .m-compose-main {
   position: relative;
@@ -1477,7 +1474,6 @@ html[data-input="keyboard"] .m-compose .m-compose-main .m-writing:focus {
   position: absolute;
   top: 0;
   right: 0;
-  padding: 0;
 }
 /* Keep the waveform and Send on the same center line on narrow phones. */
 .m-compose[data-transcribe][data-expanded] .m-compose-tools .m-tool-line {

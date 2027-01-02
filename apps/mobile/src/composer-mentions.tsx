@@ -56,29 +56,24 @@ export function Mentions({
           (a) => a.status !== "disconnected" && matches(a.alias),
         )
       : [];
-  function agentDetail(agent: (typeof bots)[number]) {
-    return agent.blocked
-      ? "Unavailable in this conversation"
-      : agent.status === "connected"
-        ? cloudAgentServiceNames[agent.service]
-        : "Not connected yet";
-  }
+  const reasons = {
+    dm: "Cloud agents can't be called in direct messages.",
+    "private-post": "Cloud agents can't read private posts.",
+    "private-project": "This agent hasn't been invited to this project.",
+    "self-others": "Only cloud agents you connected can be called here.",
+  };
   const groups =
     !direct && teams.isSuccess
       ? teams.data.teams.filter(
           (t) => matches(`${t.organization}/${t.slug}`) || matches(t.name),
         )
       : [];
-  const upcoming = [
-    (direct || bots.length) && "Agents",
-    groups.length && "Teams",
-  ]
+  const upcoming = [bots.length && "Agents", groups.length && "Teams"]
     .filter(Boolean)
     .join(" · ");
   const single =
-    !direct &&
     !people.error &&
-    !agents.error &&
+    (direct || privatePost || !agents.error) &&
     members.length + bots.length + groups.length === 1;
   const list = useRef<HTMLElement>(null);
   const previousTerm = useRef(term);
@@ -240,13 +235,17 @@ export function Mentions({
           ))}
         </div>
       )}
-      {(direct || bots.length > 0) && (
+      {bots.length > 0 && (
         <div className="m-mention-agents">
           {!single && <h3>Agents</h3>}
-          {direct ? (
-            <p>Cloud agents can't be called in direct messages.</p>
-          ) : (
-            bots.map((a) => (
+          {bots.map((a) => {
+            const reason = a.blocked
+              ? reasons[a.blocked]
+              : a.status !== "connected"
+                ? "Not connected yet"
+                : undefined;
+            const service = cloudAgentServiceNames[a.service];
+            return (
               <Row
                 key={a.id}
                 prefix={
@@ -255,13 +254,17 @@ export function Mentions({
                   </span>
                 }
                 label={a.alias}
-                aria-label={`${a.alias} Agent, ${agentDetail(a)}`}
-                detail={agentDetail(a)}
-                disabled={a.status !== "connected" || !!a.blocked}
-                {...choice(`[@${escapeText(a.alias)}](agent://${a.id}) `)}
+                aria-label={[`${a.alias} Agent`, service, reason]
+                  .filter(Boolean)
+                  .join(", ")}
+                detail={service}
+                title={reason}
+                disabled={!!a.blocked || a.status !== "connected"}
+                {...(!reason &&
+                  choice(`[@${escapeText(a.alias)}](agent://${a.id}) `))}
               />
-            ))
-          )}
+            );
+          })}
         </div>
       )}
       {groups.length > 0 && (
@@ -291,9 +294,9 @@ export function Mentions({
         </div>
       )}
       {people.isSuccess &&
-        !direct &&
-        (privatePost || !agents.isPending) &&
-        !teams.isFetching &&
+        (direct ||
+          ((privatePost || (!agents.isPending && !agents.error)) &&
+            !teams.isFetching)) &&
         !members.length &&
         !bots.length &&
         !groups.length && <p>No matches</p>}

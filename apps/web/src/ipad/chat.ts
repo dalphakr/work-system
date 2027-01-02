@@ -22,7 +22,33 @@ export function useTabletReplyScroll(container: RefObject<HTMLElement | null>) {
       window.removeEventListener("resize", update);
       window.visualViewport?.removeEventListener("resize", update);
     };
-    if (!body) return stop;
+    if (!body) {
+      // A composer mode change or keyboard resize can move an already
+      // visible New divider under the pinned day after typing released
+      // the opening anchor. Do not follow a divider the user scrolled past.
+      const list = composer
+        .closest("[data-conversation-channel]")
+        ?.querySelector<HTMLElement>('[data-slot="thread-list"]');
+      if (!list) return stop;
+      const resize = new ResizeObserver(() => {
+        const marker = list.querySelector<HTMLElement>(
+          '[data-slot="unread-boundary"]',
+        );
+        const day = marker?.parentElement?.querySelector<HTMLElement>(
+          ':scope > [data-slot="conversation-day"]',
+        );
+        if (!marker || !day) return;
+        const gap =
+          marker.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        if (gap >= 0 && gap < day.offsetHeight)
+          list.scrollTop += Math.floor(gap - day.offsetHeight);
+      });
+      resize.observe(list);
+      return () => {
+        resize.disconnect();
+        stop();
+      };
+    }
     let follow = false;
     let frame = 0;
     const toEnd = () => {
@@ -123,10 +149,17 @@ export function useTabletReadingAnchor(
       if (!list.clientHeight || !row.offsetHeight) return;
       if (marker) {
         if (stack?.childElementCount !== count) return observer.disconnect();
-        if (
-          marker.getBoundingClientRect().top < list.getBoundingClientRect().top
-        )
-          marker.scrollIntoView({ block: "start" });
+        const day = stack?.querySelector<HTMLElement>(
+          ':scope > [data-slot="conversation-day"]',
+        );
+        const gap =
+          marker.getBoundingClientRect().top - list.getBoundingClientRect().top;
+        if (day) {
+          // A negative scroll offset is valid in a bottom-aligned channel.
+          // Keep the New divider below its sticky date after resizing too.
+          const inset = day.offsetHeight;
+          if (gap < inset) list.scrollTop += Math.floor(gap - inset);
+        } else if (gap < 0) marker.scrollIntoView({ block: "start" });
         return;
       }
       // In a short source pane the post can be taller than its viewport.
@@ -137,6 +170,23 @@ export function useTabletReadingAnchor(
         row.offsetHeight <= list.clientHeight
       )
         row.scrollIntoView({ block: "nearest" });
+      if (list.dataset.slot !== "thread-list") return;
+      // A tall selected post can straddle both edges after a rotation.
+      // In that case "nearest" is a no-op. Keep the linked issue visible
+      // below the floating date, scrolling only the source pane.
+      const issue = row.querySelector<HTMLElement>('[data-slot="issue-link"]');
+      if (!issue) return;
+      const port = list.getBoundingClientRect();
+      const link = issue.getBoundingClientRect();
+      const day = list.querySelector('[data-slot="conversation-day"]');
+      const inset = day?.getBoundingClientRect().height ?? 0;
+      const available = port.height - link.height;
+      if (!link.height || available < 0) return;
+      const top = port.top + Math.min(inset + 4, available / 2);
+      const bottom = port.bottom - Math.min(8, available / 2);
+      if (link.bottom > bottom)
+        list.scrollTop += Math.ceil(link.bottom - bottom);
+      else if (link.top < top) list.scrollTop += Math.floor(link.top - top);
     });
     observer.observe(list);
     observer.observe(row);

@@ -1,6 +1,7 @@
 import { Dialog } from "@work-system/ui/components/ui/dialog";
 import { UpdateServerAddressDialogContent } from "@work-system/ui/patterns/account/workspace-menu";
 import { useState } from "react";
+import { useTabletAccessFocus } from "../../ipad/access-focus";
 import type { UpdateServerAddressResult } from "../../registered-workspaces";
 
 export interface UpdateServerAddressTarget {
@@ -35,6 +36,7 @@ export function UpdateServerAddressDialog({
   const [newAddress, setNewAddress] = useState("");
   const [verifying, setVerifying] = useState(false);
   const [failure, setFailure] = useState<{ code: string; reason: string }>();
+  useTabletAccessFocus(open ? "update" : null);
 
   async function submit() {
     const trimmed = newAddress.trim();

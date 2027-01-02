@@ -5,6 +5,7 @@ import { AuthScreen } from "@work-system/ui/screens/account/auth-layout";
 import { WorkspaceChooserScreen } from "@work-system/ui/screens/account/workspace-chooser-screen";
 import {
   type ReactNode,
+  Suspense,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -49,6 +50,21 @@ type Overlay =
       version?: number;
     };
 const endedKey = (id: string) => `work-system:ipad:ended:${id}`;
+
+function OpeningWorkspace() {
+  return (
+    <AuthScreen>
+      <div
+        data-ipad-opening=""
+        role="status"
+        className="flex items-center gap-2 text-muted-foreground"
+      >
+        <Spinner aria-hidden />
+        Opening workspace…
+      </div>
+    </AuthScreen>
+  );
+}
 
 export default function TabletEntry({ children }: { children: ReactNode }) {
   const bridge = useRef<ReturnType<typeof installWorkspaceBridge> | null>(null);
@@ -99,12 +115,31 @@ export default function TabletEntry({ children }: { children: ReactNode }) {
       frame = requestAnimationFrame(ready);
     });
     const fallback = window.setTimeout(ready, 500);
+    let pending: MutationObserver | undefined;
     function cancel() {
       cancelAnimationFrame(frame);
       clearTimeout(fallback);
+      pending?.disconnect();
     }
     function ready() {
       cancel();
+      // Only hand the opening cover to a mounted surface. A portal or
+      // an empty root alone cannot render the account or the workspace.
+      const entry = document.querySelector(
+        "#root > .ipad-access, #root > .ipad-workspace:not([hidden])",
+      );
+      if (
+        !entry?.firstElementChild ||
+        entry.querySelector("[data-ipad-opening]")
+      ) {
+        pending ??= new MutationObserver(ready);
+        pending.observe(document.body, {
+          childList: true,
+          subtree: true,
+          attributeFilter: ["hidden"],
+        });
+        return;
+      }
       void padAction("entryReady").catch(() => {});
     }
     return cancel;
@@ -340,23 +375,13 @@ export default function TabletEntry({ children }: { children: ReactNode }) {
       {current?.origin && (
         <div hidden={hidden} inert={hidden} className="ipad-workspace">
           <DeviceFileLabels value={deviceFileLabels}>
-            {children}
+            <Suspense fallback={<OpeningWorkspace />}>{children}</Suspense>
           </DeviceFileLabels>
         </div>
       )}
       {hidden && (
         <div className="ipad-access" ref={layout} key={screen}>
-          {screen === "opening" && (
-            <AuthScreen>
-              <div
-                role="status"
-                className="flex items-center gap-2 text-muted-foreground"
-              >
-                <Spinner aria-hidden />
-                Opening workspace…
-              </div>
-            </AuthScreen>
-          )}
+          {screen === "opening" && <OpeningWorkspace />}
           {screen === "add" && (
             <DesktopAddWorkspace
               key={add?.version}

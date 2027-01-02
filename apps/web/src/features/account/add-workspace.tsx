@@ -4,6 +4,7 @@ import {
   type AddWorkspaceScreenProps,
 } from "@work-system/ui/screens/account/add-workspace-screen";
 import { type ReactNode, useState } from "react";
+import { useTabletAccessFocus } from "../../ipad/access-focus";
 
 export function DesktopAddWorkspace({
   connect,
@@ -25,6 +26,7 @@ export function DesktopAddWorkspace({
   const [address, setAddress] = useState(initialAddress);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState(initialError);
+  useTabletAccessFocus("add");
   async function submit() {
     if (pending || busy) return;
     setPending(true);

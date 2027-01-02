@@ -311,6 +311,14 @@ private enum Tests {
         for _ in 0..<100 where pending.withLock({ $0 }) { try await Task.sleep(nanoseconds: 10_000_000) }
         try check(!pending.withLock { $0 }, "Handler survived stop")
         try await Task.sleep(nanoseconds: 100_000_000)
+        let resumed = try listener.replacement(on: f.port)
+        defer { resumed.stop() }
+        try check(try await resumed.start() == f.port, "Resume changed the origin")
+        try check((try? resumed.replacement(on: f.port)) == nil, "Replaced a healthy listener")
+        try f.expect(200, f.request())
+        try f.expect(403, f.request().replacingOccurrences(of: Fixture.nonce, with: "invalid"))
+        resumed.stop()
+        try await Task.sleep(nanoseconds: 100_000_000)
         let nextNonce = String(Fixture.nonce.reversed())
         let replacement = try PadLoopback(port: f.port, nonce: nextNonce, handler: handler)
         defer { replacement.stop() }

@@ -34,13 +34,18 @@ async function settle(page: Page) {
     );
   });
 }
-async function capture(page: Page, name: string) {
+async function capture(
+  page: Page,
+  name: string,
+  caret: "initial" | "hide" = "hide",
+) {
   await settle(page);
   const dir = process.env.PAD_TEST_OUTPUT;
   if (dir)
     await page.screenshot({
       path: join(dir, `${name}.png`),
       animations: "disabled",
+      caret,
     });
 }
 const button = (page: Page, name: string) =>
@@ -56,6 +61,643 @@ const discussion = (page: Page) =>
     .getByText("discussion", { exact: true })
     .first()
     .tap();
+
+test("the tablet composer keeps modes, delivery and caret mentions in the active pane", async ({
+  page,
+  scenario,
+}) => {
+  await page.setViewportSize({ width: 1210, height: 716 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await scenario.connectAgent();
+  const host = await tablet(page, undefined, dist);
+  const writer = page.locator(
+    "[data-conversation-channel]:visible [data-ipad-composer]:visible",
+  );
+  const editor = writer.locator(".ProseMirror[contenteditable=true]");
+  const modes = writer.getByRole("tablist", { name: "Writing mode" });
+  const types = writer.getByRole("tablist", { name: "Message type" });
+  const picker = writer.locator("[data-ipad-mentions]");
+  const checkBody = async (text: string) => {
+    const paragraph = page
+      .locator(
+        '[data-slot="thread-row-content"]:visible [data-slot="thread-body"] p',
+      )
+      .filter({ hasText: text })
+      .first();
+    await expect(paragraph).toHaveCSS("font-size", "16px");
+    await expect(paragraph).toHaveCSS("line-height", "24px");
+    const gap = await paragraph.evaluate((p) => {
+      const header = p
+        .closest('[data-slot="thread-row-content"]')
+        ?.querySelector('[data-slot="thread-row-header"]');
+      if (!header) throw Error("Missing message header.");
+      return (
+        p.getBoundingClientRect().top - header.getBoundingClientRect().bottom
+      );
+    });
+    expect(gap, text).toBeCloseTo(6, 0);
+  };
+  const geometry = async () => {
+    await settle(page);
+    const layout = await writer.evaluate((root) => {
+      const box = root.getBoundingClientRect();
+      const rows = Array.from(
+        root.querySelectorAll(
+          '[role="tab"], label, button:not([role="tab"], [role="checkbox"])',
+        ),
+      ).map((node) => {
+        const rect = node.getBoundingClientRect();
+        const style = getComputedStyle(node);
+        return {
+          name: node.getAttribute("aria-label") ?? node.textContent?.trim(),
+          x: rect.left - box.left,
+          y: rect.top - box.top,
+          w: rect.width,
+          h: rect.height,
+          hidden:
+            !rect.width ||
+            style.visibility === "hidden" ||
+            style.opacity === "0",
+        };
+      });
+      // The editor keeps invisible block handles mounted for keyboard users.
+      const controls = rows.filter((row) => !row.hidden);
+      const problems: string[] = [];
+      for (const [i, r] of controls.entries()) {
+        if (
+          r.x < 0 ||
+          r.y < 0 ||
+          r.x + r.w > box.width ||
+          r.y + r.h > box.height
+        )
+          problems.push(`${r.name} outside writer`);
+        for (const b of controls.slice(i + 1)) {
+          if (
+            Math.min(b.x + b.w, r.x + r.w) - Math.max(b.x, r.x) >= 1 &&
+            Math.min(b.y + b.h, r.y + r.h) - Math.max(b.y, r.y) >= 1
+          )
+            problems.push(`${r.name} overlaps ${b.name}`);
+        }
+      }
+      return { width: box.width, height: box.height, rows, problems };
+    });
+    console.log("Composer controls", JSON.stringify(layout));
+    return layout.problems;
+  };
+  const anchored = async () => {
+    await expect(picker).toBeVisible();
+    await expect
+      .poll(() =>
+        picker.evaluate((menu) => {
+          const selection = document.getSelection();
+          if (!selection?.rangeCount) return false;
+          const caret = selection.getRangeAt(0).getClientRects()[0];
+          if (!caret?.height) return false;
+          const list = menu.getBoundingClientRect();
+          const frame = menu.closest("[data-frame]")?.getBoundingClientRect();
+          const left = Math.max(0, frame?.left ?? 0) + 8;
+          const right = Math.min(innerWidth, frame?.right ?? innerWidth) - 8;
+          const start = Math.max(
+            left,
+            Math.min(caret.left - 16, right - list.width),
+          );
+          return (
+            Math.abs(caret.top - list.bottom - 6) <= 1 &&
+            Math.abs(list.left - start) <= 1 &&
+            list.width <= 305 &&
+            list.top >= Math.max(0, frame?.top ?? 0) + 7 &&
+            list.right <= right + 1
+          );
+        }),
+      )
+      .toBe(true);
+  };
+  try {
+    await connect(page, scenario);
+    await page
+      .locator('[data-slot="menu-list"]')
+      .getByText("announcements", { exact: true })
+      .first()
+      .tap();
+    await editor.tap();
+    await expect(editor).toBeFocused();
+    await expect(writer).toHaveCSS("height", "96px");
+    await expect(writer).toHaveCSS("border-radius", "16px");
+    await expect(writer).toHaveCSS("box-shadow", /inset/);
+    await expect(writer.locator('[data-slot="composer-panel"]')).toHaveCSS(
+      "box-shadow",
+      "none",
+    );
+    const transcribe = modes.getByRole("tab", { name: "Transcribe" });
+    await expect(transcribe.locator("svg")).toBeVisible();
+    await expect(transcribe.getByText("Transcribe")).toBeHidden();
+    await expect(modes.getByText("Write", { exact: true })).toBeVisible();
+    expect(await geometry()).toEqual([]);
+    await capture(page, "composer-empty-dark", "initial");
+    await page.keyboard.insertText("@");
+    await expect(picker.locator('[data-slot="mention-agent"]')).toContainText(
+      "Dot",
+    );
+    await anchored();
+    await capture(page, "composer-mention-dark", "initial");
+    await page.keyboard.press("Escape");
+    await expect(picker).toBeHidden();
+    await expect(editor).toHaveText("@");
+    await editor.fill("@Do");
+    await expect(picker.getByRole("option", { selected: true })).toContainText(
+      "Dot",
+    );
+    await page.keyboard.press("Enter");
+    await expect(editor.locator("[data-agent-mention]")).toHaveText("@Dot");
+    await transcribe.tap();
+    const setup = page.locator('[data-transcription="setup"]:visible');
+    await expect(setup.getByRole("tab", { name: "Write" })).toHaveAttribute(
+      "aria-description",
+      "Return to your draft",
+    );
+    await capture(page, "composer-transcribe");
+    await setup.getByRole("tab", { name: "Write" }).tap();
+    await expect(editor.locator("[data-agent-mention]")).toHaveText("@Dot");
+
+    await discussion(page);
+    await expect(
+      page.locator(
+        `[data-conversation-channel="${scenario.channelId}"]:visible`,
+      ),
+    ).toBeVisible();
+    await editor.tap();
+    await page.emulateMedia({ colorScheme: "light" });
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+    await capture(page, "composer-project-light", "initial");
+    await checkBody("Kicking off the mobile pass");
+    await checkBody("Can you review the timeline");
+    await page.keyboard.insertText("첫 줄 확인했습니다.");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.insertText("금요일 오전 회의 자료를 공유할게요. @");
+    const mina = picker.getByRole("option", { name: /Mina Kim/ });
+    await expect(mina).toBeVisible();
+    await anchored();
+    await page.setViewportSize({ width: 375, height: 352 });
+    await anchored();
+    await expect(mina).toHaveCSS("height", "44px");
+    await capture(page, "composer-mention-short", "initial");
+    await mina.tap();
+    await expect(editor.locator("[data-member-mention]")).toHaveText(
+      "@Mina Kim",
+    );
+    await expect(picker).toBeHidden();
+    await expect(editor).toContainText("첫 줄 확인했습니다.");
+    await expect(editor).toContainText("금요일 오전 회의 자료를 공유할게요.");
+    await capture(page, "composer-mention-picked-short", "initial");
+    await page.setViewportSize({ width: 375, height: 620 });
+    await capture(page, "composer-mention-selected", "initial");
+    await editor.fill("Review the chart.");
+    for (const width of [320, 375, 480, 710, 1424]) {
+      await page.setViewportSize({ width, height: 620 });
+      const narrow = width < 600;
+      await expect(writer).toHaveCSS("height", narrow ? "140px" : "96px");
+      if (narrow) await expect(types).toHaveCSS("width", "94px");
+      await capture(page, `composer-project-${width}`);
+      expect(await geometry(), `Composer at ${width}`).toEqual([]);
+      if (width === 375) {
+        await checkBody("Kicking off the mobile pass");
+        await types.getByRole("tab", { name: "Issue" }).tap();
+        await expect(writer).toHaveAttribute("data-ipad-composer", "issue");
+        // WebKit can drop button focus when the mode bar changes. Issue
+        // fields must remain available without another tap on the editor.
+        await settle(page);
+        await expect(types.getByRole("tab", { name: "Issue" })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+        const fields = writer.locator('[data-slot="composer-issue-fields"]');
+        await expect(fields.getByRole("button")).toHaveCount(3);
+        await expect(fields).toBeInViewport({ ratio: 1 });
+        await editor.tap();
+        await expect(editor).toBeFocused();
+        await capture(page, "composer-issue-375");
+        expect(await geometry()).toEqual([]);
+        await types.getByRole("tab", { name: "Thread" }).tap();
+        await expect(editor).toHaveText("Review the chart.");
+      }
+      if (width === 480) {
+        await writer.getByRole("button", { name: "Attach", exact: true }).tap();
+        const menu = page.getByRole("menu", { name: "Attach" });
+        await expect(menu.getByText("Insert built-in app…")).toBeVisible();
+        await expect(menu).toBeInViewport({ ratio: 1 });
+        await capture(page, "composer-attach-480");
+        await page.keyboard.press("Escape");
+        await expect(menu).toBeHidden();
+      }
+    }
+
+    await page.setViewportSize({ width: 1210, height: 716 });
+    await page
+      .getByText("Redesign the client dashboard", { exact: true })
+      .first()
+      .tap();
+    const reply = page.locator(
+      `[data-conversation-thread="${scenario.threadId}"]:visible [data-ipad-composer]`,
+    );
+    const text = reply.locator(".ProseMirror[contenteditable=true]");
+    await text.tap();
+    await checkBody("I’ll check the numbers.");
+    await page.keyboard.insertText("두 열 모두 확인했어요.");
+    await page.keyboard.press("Shift+Enter");
+    await page.keyboard.insertText("주간 합계는 그대로 둘게요.");
+    const broadcast = reply.getByRole("checkbox", { name: "Send to channel" });
+    await broadcast.tap();
+    await expect(broadcast).toBeChecked();
+    await expect(editor).toHaveText("Review the chart.");
+    await capture(page, "composer-split-broadcast");
+    await reply.getByRole("checkbox", { name: "Private", exact: true }).tap();
+    await expect(broadcast).toBeDisabled();
+    await expect(broadcast).not.toBeChecked();
+    const options = reply.getByRole("button", { name: "Send options" });
+    const face = await options.boundingBox();
+    if (!face) throw Error("Missing send options.");
+    expect(face.height).toBe(36);
+    await page.touchscreen.tap(face.x + face.width / 2, face.y - 2);
+    await expect(
+      page.getByRole("menuitemradio", { name: "Enter to send", exact: true }),
+    ).toBeVisible();
+    await capture(page, "composer-send-options");
+    await page.keyboard.press("Escape");
+    await expect(text).toContainText("주간 합계는 그대로 둘게요.");
+
+    // Verify the fold and expansion against a real message while both
+    // panes hold drafts. The body must still fold after twenty lines.
+    const id = randomUUID();
+    await scenario.guest("thread.create", {
+      id,
+      channelId: scenario.channelId,
+      body: Array.from(
+        { length: 23 },
+        (_, i) => `Budget review item ${i + 1}`,
+      ).join("  \n"),
+    });
+    const fold = page.locator(
+      `[data-thread-row-focus="${id}"] [data-slot="thread-row-folded-body"]`,
+    );
+    const more = fold.getByRole("button", { name: "Show more" });
+    await expect(more).toBeVisible({ timeout: 16000 });
+    const clip = fold.locator(":scope > div").first();
+    await expect(clip).toHaveCSS("height", "480px");
+    await more.scrollIntoViewIfNeeded();
+    await capture(page, "composer-long-folded");
+    await more.tap();
+    await expect(more).toBeHidden();
+    await expect
+      .poll(() => clip.evaluate((el) => el.clientHeight))
+      .toBeGreaterThan(480);
+    await expect(editor).toHaveText("Review the chart.");
+    await expect(text).toContainText("주간 합계는 그대로 둘게요.");
+  } finally {
+    await host.close();
+  }
+});
+
+test("the tablet toolbar keeps creation controls reachable without an empty bottom shelf", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, dist);
+  try {
+    await connect(page, scenario);
+    await discussion(page);
+    const top = page.locator(".ws-top");
+    const add = top.locator('[data-tab-end][aria-label="New tab"]');
+    const create = top.getByRole("button", { name: "New floating tab" });
+    const switchLayout = top.getByRole("button", {
+      name: "Switch to vertical tabs",
+    });
+    const track = top.locator("[data-tab-scroll]");
+    const shelf = page.locator(".ws-floats");
+    await expect(shelf).toBeHidden();
+    for (const [width, height, x, y, span] of [
+      [1210, 782, 300, 0, 760],
+      [834, 1158, 208, 0, 476],
+      [480, 710, 8, 44, 464],
+      [375, 540, 8, 44, 359],
+      [320, 620, 8, 44, 304],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await settle(page);
+      expect(await track.boundingBox()).toMatchObject({
+        x,
+        y,
+        width: span,
+        height: 44,
+      });
+      await expect(track.locator(".ws-tab")).toHaveCSS(
+        "width",
+        `${span - 4}px`,
+      );
+      expect(
+        await page
+          .locator('[data-slot="app-menu"] button')
+          .evaluateAll((buttons) =>
+            buttons.map((b) => {
+              const box = b.getBoundingClientRect();
+              return [box.x + box.width / 2, box.width, box.height];
+            }),
+          ),
+      ).toEqual(
+        (width === 320 ? [26, 74, 118, 162] : [30, 82, 130, 178]).map(
+          (center) => [center, 44, 44],
+        ),
+      );
+      const history = await page
+        .locator('[data-slot="app-menu"] [aria-label="History"]')
+        .boundingBox();
+      const newTab = await add.boundingBox();
+      if (!history || !newTab) throw Error("Missing tablet toolbar controls.");
+      expect(history.x + history.width).toBeLessThan(newTab.x);
+      for (const control of [add, create, switchLayout]) {
+        await expect(control).toBeInViewport({ ratio: 1 });
+        const box = await control.boundingBox();
+        expect(box?.width).toBeGreaterThanOrEqual(44);
+        expect(box?.height).toBeGreaterThanOrEqual(44);
+        await control.tap({ trial: true });
+      }
+      const panes = await page.locator(".ws-panes").boundingBox();
+      if (!panes) throw Error("Missing tablet workspace.");
+      expect(panes.y).toBe(y + 44);
+      expect(height - panes.y - panes.height).toBeLessThanOrEqual(4);
+      await capture(page, `toolbar-${width}`);
+      if (width === 320) {
+        // Tap the facing edges, where History used to cover New tab.
+        const popover = page.locator('[data-slot="history-popover"]');
+        await page.touchscreen.tap(history.x + history.width - 2, 22);
+        await expect(popover).toBeVisible();
+        await expect(track.locator(".ws-tab")).toHaveCount(1);
+        await page.keyboard.press("Escape");
+        await expect(popover).toBeHidden();
+        await page.touchscreen.tap(newTab.x + 2, 22);
+        await expect(track.locator(".ws-tab")).toHaveCount(2);
+        await expect(popover).toBeHidden();
+      }
+    }
+    await page.setViewportSize({ width: 1210, height: 782 });
+    await page.emulateMedia({ colorScheme: "dark" });
+    const cells = track.locator(".ws-tab");
+    await expect(cells).toHaveCount(2);
+    await expect(cells.first()).toHaveCSS("width", "376px");
+    await expect(cells.last()).toHaveCSS("width", "376px");
+    const selected = track.locator('[data-state="active"] > div').first();
+    await expect(selected).toHaveCSS("height", "32px");
+    await expect(selected).toHaveCSS("background-color", "rgb(64, 64, 64)");
+    await capture(page, "toolbar-new-dark");
+    await create.tap();
+    const floating = page.locator('[data-slot="floating-tab-dialog"]');
+    await expect(floating).toBeVisible();
+    await expect(shelf).toBeVisible();
+    await floating.getByRole("button", { name: "Minimize" }).tap();
+    await expect(floating).toBeHidden();
+    await shelf.locator("[data-tab-item] button").first().tap();
+    await expect(floating).toBeVisible();
+    await floating
+      .getByRole("button", { name: "Close", exact: true })
+      .first()
+      .tap();
+    await expect(shelf).toBeHidden();
+    await expect(create).toBeVisible();
+    await switchLayout.tap();
+    const list = page.locator('[data-tab-list="vertical"]');
+    const back = list.getByRole("button", {
+      name: "Switch to horizontal tabs",
+    });
+    await expect(list.locator("[data-tab-item]")).toHaveCount(2);
+    await expect(back).toBeInViewport();
+    await expect(top).toHaveCSS("height", "4px");
+    await capture(page, "toolbar-vertical");
+    await button(page, "Collapse sidebar").tap();
+    await expect(create).toBeVisible();
+    await button(page, "Open Tabs").tap();
+    await expect(page.locator(".ws-main[inert]")).toBeVisible();
+    await expect(top).toBeHidden();
+    await back.tap();
+    await expect(track).toBeVisible();
+    await expect(page.locator(".ws-main[inert]")).toHaveCount(0);
+    expect((await track.boundingBox())?.x).toBe(208);
+    await page.setViewportSize({ width: 375, height: 540 });
+    await switchLayout.tap();
+    await expect(back).toBeInViewport();
+    await list
+      .locator("[data-tab-item]")
+      .first()
+      .locator("button")
+      .first()
+      .tap();
+    await expect(list).toBeHidden();
+    await button(page, "Open Tabs").tap();
+    await back.tap();
+    await expect(track.locator("[data-scroll-active]")).toContainText(
+      "discussion",
+    );
+    await expect(top).toHaveCSS("height", "88px");
+  } finally {
+    await host.close();
+  }
+});
+
+test("the tablet toolbar scrolls whole tabs without changing the active pane", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, dist);
+  try {
+    await connect(page, scenario);
+    await discussion(page);
+    const top = page.locator(".ws-top");
+    const add = top.locator('[data-tab-end][aria-label="New tab"]');
+    const track = top.locator("[data-tab-scroll]");
+    const cells = track.locator(".ws-tab");
+    const left = top.getByRole("button", { name: "Scroll tabs left" });
+    const right = top.getByRole("button", { name: "Scroll tabs right" });
+    await add.tap();
+    await add.tap();
+    await page.setViewportSize({ width: 710, height: 628 });
+    await expect(left).toBeVisible();
+    await expect(right).toBeHidden();
+    await expect(cells.last()).toHaveAttribute("data-scroll-active");
+    await expect(cells.last()).toHaveCSS("width", "172px");
+    await expect(cells.nth(1)).toHaveCSS("width", "128px");
+    await capture(page, "toolbar-overflow-end");
+    await left.tap();
+    await expect(left).toBeHidden();
+    await expect(right).toBeVisible();
+    await expect(cells.last()).toHaveAttribute("data-scroll-active");
+    await expect(cells.first()).toBeInViewport({ ratio: 1 });
+    await capture(page, "toolbar-overflow-start");
+    await cells.nth(1).locator("button").first().tap();
+    await expect(cells.nth(1)).toHaveAttribute("data-scroll-active");
+    await expect(cells).toHaveCount(3);
+
+    await page.setViewportSize({ width: 834, height: 1158 });
+    for (let i = 0; i < 6; i++) await add.tap();
+    await expect(cells).toHaveCount(9);
+    const middle = cells.nth(4);
+    await middle.locator("button").first().focus();
+    await page.keyboard.press("Enter");
+    await expect(middle).toHaveAttribute("data-scroll-active");
+    await expect(middle).toHaveCSS("width", "190px");
+    await expect(left).toBeVisible();
+    await expect(right).toBeVisible();
+    await settle(page);
+    const before = await track.evaluate((el) => el.scrollLeft);
+    await right.tap();
+    await expect
+      .poll(() => track.evaluate((el) => el.scrollLeft))
+      .toBe(before + 194);
+    await expect(middle).toHaveAttribute("data-scroll-active");
+    await expect(cells).toHaveCount(9);
+    await capture(page, "toolbar-overflow-middle");
+
+    await page.emulateMedia({ colorScheme: "dark" });
+    // Check the full window and the 368pt web view inside the 544 × 420
+    // reference device after the native 32pt and 20pt insets.
+    const rail = page.locator('[data-slot="app-list"]');
+    const icons = rail.locator(":scope > div:first-child");
+    const badge = icons.locator(
+      '[data-slot="app-button"]:has([data-app-id="home"]) [data-slot="unread-badge"]',
+    );
+    for (const height of [420, 368]) {
+      await page.setViewportSize({ width: 544, height });
+      await settle(page);
+      await icons.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await settle(page);
+      await expect(badge).toBeInViewport({ ratio: 1 });
+      const slots = await rail.locator("button").evaluateAll((buttons) =>
+        buttons.map((el) => {
+          const { top, bottom, width, height } = el.getBoundingClientRect();
+          return { top, bottom, width, height };
+        }),
+      );
+      expect(slots).toHaveLength(7);
+      for (const [index, slot] of slots.entries()) {
+        expect(slot).toMatchObject({ width: 44, height: 44 });
+        if (index > 0)
+          expect(slot.top).toBeGreaterThanOrEqual(
+            slots[index - 1]?.bottom ?? 0,
+          );
+      }
+      expect(await icons.evaluate((el) => el.scrollTop)).toBe(0);
+      const marker = await badge.boundingBox();
+      const clip = await icons.boundingBox();
+      if (!marker || !clip) throw Error("Missing Home count or scroll region.");
+      expect(marker.y - clip.y).toBeGreaterThanOrEqual(height === 368 ? 4 : 1);
+      await capture(page, `toolbar-544-${height}`);
+    }
+    await expect(top.locator("span[data-tab-edge]")).toHaveCount(2);
+    await expect(top.locator("button[data-tab-edge]")).toHaveCount(0);
+    await expect(middle).toBeInViewport({ ratio: 1 });
+    await button(page, "Switch to vertical tabs").tap();
+    const list = page.locator('[data-tab-list="vertical"]');
+    await expect(list.locator("[data-tab-item]")).toHaveCount(9);
+    await list.locator("[data-tab-item]").last().scrollIntoViewIfNeeded();
+    await expect(list.locator(".ipad-tab-actions")).toBeInViewport({
+      ratio: 1,
+    });
+    await list.getByRole("button", { name: "Switch to horizontal tabs" }).tap();
+    await expect(middle).toBeInViewport({ ratio: 1 });
+  } finally {
+    await host.close();
+  }
+});
+
+test("the tablet toolbar keeps the channel name and project route in a compact header", async ({
+  page,
+  scenario,
+}) => {
+  const host = await tablet(page, undefined, dist);
+  try {
+    await connect(page, scenario);
+    await discussion(page);
+    const header = page.locator(
+      '[data-conversation-channel]:visible [data-slot="tab-header"][data-layout="wide"]',
+    );
+    const channel = header.locator('button[aria-current="page"]');
+    const project = header.locator('button[title="Dashboard"]');
+    const menu = header.getByRole("button", { name: "Channel actions" });
+    const openProject = page.getByRole("menuitem", {
+      name: "Open project",
+      exact: true,
+    });
+    await expect(project).toBeVisible();
+    for (const width of [375, 320, 480]) {
+      await page.setViewportSize({ width, height: width === 375 ? 540 : 620 });
+      await settle(page);
+      await expect(header).toHaveCSS("height", "52px");
+      await expect(channel).toContainText("discussion");
+      const title = channel.locator(".truncate");
+      await expect
+        .poll(() =>
+          title.evaluate(
+            (el) => el.clientWidth >= el.scrollWidth && el.clientWidth > 0,
+          ),
+        )
+        .toBe(true);
+      await expect(header.locator("button:visible")).toHaveCount(
+        width === 480 ? 6 : 5,
+      );
+      expect(
+        await header.evaluate((node) => {
+          const frame = node.getBoundingClientRect();
+          let edge = frame.left;
+          for (const button of node.querySelectorAll("button")) {
+            const rect = button.getBoundingClientRect();
+            if (!rect.width) continue;
+            if (
+              rect.left < edge ||
+              rect.width < 44 ||
+              rect.height < 44 ||
+              rect.right > frame.right
+            )
+              return false;
+            edge = rect.right;
+          }
+          return true;
+        }),
+      ).toBe(true);
+      if (width === 480) {
+        await expect(project).toBeVisible();
+        await expect(header).not.toHaveAttribute("data-ipad-compact");
+        await expect(channel).toHaveAccessibleName("discussion");
+      } else {
+        await expect(project).toBeHidden();
+        await expect(header).toHaveAttribute("data-ipad-compact");
+        await expect(channel).toHaveAccessibleName("Dashboard, discussion");
+        await expect(
+          page.locator(".ws-top [data-scroll-active]"),
+        ).toContainText("Dashboard | discussion");
+      }
+      await capture(page, `channel-header-${width}`);
+    }
+    await menu.tap();
+    await expect(
+      page.getByRole("menuitem", { name: "Channel details" }),
+    ).toBeVisible();
+    await expect(openProject).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 320, height: 620 });
+    await expect(header).toHaveAttribute("data-ipad-tight");
+    await menu.tap();
+    await expect(openProject).toBeVisible();
+    const options = page.getByRole("menu").getByRole("menuitem");
+    await expect(options.nth(0)).toHaveAccessibleName("Channel details");
+    await expect(options.nth(1)).toHaveAccessibleName("Open project");
+    await capture(page, "channel-header-project-menu");
+    await openProject.tap();
+    await expect(
+      page.locator('[data-slot="project-settings-screen"]:visible'),
+    ).toBeVisible();
+  } finally {
+    await host.close();
+  }
+});
 
 test("Home keeps nested channels, message types and unread tabs separately tappable", async ({
   page,
@@ -76,8 +718,11 @@ test("Home keeps nested channels, message types and unread tabs separately tappa
     await connect(page, scenario);
     const home = page.locator('[data-slot="home-menu"]');
     const rail = page.locator('[data-app-id="home"]:visible');
-    await expect(rail).toHaveCSS("width", "36px");
-    await expect(rail).toHaveCSS("height", "36px");
+    await expect(rail).toHaveCSS("width", "44px");
+    await expect(rail).toHaveCSS("height", "44px");
+    expect(
+      await rail.evaluate((el) => getComputedStyle(el, "::before").width),
+    ).toBe("36px");
     await expect(rail.locator("svg")).toHaveCSS("width", "18px");
     await expect(
       home.locator('[data-slot="sidebar-menu-item"]').first(),
@@ -90,9 +735,10 @@ test("Home keeps nested channels, message types and unread tabs separately tappa
     await discussion(page);
     const tabs = page.locator('[data-tab-scroll] [data-type="horizontal"]');
     const original = tabs.filter({ hasText: "discussion" });
-    await expect(original).toHaveCSS("height", "34px");
+    await expect(original).toHaveCSS("height", "44px");
     const close = original.getByRole("button", { name: /^Close / });
-    await expect(close).toHaveCSS("width", "24px");
+    await expect(close).toHaveCSS("width", "44px");
+    await expect(close).toHaveCSS("height", "44px");
     const rows = home
       .locator('[data-slot="sidebar-sub-menu-item"]')
       .filter({ hasText: /^(schedule|materials)$/ });
@@ -126,9 +772,11 @@ test("Home keeps nested channels, message types and unread tabs separately tappa
     const text = "Move the workshop to room 4.";
     await draft.fill(text);
     const types = composer.getByRole("tablist", { name: "Message type" });
-    await expect(types).toHaveCSS("width", "94px");
     await expect(types).toHaveCSS("height", "32px");
-    await expect(types).toHaveText("");
+    await expect(composer).toHaveCSS("height", "96px");
+    await expect
+      .poll(() => types.evaluate((el) => el.clientWidth))
+      .toBeGreaterThan(94);
     await expect(
       composer.getByRole("tablist", { name: "Writing mode" }),
     ).toHaveCSS("height", "32px");
@@ -136,7 +784,11 @@ test("Home keeps nested channels, message types and unread tabs separately tappa
     const thread = types.getByRole("tab", { name: "Thread", exact: true });
     const target = await issue.boundingBox();
     if (!target) throw Error("Issue tab is missing.");
-    await page.touchscreen.tap(target.x + target.width / 2, target.y - 6);
+    // Hit the top of the 44 pt target, beyond the 32 pt track.
+    await page.touchscreen.tap(
+      target.x + target.width / 2,
+      target.y + target.height / 2 - 20,
+    );
     await expect(composer).toHaveAttribute("data-ipad-composer", "issue");
     await draft.tap();
     await expect(issue).toHaveAttribute("aria-selected", "true");
@@ -637,6 +1289,7 @@ test("reading an unread post keeps both panes populated on rotation and restore"
     await editor.tap();
     await expect(editor).toBeFocused();
     await page.keyboard.insertText("확인 후 답변하겠습니다.");
+    await capture(page, "composer-split-reply");
     await page.setViewportSize({ width: 1210, height: 374 });
     await expect(last).toBeInViewport();
     await expect(editor).toBeFocused();
@@ -832,9 +1485,11 @@ test("Private first keeps the latest reply and the sender's private message visi
     console.log("Restored reading distance from end", await distance());
     await privacy.tap();
     await expect(privacy).toBeChecked();
-    await expect(
-      composer.getByRole("checkbox", { name: "Send to channel" }),
-    ).toBeDisabled();
+    const broadcast = composer.getByRole("checkbox", {
+      name: "Send to channel",
+    });
+    await expect(broadcast).not.toBeChecked();
+    await expect(broadcast).toBeDisabled();
     await expect(privacy).toBeFocused();
     page.on("console", (message) => {
       if (message.text().startsWith("Editor focus from"))

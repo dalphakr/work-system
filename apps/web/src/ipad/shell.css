@@ -41,9 +41,21 @@ html[data-platform="ipad"] {
     display: none;
   }
   .ws-shell {
-    --collapsed-app-menu-width: 184px;
+    --collapsed-app-menu-width: 200px;
     --collapsed-tab-gap: 8px;
+    --ipad-control: var(--background);
+    --ipad-tab-rail: color-mix(in srgb, var(--foreground) 8%, var(--sidebar));
+    --ipad-tab-face: var(--background);
+    --ipad-line: color-mix(in srgb, var(--foreground) 10%, transparent);
+    --ipad-shadow: rgb(0 0 0 / 13%);
+    --ipad-outline: inset 0 0 0 1px var(--ipad-line);
+    --ipad-control-shadow: var(--ipad-outline), 0 1px 2px var(--border);
     height: 100%;
+  }
+  &:is(.dark) .ws-shell {
+    --ipad-control: color-mix(in srgb, var(--foreground) 10%, var(--sidebar));
+    --ipad-tab-face: var(--secondary);
+    --ipad-shadow: rgb(0 0 0 / 38%);
   }
   .ws-shell[data-sidebar-overlay]:not([data-sidebar-rail]) {
     --rail-inset: 4px;
@@ -56,31 +68,8 @@ html[data-platform="ipad"] {
     box-shadow: var(--shadow-md);
     border-color: var(--ipad-rule);
   }
-  .ws-shell[data-tablet-cover] .ws-top {
-    visibility: hidden;
-    opacity: 0;
-  }
   .ws-sidebar-backdrop {
     background: var(--overlay);
-  }
-  .ws-side[data-rail-preview] [data-slot="menu-list-area"] {
-    box-shadow:
-      0 0 0 1px var(--ipad-rule),
-      var(--shadow-md);
-  }
-  .ws-side [data-slot="app-menu"] {
-    padding: 0 8px;
-    gap: 0;
-    pointer-events: auto;
-  }
-  .ws-side[data-rail-preview] [data-slot="app-menu"],
-  .ws-side.is-collapsed [data-slot="app-menu"] {
-    padding-inline-end: 0;
-  }
-  [data-slot="app-menu"] > div,
-  [data-slot="menu-header"] > div {
-    padding: 0;
-    gap: 0;
   }
   :is(
       [data-slot="app-menu"],
@@ -99,13 +88,17 @@ html[data-platform="ipad"] {
   }
   :is(
       [data-slot="app-list"],
-      [data-slot="app-menu"],
-      [data-slot="menu-header"] button[aria-label]
+      [data-slot="menu-header"] :where(button[aria-label])
     )
     svg,
-  [data-slot="notifications-menu-header"] button[aria-label] svg {
+  [data-slot="notifications-menu-header"] :where(button[aria-label]) svg {
     width: 18px;
     height: 18px;
+  }
+  :is(.ws-top .ipad-tab-actions, [data-slot="app-menu"]) :where(button) svg {
+    width: 20px;
+    height: 20px;
+    stroke-width: 1.9;
   }
   [data-slot="app-list"] {
     padding-bottom: 4px;
@@ -114,9 +107,7 @@ html[data-platform="ipad"] {
     padding: 4px;
     gap: 4px;
   }
-  /* The shared rail uses a 36px face and 8px gap. Include the border
-     and half of each gap in the touch target. */
-  [data-slot="app-list"] [data-app-id] {
+  [data-layout="portrait"] [data-slot="app-list"] [data-app-id] {
     position: relative;
     &::before {
       content: "";
@@ -158,66 +149,9 @@ html[data-platform="ipad"] {
     scroll-padding-block: 12px;
     overscroll-behavior: contain;
   }
-  /* The tree owns its scrolling. Keep the project links below it in reach
-     when the keyboard shortens the window, even with a long file list. */
-  [data-slot="menu-list"] > div:has([data-slot="project-files-menu"]) {
-    height: 100%;
-  }
-  section:has(> [data-slot="project-files-menu"]) {
-    min-height: 0;
-  }
-  [data-slot="project-files-menu"]:has([data-slot="project-files-source"]) {
-    height: auto;
-    flex: 0 1 auto;
-    min-height: calc(5 * var(--ipad-hit) + 12px);
-
-    > div:first-child {
-      padding-inline: 4px;
-      align-items: center;
-    }
-    > div:first-child button,
-    [data-slot="project-files-source"] button,
-    [data-slot="alert"] button,
-    [data-slot="empty-content"] button {
-      min-height: var(--ipad-hit);
-      min-width: var(--ipad-hit);
-    }
-    > div:first-child button[aria-haspopup] {
-      font-size: 14px;
-    }
-    [data-slot="project-files-source"] {
-      height: var(--ipad-hit);
-      padding-inline: 0;
-      gap: 0;
-    }
-    [data-slot="project-files-source"] > span:last-child {
-      margin: 0;
-    }
-    [data-slot="project-files-source"] + div {
-      padding-inline: 4px;
-    }
-    [data-slot="input-group"] {
-      height: 40px;
-    }
-    [data-slot="input-group"] input {
-      font-size: 16px;
-    }
-    [data-slot="file-tree"],
-    [data-slot="file-tree-skeleton"] {
-      flex: 0 1 auto;
-      min-height: calc(2 * var(--ipad-hit));
-      scroll-padding-block: 4px;
-    }
-    [data-slot="file-tree-skeleton"] {
-      overflow: hidden;
-    }
-    [data-slot="file-tree-skeleton"] > div {
-      flex-shrink: 0;
-    }
-    [role="treeitem"][aria-selected="true"] {
-      background: var(--ipad-selection);
-      color: var(--foreground);
-    }
+  [data-slot="menu-header"] > div {
+    padding: 0;
+    gap: 0;
   }
   [data-slot="sidebar-items"]:not([data-slot="home-menu"] *) {
     gap: 0;
@@ -316,11 +250,6 @@ html[data-platform="ipad"] {
     background: var(--ipad-selection);
     color: var(--foreground);
   }
-  [data-slot="sidebar-items"]
-    [data-slot="sidebar-preview-item"]
-    button[aria-current="page"] {
-    background: transparent;
-  }
   [data-slot="sidebar-items"] [data-slot="unread-badge"] {
     font-size: 12px;
     font-weight: 500;
@@ -338,6 +267,11 @@ html[data-platform="ipad"] {
     background: transparent;
     font-weight: 500;
   }
+  [data-slot="sidebar-items"]
+    [data-slot="sidebar-preview-item"]
+    button[aria-current="page"] {
+    background: transparent;
+  }
   [data-slot="notifications-menu-header"] {
     height: 52px;
     padding-inline: 8px;
@@ -354,6 +288,401 @@ html[data-platform="ipad"] {
     padding-inline: 12px;
   }
 
+  .ws-side [data-slot="app-menu"] {
+    padding: 0 0 0 8px;
+    gap: 8px;
+    pointer-events: auto;
+  }
+  [data-slot="app-menu"] > div:has(button) {
+    padding: 0;
+    gap: 4px;
+    overflow: visible;
+    flex: none;
+  }
+  [data-slot="menu-list"],
+  [data-slot="settings-body"],
+  .ws-floats,
+  [role="tablist"][aria-label="Frame"] {
+    mask-image: linear-gradient(
+      var(--ipad-fade-axis, 180deg),
+      transparent,
+      black var(--ipad-fade-start, 0px),
+      black calc(100% - var(--ipad-fade-end, 0px)),
+      transparent
+    );
+  }
+  .ws-floats,
+  [role="tablist"][aria-label="Frame"] {
+    --ipad-fade-axis: 90deg;
+  }
+  .ws-floats,
+  .ws-tab-scroll {
+    height: 44px;
+    gap: 4px;
+    scrollbar-width: none;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+  }
+  [data-tab-item] {
+    touch-action: pan-x;
+    flex-shrink: 0;
+  }
+  [data-tab-list="vertical"] [data-tab-item] {
+    touch-action: pan-y;
+  }
+  /* Keep 44pt targets. The faces sit inside the same 36pt toolbar band
+     as the tabs and the area above them belongs to the native status bar. */
+  .ipad-tab-actions {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    height: var(--ipad-hit);
+    margin-inline-start: auto;
+  }
+  [data-slot="app-menu"] > div:has(button),
+  .ipad-tab-actions {
+    position: relative;
+    isolation: isolate;
+    &::before {
+      content: "";
+      position: absolute;
+      z-index: -1;
+      pointer-events: none;
+      inset: 4px 0;
+      border-radius: 100px;
+      background: var(--ipad-control);
+      box-shadow: var(--ipad-control-shadow);
+    }
+  }
+  [data-slot="app-menu"] > div:has([data-sidebar-toggle])::before {
+    inset-inline: 4px;
+  }
+  .ipad-tab-actions button,
+  [data-slot="app-menu"] button {
+    position: relative;
+    min-width: var(--ipad-hit);
+    height: var(--ipad-hit);
+    border-radius: 100px;
+    background: transparent;
+    color: var(--foreground);
+    &:disabled {
+      opacity: 0.38;
+    }
+    &:not(:disabled)::after {
+      content: "";
+      position: absolute;
+      inset: 3px;
+      border-radius: inherit;
+      pointer-events: none;
+    }
+    &:active::after {
+      background: var(--ipad-rule);
+    }
+    @media (hover: hover) {
+      &:hover::after {
+        background: var(--ipad-rule);
+      }
+    }
+  }
+  .ws-top {
+    padding-inline-end: 6px;
+    [data-tab-layout]::before {
+      content: "";
+      position: absolute;
+      inset-inline-start: -1px;
+      height: 18px;
+      border-inline-start: 1px solid var(--ipad-line);
+    }
+  }
+  /* The tree owns its scrolling. Keep the project links below it in reach
+     when the keyboard shortens the window, even with a long file list. */
+  [data-slot="menu-list"] > div:has([data-slot="project-files-menu"]) {
+    height: 100%;
+  }
+  section:has(> [data-slot="project-files-menu"]) {
+    min-height: 0;
+  }
+  [data-slot="project-files-menu"]:where(
+      :has([data-slot="project-files-source"])
+    ) {
+    height: auto;
+    flex: 0 1 auto;
+    min-height: calc(5 * var(--ipad-hit) + 12px);
+
+    > div:first-child {
+      padding-inline: 4px;
+      align-items: center;
+    }
+    > div:where(:first-child) :where(button),
+    [data-slot="project-files-source"] button,
+    [data-slot="alert"] button,
+    [data-slot="empty-content"] button {
+      min-height: var(--ipad-hit);
+      min-width: var(--ipad-hit);
+    }
+    > :where(div:first-child) button[aria-haspopup] {
+      font-size: 14px;
+    }
+    [data-slot="project-files-source"] {
+      height: var(--ipad-hit);
+      padding-inline: 0;
+      gap: 0;
+    }
+    [data-slot="project-files-source"] > :where(span:last-child) {
+      margin: 0;
+    }
+    [data-slot="project-files-source"] + div {
+      padding-inline: 4px;
+    }
+    [data-slot="input-group"] {
+      height: 40px;
+    }
+    [data-slot="input-group"] input {
+      font-size: 16px;
+    }
+    [data-slot="file-tree"],
+    [data-slot="file-tree-skeleton"] {
+      flex: 0 1 auto;
+      min-height: calc(2 * var(--ipad-hit));
+      scroll-padding-block: 4px;
+    }
+    [data-slot="file-tree-skeleton"] {
+      overflow: hidden;
+    }
+    [data-slot="file-tree-skeleton"] > div {
+      flex-shrink: 0;
+    }
+    [role="treeitem"][aria-selected="true"] {
+      background: var(--ipad-selection);
+      color: var(--foreground);
+    }
+  }
+  .ws-shell[data-tablet-cover] .ws-top {
+    visibility: hidden;
+    opacity: 0;
+  }
+  [data-tab-list="horizontal"] {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 132px;
+    grid-template-rows: var(--ipad-hit);
+    gap: 8px;
+    isolation: isolate;
+    min-inline-size: 0;
+    .ipad-tab-actions {
+      grid-area: 1 / 2;
+    }
+    .ws-tab-scroll,
+    [data-tab-edge],
+    &::before {
+      grid-area: 1 / 1;
+    }
+    &::before {
+      content: "";
+      z-index: -1;
+      pointer-events: none;
+      height: 36px;
+      border-radius: 100px;
+      background: var(--ipad-tab-rail);
+    }
+    &:has([data-tab-item]:only-child:not([data-split-group]))::before {
+      background: var(--ipad-control);
+      box-shadow: var(--ipad-control-shadow);
+    }
+    .ws-tab-scroll {
+      --left-lane: 0px;
+      --right-lane: 0px;
+      padding-inline: 2px;
+      touch-action: pan-x;
+      &[data-more-left] {
+        --left-lane: var(--ipad-lane);
+      }
+      &[data-more-right] {
+        --right-lane: var(--ipad-lane);
+      }
+      &[data-tab-overflow] {
+        scroll-snap-type: x mandatory;
+        /* Clipping also removes close targets under the passive edge cues. */
+        clip-path: inset(0 var(--right-lane) 0 var(--left-lane));
+        mask-image: linear-gradient(
+          to right,
+          transparent var(--left-lane),
+          black calc(var(--left-lane) + 2px),
+          black calc(100% - var(--right-lane) - 2px),
+          transparent calc(100% - var(--right-lane))
+        );
+      }
+      > [data-tab-item] {
+        --first: 0px;
+        --last: 0px;
+        --panes: 1;
+        flex: none;
+        width: calc(
+          var(--ipad-pitch) *
+          var(--panes) -
+          4px +
+          var(--first) +
+          var(--last)
+        );
+        min-width: 0;
+        max-width: none;
+        &:first-child {
+          --first: var(--ipad-lane);
+        }
+        &:last-child {
+          --last: var(--ipad-lane);
+        }
+        &[data-split-group] {
+          --panes: 2;
+        }
+      }
+      .ws-tab {
+        container: ipad-tab / inline-size;
+        min-width: 0;
+        max-width: none;
+        scroll-snap-align: start;
+        scroll-margin-inline-start: calc(var(--ipad-lane) + 2px);
+        &[data-split]:first-child {
+          flex-basis: var(--first);
+        }
+        &[data-split]:last-child {
+          flex-basis: var(--last);
+          scroll-margin-inline-start: var(--ipad-lane);
+        }
+      }
+    }
+    [data-tab-edge] {
+      display: grid;
+      place-items: center;
+      position: relative;
+      justify-self: start;
+      width: var(--ipad-hit);
+      height: var(--ipad-hit);
+      color: var(--sidebar-foreground);
+      border-radius: 100px;
+      svg {
+        width: 16px;
+        height: 16px;
+        stroke-width: 2.2;
+      }
+      &[data-tab-edge="right"] {
+        justify-self: end;
+      }
+    }
+    button[data-tab-edge]::after {
+      content: "";
+      position: absolute;
+      height: 16px;
+      width: 1px;
+      background: var(--ipad-line);
+      inset-inline-end: 0;
+    }
+    button[data-tab-edge="right"]::after {
+      inset-inline: 0 auto;
+    }
+    :where(span)[data-tab-edge] {
+      pointer-events: none;
+      width: 18px;
+      svg {
+        width: 12px;
+        height: 12px;
+      }
+    }
+  }
+  /* The sidebar list has its own pinned controls in place of the header. */
+  [data-slot="menu-list-area"]:has([data-tab-list="vertical"]) {
+    border-top: 0;
+    [data-slot="menu-header"] {
+      display: none;
+    }
+    [data-slot="menu-list"] {
+      scroll-padding-top: 52px;
+      mask-image: none;
+    }
+    [data-slot="menu-list"] > :where(div:has([data-tab-list])) {
+      height: auto;
+      min-height: 100%;
+    }
+  }
+  .ws-side[data-rail-preview] [data-slot="menu-list-area"] {
+    box-shadow:
+      0 0 0 1px var(--ipad-rule),
+      var(--shadow-md);
+  }
+  [data-tab-list="vertical"] {
+    padding: 0;
+    gap: 0;
+    .ipad-tab-actions {
+      position: sticky;
+      top: 0;
+      z-index: 1;
+      background: var(--sidebar);
+      margin: 0;
+      height: 52px;
+      > :where(button:first-child) {
+        flex: 1;
+        font-size: 14px;
+        justify-content: flex-start;
+      }
+      svg {
+        width: 16px;
+        height: 16px;
+      }
+    }
+  }
+  /* A narrow Stage Manager window still needs a usable tab title. */
+  @media (width < 544px) {
+    .ws-shell .ws-main .ws-top:not(.is-vertical) {
+      height: 88px;
+      margin-inline-start: 0;
+      padding-inline: 4px;
+    }
+    [data-tab-list="horizontal"] {
+      grid-template-rows: 44px 44px;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 0;
+      .ipad-tab-actions {
+        grid-area: 1 / 1;
+        margin-inline-end: 2px;
+      }
+      .ws-tab-scroll,
+      [data-tab-edge],
+      &::before {
+        grid-row: 2;
+      }
+    }
+    .ws-main:has(.ws-top:not(.is-vertical)) .ws-floating-bounds {
+      top: 88px;
+    }
+  }
+  /* Below 356pt, reclaim the gaps between controls before the navigation
+     group can overlap New tab. Keep all seven hit areas at 44pt. */
+  @media (width <= 355px) {
+    .ws-shell[data-sidebar-overlay] {
+      --collapsed-app-menu-width: 184px;
+      --collapsed-tab-gap: 2px;
+    }
+    .ws-side [data-slot="app-menu"] {
+      padding-inline-start: 4px;
+      gap: 4px;
+      > div:has(button) {
+        gap: 0;
+      }
+    }
+    .ws-top.is-vertical {
+      padding-inline-end: 0;
+    }
+    [data-tab-list="horizontal"] .ipad-tab-actions {
+      margin-inline-end: -4px;
+    }
+  }
+  @media (width <= 335px) {
+    [data-tab-list="horizontal"] .ipad-tab-actions {
+      margin-inline-end: -6px;
+    }
+    .ws-top.is-vertical .ipad-tab-actions {
+      margin-inline-end: -2px;
+    }
+  }
   /* The workspace rail and pane direction change independently. */
   [data-tablet-layout="columns"] :is(.ws-panes, .ws-drop-zones) {
     flex-direction: row;
@@ -398,49 +727,6 @@ html[data-platform="ipad"] {
   [data-tablet-layout="stack"] .ws-divider::before {
     inset: -6px 0;
   }
-  [data-slot="menu-list"],
-  [data-slot="settings-body"],
-  .ws-tab-scroll,
-  .ws-floats,
-  [role="tablist"][aria-label="Frame"] {
-    mask-image: linear-gradient(
-      var(--ipad-fade-axis, 180deg),
-      transparent,
-      black var(--ipad-fade-start, 0px),
-      black calc(100% - var(--ipad-fade-end, 0px)),
-      transparent
-    );
-  }
-  .ws-tab-scroll,
-  .ws-floats,
-  [role="tablist"][aria-label="Frame"] {
-    --ipad-fade-axis: 90deg;
-  }
-  .ws-floats,
-  .ws-tab-scroll {
-    height: 44px;
-    gap: 4px;
-    scrollbar-width: none;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-  }
-  [data-tab-item] {
-    touch-action: pan-x;
-    flex-shrink: 0;
-  }
-  [data-tab-list="vertical"] [data-tab-item] {
-    touch-action: pan-y;
-  }
-  [data-tab-scroll] > [data-tab-item]:not([data-split-group]) {
-    max-width: min(240px, 100%);
-    min-width: 120px;
-  }
-  [data-tab-scroll] > [data-split-group],
-  [data-tab-scroll][data-tab-overflow]
-    > [data-split-group]:has([data-scroll-active]) {
-    width: clamp(268px, 40vw, 420px);
-    max-width: calc(100% - 20px);
-  }
   [data-slot="tab"] > :where(div:not([data-slot="separator"])) {
     max-width: 100%;
   }
@@ -450,7 +736,7 @@ html[data-platform="ipad"] {
   [data-slot="tab"] button[aria-label^="Close "] {
     opacity: 1;
   }
-  [data-slot="tab"]:not([data-type="horizontal"]) {
+  [data-slot="tab"][data-type="floating"] {
     > div:not([data-slot="separator"]) {
       gap: 0;
       padding-right: 0;
@@ -468,31 +754,286 @@ html[data-platform="ipad"] {
       }
     }
   }
-  [data-tablet-single] [data-focused] [data-slot="tab"] button:first-child {
-    font-weight: 500;
-  }
   [data-slot="tab"]
     button[aria-label^="Close "]:has(.rounded-full):not(:focus-visible) {
     pointer-events: none;
   }
-  /* Extend both targets through the 44px strip. Until the unread dot
-     becomes Close, tapping its position must select the document. */
-  [data-tab-scroll] [data-slot="tab"][data-type="horizontal"] {
+  [data-tab-list]:not([data-tab-list="floating"]) [data-slot="tab"] {
+    --face-inset: 6px;
+    height: var(--ipad-hit);
+    color: var(--sidebar-foreground);
     > div:not([data-slot="separator"]) {
+      height: calc(var(--ipad-hit) - 2 * var(--face-inset));
+      gap: 0;
+      padding: 0;
+      border: none;
+      background: transparent;
       overflow: visible;
+      border-radius: 100px;
     }
-    button:first-child::after {
-      inset: -6px 39px -6px -1px;
+    > [data-slot="separator"] {
+      display: none;
     }
+    button {
+      height: var(--ipad-hit);
+      touch-action: inherit;
+      border-radius: inherit;
+    }
+    button:first-child {
+      padding-inline-start: var(--ipad-hit);
+      justify-content: center;
+      font-size: 13px;
+      line-height: 22px;
+      > .truncate {
+        max-width: none;
+      }
+      &::after {
+        pointer-events: none;
+      }
+    }
+    button[aria-label^="Close "] {
+      width: var(--ipad-hit);
+      background: transparent;
+      border: 0;
+      svg {
+        width: 14px;
+        height: 14px;
+      }
+      &:is(:active, :hover)::before {
+        content: "";
+        position: absolute;
+        inset: 10px;
+        background: var(--ipad-rule);
+        border-radius: 50%;
+      }
+      &:not(:focus-visible):has(.rounded-full) {
+        .rounded-full {
+          display: block;
+          width: 6px;
+          height: 6px;
+          background: var(--badge-blue);
+        }
+        svg {
+          display: none;
+        }
+      }
+    }
+    /* A tap on the unread mark selects the document. Keyboard focus can
+       still expose and operate the close button. */
     button:first-child:has(
-        + button[aria-label^="Close "]:not(:focus-visible) > .rounded-full
-      )::after {
-      right: -1px;
+      + button:not(:focus-visible) > .rounded-full
+    )::after {
+      pointer-events: auto;
+      inset: calc(-1 * var(--face-inset)) 0;
     }
-    button[aria-label^="Close "]::before {
+    &[data-state="active"] {
+      color: var(--foreground);
+      button:first-child {
+        font-weight: 550;
+      }
+      > div:not([data-slot="separator"]) {
+        background: var(--ipad-tab-face);
+        box-shadow:
+          var(--ipad-outline),
+          0 1px 3px var(--ipad-shadow);
+      }
+    }
+    &[data-type="vertical"] {
+      --face-inset: 3px;
+      > div:not([data-slot="separator"]) {
+        border-radius: 10px;
+      }
+      button:first-child {
+        padding-inline-start: 10px;
+        justify-content: flex-start;
+      }
+      &[data-state="active"] > div:not([data-slot="separator"]) {
+        background: var(--ipad-control);
+        box-shadow: var(--ipad-control-shadow);
+      }
+    }
+  }
+  [data-tab-list]:not([data-tab-list="floating"]) .ws-tab[data-split] {
+    &:first-child [data-slot="tab"] > div {
+      border-start-end-radius: 0;
+      border-end-end-radius: 0;
+    }
+    &:last-child [data-slot="tab"] > div {
+      border-start-start-radius: 0;
+      border-end-start-radius: 0;
+    }
+    &:not([data-focused]) [data-slot="tab"] button:first-child {
+      color: var(--muted-foreground);
+      font-weight: 400;
+    }
+  }
+  .ws-tab-scroll {
+    > [data-tab-item]:only-child:not([data-split-group])
+      [data-slot="tab"][data-state="active"]
+      > div:not([data-slot="separator"]) {
+      background: transparent;
+      box-shadow: none;
+    }
+    > [data-tab-item]:not(:has([data-scroll-active]))
+      + [data-tab-item]:not(:has([data-scroll-active])) {
+      position: relative;
+    }
+    > [data-tab-item]:not(:has([data-scroll-active]))
+      + [data-tab-item]:not(:has([data-scroll-active]))::after {
       content: "";
       position: absolute;
-      inset: -11px -10px -11px -8px;
+      top: 13px;
+      left: -2px;
+      width: 1px;
+      height: 18px;
+      background: var(--ipad-line);
+    }
+  }
+  @container ipad-tab (width < 240px) {
+    [data-tab-list="horizontal"]
+      .ws-tab-scroll
+      [data-slot="tab"]
+      button:first-child {
+      padding-inline-start: 12px;
+    }
+    [data-tab-list="horizontal"]
+      .ws-tab-scroll[data-tab-overflow]
+      [data-slot="tab"]
+      button:first-child {
+      padding-inline-start: 9px;
+      gap: 5px;
+    }
+  }
+  /* UIKit measures the nav itself. Its bounds include the pinned account,
+     while only the apps above it scroll. */
+  :where(.ws-side [data-layout="landscape"]) [data-slot="app-list-area"] {
+    padding-block: 4px 6px;
+    [data-slot="app-list"] {
+      container: app-rail / size;
+      width: 52px;
+      border-radius: 26px;
+      background: var(--ipad-control);
+      box-shadow:
+        var(--ipad-outline),
+        0 2px 5px var(--ipad-shadow);
+      padding-block: 4px;
+      gap: 0;
+      overflow: hidden;
+      > :where(div:first-child) {
+        min-height: 0;
+        margin: 0;
+        padding: 0 0 4px;
+        gap: 0;
+        scroll-padding: 0;
+        scroll-snap-type: y mandatory;
+        overscroll-behavior: contain;
+        > :where(div, ul) {
+          gap: 0;
+        }
+        > ul {
+          flex: none;
+          overflow: visible;
+        }
+        :where([data-slot="separator"]) {
+          width: 36px;
+          margin-block: 8px;
+          background: var(--ipad-line);
+        }
+      }
+      [data-slot="app-button"] {
+        flex: none;
+        scroll-snap-align: start;
+        > .absolute:has([data-slot="unread-badge"]) {
+          top: 1px;
+          inset-inline-end: 3px;
+          box-shadow: 0 0 0 1.5px var(--ipad-control);
+        }
+      }
+      [data-app-id] {
+        position: relative;
+        width: var(--ipad-hit);
+        height: var(--ipad-hit);
+        border: 0;
+        border-radius: 50%;
+        background: transparent;
+        &:is([aria-current="page"], :active, :hover)::before {
+          content: "";
+          position: absolute;
+          inset: 4px;
+          border-radius: inherit;
+          background: var(--ipad-rule);
+          pointer-events: none;
+        }
+        &[aria-current="page"] :where(svg) {
+          stroke-width: 2.4;
+        }
+      }
+    }
+  }
+  &.dark
+    [data-layout="landscape"]
+    [data-slot="app-button"]
+    [data-slot="unread-badge"] {
+    background: var(--sidebar-foreground);
+    color: var(--background);
+  }
+  /* At 306pt of usable height, take two points from the account inset
+     instead of scrolling six apps just far enough to clip the first count. */
+  @container app-rail (306px <= height < 312px) {
+    .ws-side
+      [data-layout="landscape"]
+      [data-slot="app-list-area"]
+      [data-slot="app-list"]
+      > div:first-child:has(
+        > div:first-child > [data-slot="app-button"]:nth-child(6):last-child
+      ):not(:has(ul)):has(+ button:last-child) {
+      margin-top: -2px;
+      padding-block: 2px 0;
+      + button {
+        margin-bottom: -2px;
+      }
+      [data-slot="app-button"] > .absolute:has([data-slot="unread-badge"]) {
+        top: 2px;
+        inset-inline-end: 4px;
+      }
+    }
+  }
+  /* The web surface stays opaque until UIKit confirms the material. Keep
+     the cover and its dimmer out of the column cutout, including on resize. */
+  &[data-ipad-glass] {
+    &,
+    body,
+    #root,
+    .ipad-workspace,
+    .ipad-workspace > .h-dvh,
+    .ws-shell,
+    .ws-shell .ws-side:has([data-layout="landscape"]),
+    .ws-side [data-layout="landscape"],
+    [data-layout="landscape"]
+      :is([data-slot="service-menu"], [data-slot="app-list-area"]) {
+      background: transparent;
+    }
+    .ws-side
+      [data-layout="landscape"]
+      [data-slot="app-list-area"]
+      [data-slot="app-list"] {
+      background: transparent;
+      box-shadow: none;
+    }
+    .ws-shell[data-tablet-cover][data-sidebar-rail] {
+      .ws-sidebar-backdrop {
+        inset-inline-start: var(--rail-inset);
+      }
+      .ws-main {
+        overflow: clip;
+      }
+      .ws-side::before {
+        content: "";
+        position: absolute;
+        inset: 0 0 0 var(--rail-inset);
+        z-index: -1;
+        background: var(--sidebar);
+      }
     }
   }
   .ws-floating-bounds {
@@ -521,6 +1062,51 @@ html[data-platform="ipad"] {
   [data-slot="header-actions"],
   [data-slot="tab-header"] > :where(div) {
     gap: 0;
+  }
+  /* Keep the complete path while it fits. Channel actions provides the
+     project link whenever the ancestor buttons and separators are folded. */
+  [data-slot="channel-screen"] [data-slot="tab-header"][data-ipad-compact] {
+    nav > :is(button:not([aria-current]), svg) {
+      display: none;
+    }
+    nav > button[aria-current] {
+      justify-content: flex-start;
+      border: 0;
+      padding-inline: 10px 6px;
+      gap: 6px;
+    }
+    > div > div > :where(button:first-child) {
+      border: 0;
+      padding-inline: 12px;
+      min-width: 56px;
+    }
+    &[data-ipad-tight] {
+      nav > button[aria-current] {
+        padding-inline: 6px 4px;
+        gap: 4px;
+      }
+      > div > :where(div) {
+        gap: 0;
+        > :where(button:first-child) {
+          min-width: 52px;
+          padding-inline: 9px;
+        }
+      }
+    }
+  }
+  /* The empty shelf is only a drop target while dragging. Keep the same
+     toolbar mounted for keyboard navigation and minimized windows. */
+  .ws-shell:not([data-dragging]) .ws-floats:empty {
+    display: none;
+  }
+  .ws-main:has(.ws-floats:empty) .ws-panes {
+    margin-bottom: 4px;
+  }
+  .ws-shell:not([data-sidebar-cover])
+    .ws-side:not(.is-collapsed)
+    ~ .ws-main:has(.ws-top.is-vertical)
+    .ws-floating-bounds {
+    top: 4px;
   }
 
   /* Portalled controls use the same touch sizes as the shell. */
@@ -595,11 +1181,11 @@ html[data-platform="ipad"] {
   }
 
   @media (max-width: 600px) {
-    [data-slot="tab"] > :where(div:not([data-slot="separator"])) {
+    [data-slot="tab"][data-type="floating"]
+      > :where(div:not([data-slot="separator"])) {
       padding-inline-start: 6px;
     }
-    [data-slot="tab"]:not([data-type="horizontal"])
-      button[aria-label^="Close "] {
+    [data-slot="tab"][data-type="floating"] button[aria-label^="Close "] {
       width: 36px;
     }
   }
