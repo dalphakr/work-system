@@ -217,7 +217,8 @@ import WebKit
     @objc private func materialChanged() {
         if UIAccessibility.isReduceTransparencyEnabled { removeRail() }
         guard let browser, allows(browser.url) else { return }
-        browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-material')); void 0")
+        browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-material')); void 0",
+                                   completionHandler: nil)
     }
 
     override func viewDidLayoutSubviews() {
@@ -242,11 +243,11 @@ import WebKit
            (0...60).contains(x), (0...128).contains(y), (40...64).contains(width),
            height.isFinite, height > 0, height <= browser.bounds.height + 1 {
             railBounds = CGRect(x: x, y: y, width: width, height: height)
+            // The default glass capsule follows the rail width as the window resizes.
             let plate = appRail ?? UIVisualEffectView(effect: UIGlassEffect())
             if appRail == nil {
                 plate.isUserInteractionEnabled = false
                 plate.accessibilityElementsHidden = true
-                plate.cornerConfiguration = .fixed(26)
                 view.insertSubview(plate, belowSubview: browser)
                 appRail = plate
             }
@@ -498,7 +499,8 @@ import WebKit
 
     func signalAddress() {
         guard active, addresses.hasAddress, let browser, allows(browser.url), !browser.isLoading else { return }
-        browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-open-address')); void 0")
+        browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-open-address')); void 0",
+                                   completionHandler: nil)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -592,7 +594,8 @@ import WebKit
         view.backgroundColor = Self.chrome
         setNeedsStatusBarAppearanceUpdate()
         guard let browser, allows(browser.url) else { return }
-        browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-appearance')); void 0")
+        browser.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-appearance')); void 0",
+                                   completionHandler: nil)
     }
 
     func pause() {

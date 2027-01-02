@@ -165,7 +165,7 @@ import UniformTypeIdentifiers
         Task {
             guard await client.currentNoticeSession(session), sessionID == session, liveSession === client,
                   let owner, let web = owner.browser, owner.allows(web.url) else { return }
-            web.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-push-changed')); void 0")
+            _ = try? await web.evaluateJavaScript("window.dispatchEvent(new Event('work-system:ipad-push-changed')); void 0")
         }
     }
 
