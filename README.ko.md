@@ -150,7 +150,9 @@ Agent의 답변에서 [작업 기록](https://work-system.dalpha.so/ko/docs/agen
 
 ![왼쪽에서 토요일 수업 여덟 자리를 잡아 두자는 발언을 열었습니다. 오른쪽에는 인솔 교사까지 아홉 자리를 예약해 달라는 답글이 보입니다.](docs/assets/readme/meeting-thread-ko.png)
 
-회의에서 오간 말을 시간순으로 읽으려면 회의 글이나 주제, 개별 발언 아래의 파형 아이콘을 누르세요. **Original transcript**에서 기억나는 표현을 검색한 뒤 **Go to post**를 누르면 해당 발언과 그에 달린 답글이 열립니다.
+회의 원글이나 주제, 개별 발언에서 작성 시각 또는 **Private** 표시 옆의 파형 아이콘을 누르세요. **Original transcript**에서 회의 중에 오간 말을 시간순으로 읽을 수 있습니다.
+
+기억나는 표현을 검색한 뒤 **Go to post**를 누르면 해당 발언으로 이동합니다. 그 발언을 열면 회의가 끝난 뒤에 달린 답글도 볼 수 있습니다.
 
 <p align="center">
   <img src="docs/assets/readme/transcript-search-ko.png" width="734" alt="전사 원문에서 ‘12시 반’을 검색해 발언 시간과 화자, 해당 글로 이동하는 버튼을 확인하는 화면">
