@@ -197,7 +197,7 @@ export const addAgentHarnesses: ReadonlyArray<AddAgentHarness> = [
 export const addAgentModelGroups: ReadonlyArray<AddAgentModelGroup> = [
   {
     id: "chatgpt",
-    label: "ChatGPT · jinsu@teamname.com",
+    label: "ChatGPT",
     models: [
       {
         id: "gpt-5.5",
@@ -211,21 +211,18 @@ export const addAgentModelGroups: ReadonlyArray<AddAgentModelGroup> = [
         alias: "GPT-5.4",
         modelId: "gpt-5.4",
         checked: true,
-        efforts: ["Low", "Medium", "High", "Extra high"],
-        effort: "Medium",
       },
       {
         id: "gpt-5.4-mini",
         alias: "Fast",
         modelId: "gpt-5.4-mini",
         checked: false,
-        efforts: ["Low", "Medium"],
       },
     ],
   },
   {
     id: "claude",
-    label: "Claude · jinsu@teamname.com",
+    label: "Claude",
     models: [
       {
         id: "claude-opus-4.5",

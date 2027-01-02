@@ -358,7 +358,7 @@ test("Work System binds a discovered ChatGPT subscription model before registeri
   });
   const unbound = { ...inspection, boundModels: [] };
   const [group] = modelChoices("work-system", unbound, [], []);
-  assert.equal(group.label, "ChatGPT · jinsu@example.com");
+  assert.equal(group.label, "ChatGPT");
   const [model] = group.choices;
   await changeRegistration(
     session,

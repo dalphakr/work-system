@@ -89,7 +89,6 @@ import { harnessNames } from "./harness";
 import { harnessConnection } from "./harness-connection";
 import {
   availablePersonalCatalog,
-  type ModelChoice,
   modelChoices,
   useDeviceAgentOptions,
   useModelList,
@@ -547,8 +546,6 @@ export function AddAgentDialog({
   const [chosen, setChosen] = useState<HarnessId>();
   const [prefix, setPrefix] = useState<string>();
   const [checked, setChecked] = useState<ReadonlySet<string>>();
-  // The default reasoning effort per model (rule 1-10).
-  const [efforts, setEfforts] = useState<Record<string, string>>({});
   const agents = registrations.data?.agents ?? [];
   // Device models have their own inspected connections. Keep the subscription
   // status on its sign-in card, and use the model connection in this picker.
@@ -600,8 +597,6 @@ export function AddAgentDialog({
   const checkedIds = checked ?? new Set(addable.slice(0, 1).map((c) => c.id));
   const currentPrefix = harnessPrefix(registrations.data, harnessId);
   const prefixValue = prefix ?? currentPrefix;
-  const effortOf = (c: ModelChoice) =>
-    efforts[c.id] ?? c.model.defaultReasoningEffort ?? undefined;
   if (addingModel)
     return (
       <ModelRegistration
@@ -639,7 +634,6 @@ export function AddAgentDialog({
           setChosen(next);
           setPrefix(undefined);
           setChecked(undefined);
-          setEfforts({});
         }}
         prefix={prefixValue}
         onPrefixChange={setPrefix}
@@ -652,10 +646,6 @@ export function AddAgentDialog({
             modelId: c.model.model,
             checked: checkedIds.has(c.id),
             registered: c.registered,
-            efforts: c.model.supportedReasoningEfforts.map(
-              (e) => e.reasoningEffort,
-            ),
-            ...(effortOf(c) ? { effort: effortOf(c) } : {}),
             ...(c.unavailableReason
               ? { unavailableReason: c.unavailableReason }
               : {}),
@@ -667,9 +657,6 @@ export function AddAgentDialog({
           else next.delete(id);
           setChecked(next);
         }}
-        onModelEffortChange={(id, effort) =>
-          setEfforts({ ...efforts, [id]: effort })
-        }
         onSignIn={() => harnesses.signIn(harnessId)}
         onCancelSignIn={() => harnesses.cancelSignIn(harnessId)}
         onAddModel={() => setAddingModel(true)}
@@ -681,7 +668,7 @@ export function AddAgentDialog({
           const changes: RegistrationChange[] = addable
             .filter((c) => checkedIds.has(c.id))
             .map((c) => {
-              const defaultEffort = effortOf(c);
+              const defaultEffort = c.model.defaultReasoningEffort;
               return {
                 op: "add",
                 email: c.email,
